@@ -28,6 +28,7 @@ const {
   isReservedTag,
   getReservedTags,
   SEASON_FOLDER_RE,
+  parseSeasonFolderNumber,
   detectIsSingleMovie,
 } = require("../utils/constants");
 const { updateHistory } = require("../utils/history");
@@ -767,8 +768,7 @@ router.post("/api/local/delete", async (req, res) => {
     for (const entry of rootEntries) {
       const fullPath = path.join(typeDir, entry.name);
       if (entry.isDirectory()) {
-        const seasonMatch = entry.name.match(/Season\s*(\d+)/i);
-        const folderSeason = seasonMatch ? parseInt(seasonMatch[1], 10) : null;
+        const folderSeason = parseSeasonFolderNumber(entry.name);
         try {
           const subEntries = await fs.promises.readdir(fullPath, {
             withFileTypes: true,
@@ -991,9 +991,16 @@ router.post("/api/local/open", async (req, res) => {
         let searchDir = targetPath;
         if (season) {
           const sPad = String(season).padStart(2, "0");
+          const sNum = parseInt(season, 10);
+          const cand0 = Number.isInteger(sNum)
+            ? path.join(targetPath, String(sNum))
+            : null;
           const cand1 = path.join(targetPath, `Season ${sPad}`);
           const cand2 = path.join(targetPath, `Season ${season}`);
-          if (fs.existsSync(cand1)) {
+          if (cand0 && fs.existsSync(cand0)) {
+            searchDir = cand0;
+            targetPath = cand0;
+          } else if (fs.existsSync(cand1)) {
             searchDir = cand1;
             targetPath = cand1;
           } else if (fs.existsSync(cand2)) {

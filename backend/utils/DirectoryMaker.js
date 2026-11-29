@@ -150,9 +150,23 @@ async function MangaDir(title, customdir, mediaId = null) {
   return await GetDir(title, customdir, "Manga", mediaId, true);
 }
 
-// Movies & Series Dir Maker
+// Movies & Series Dir Maker (single movie: MoviesSeries/<Title>)
 async function MovieDir(title, customdir, mediaId = null) {
   return await GetDir(title, customdir, "MoviesSeries", mediaId, true);
+}
+
+/**
+ * Create and return the season directory for a multi-season series (`MoviesSeries/<Title>/<seasonNum>`).
+ * Coerces non-integer or negative season values safely to 1 to prevent path traversal.
+ */
+async function MovieSeriesDir(title, season, customdir, mediaId = null) {
+  const seriesDir = await GetDir(title, customdir, "MoviesSeries", mediaId, true);
+  const parsed =
+    season !== undefined && season !== null ? parseInt(season, 10) : NaN;
+  const seasonNum = Number.isInteger(parsed) && parsed >= 0 ? parsed : 1;
+  const seasonDir = path.join(seriesDir, String(seasonNum));
+  await fs.promises.mkdir(seasonDir, { recursive: true });
+  return seasonDir;
 }
 
 // download folder Location
@@ -190,6 +204,7 @@ module.exports = {
   mediaServerDir,
   MangaDir,
   MovieDir,
+  MovieSeriesDir,
   ensureDirectoryExists,
   getDownloadsFolder,
   GetDir,
