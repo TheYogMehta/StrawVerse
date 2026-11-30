@@ -182,6 +182,14 @@ export default function SettingsView({
   const [subBorderSize, setSubBorderSize] = useState(3.0);
   const [subBgColor, setSubBgColor] = useState("transparent");
   const [playerSpeed, setPlayerSpeed] = useState(1.0);
+  const [downloadContainer, setDownloadContainer] = useState("mp4");
+  const [remuxConcurrency, setRemuxConcurrency] = useState(1);
+  const [castHwEncoder, setCastHwEncoder] = useState("auto");
+  const [ffmpegCustomPath, setFfmpegCustomPath] = useState("");
+  const [ffmpegCustomPathInput, setFfmpegCustomPathInput] = useState("");
+  const [ffmpegDiagnostics, setFfmpegDiagnostics] = useState(null);
+  const [ffmpegDiagLoading, setFfmpegDiagLoading] = useState(false);
+  const [ffmpegDiagError, setFfmpegDiagError] = useState("");
   const [mangaReaderLayout, setMangaReaderLayout] = useState("long-strip");
   const [mangaReaderWidth, setMangaReaderWidth] = useState(800);
   const [catalogTitleFontSize, setCatalogTitleFontSize] = useState(14);
@@ -428,6 +436,84 @@ export default function SettingsView({
       }
     }
   }, [activeTab]);
+
+  const fetchFfmpegDiagnostics = async () => {
+    setFfmpegDiagLoading(true);
+    setFfmpegDiagError("");
+    try {
+      const res = await fetch("/api/system/ffmpeg");
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setFfmpegDiagError(data?.error || "Failed to read FFmpeg status");
+        return;
+      }
+      setFfmpegDiagnostics(data);
+    } catch (err) {
+      setFfmpegDiagError(err.message || "Failed to read FFmpeg status");
+    } finally {
+      setFfmpegDiagLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === "player") {
+      fetchFfmpegDiagnostics();
+    }
+  }, [activeTab]);
+
+  const handleRecheckFfmpeg = async (overridePath) => {
+    setFfmpegDiagLoading(true);
+    setFfmpegDiagError("");
+    const isAndroidPlatform =
+      isMobileApp() || ffmpegDiagnostics?.platform === "android";
+    const pathToCheck =
+      overridePath !== undefined
+        ? overridePath
+        : isAndroidPlatform
+          ? ""
+          : ffmpegCustomPathInput.trim();
+    try {
+      const res = await fetch("/api/system/ffmpeg/recheck", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          pathToCheck ? { customPath: pathToCheck } : {},
+        ),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setFfmpegDiagError(data?.error || "Invalid FFmpeg binary path");
+        return false;
+      }
+      setFfmpegDiagnostics(data);
+      return true;
+    } catch (err) {
+      setFfmpegDiagError(err.message || "Failed to verify FFmpeg binary");
+      return false;
+    } finally {
+      setFfmpegDiagLoading(false);
+    }
+  };
+
+  const handleApplyCustomFfmpegPath = async () => {
+    const trimmed = ffmpegCustomPathInput.trim();
+    if (!trimmed) {
+      setFfmpegCustomPath("");
+      await handleRecheckFfmpeg("");
+      return;
+    }
+    const ok = await handleRecheckFfmpeg(trimmed);
+    if (ok) {
+      setFfmpegCustomPath(trimmed);
+      swalSuccess("FFmpeg Verified", "Custom FFmpeg binary path verified and saved.");
+    }
+  };
+
+  const handleClearCustomFfmpegPath = async () => {
+    setFfmpegCustomPathInput("");
+    setFfmpegCustomPath("");
+    await handleRecheckFfmpeg("");
+  };
 
   const handleTouchStart = (e) => {
     if (!e.touches || e.touches.length !== 1) return;
@@ -772,6 +858,15 @@ export default function SettingsView({
         setPlayerSpeed(
           s.playerSpeed !== undefined ? parseFloat(s.playerSpeed) : 1.0,
         );
+        setDownloadContainer(s.downloadContainer === "mkv" ? "mkv" : "mp4");
+        setRemuxConcurrency(
+          s.remuxConcurrency === 2 || s.remuxConcurrency === "2" ? 2 : 1,
+        );
+        setCastHwEncoder(s.castHwEncoder || "auto");
+        const customFfmpeg =
+          typeof s.ffmpegCustomPath === "string" ? s.ffmpegCustomPath : "";
+        setFfmpegCustomPath(customFfmpeg);
+        setFfmpegCustomPathInput(customFfmpeg);
         setImageCacheSizeLimit(s.imageCacheSizeLimit || 5);
         setDeveloperMode(s.developerMode);
         setDownloadNotification(
@@ -1021,6 +1116,27 @@ export default function SettingsView({
         : 1.0)
     )
       dirty.playerSpeed = playerSpeed;
+    if (
+      downloadContainer !==
+      (settings.downloadContainer === "mkv" ? "mkv" : "mp4")
+    )
+      dirty.downloadContainer = downloadContainer;
+    if (
+      remuxConcurrency !==
+      (settings.remuxConcurrency === 2 || settings.remuxConcurrency === "2"
+        ? 2
+        : 1)
+    )
+      dirty.remuxConcurrency = remuxConcurrency;
+    if (castHwEncoder !== (settings.castHwEncoder || "auto"))
+      dirty.castHwEncoder = castHwEncoder;
+    if (
+      ffmpegCustomPath !==
+      (typeof settings.ffmpegCustomPath === "string"
+        ? settings.ffmpegCustomPath
+        : "")
+    )
+      dirty.ffmpegCustomPath = ffmpegCustomPath;
     if (developerMode !== settings.developerMode)
       dirty.developerMode = developerMode;
     if (
@@ -1147,6 +1263,14 @@ export default function SettingsView({
         if (onSettingsSaved) {
           onSettingsSaved(dirty);
         }
+        if (
+          dirty.castHwEncoder !== undefined ||
+          dirty.ffmpegCustomPath !== undefined ||
+          dirty.downloadContainer !== undefined ||
+          dirty.remuxConcurrency !== undefined
+        ) {
+          fetchFfmpegDiagnostics();
+        }
       }
     } catch (err) {
       console.error("Failed to save settings:", err);
@@ -1192,6 +1316,17 @@ export default function SettingsView({
         (settings.playerSpeed !== undefined
           ? parseFloat(settings.playerSpeed)
           : 1.0) ||
+      downloadContainer !==
+        (settings.downloadContainer === "mkv" ? "mkv" : "mp4") ||
+      remuxConcurrency !==
+        (settings.remuxConcurrency === 2 || settings.remuxConcurrency === "2"
+          ? 2
+          : 1) ||
+      castHwEncoder !== (settings.castHwEncoder || "auto") ||
+      ffmpegCustomPath !==
+        (typeof settings.ffmpegCustomPath === "string"
+          ? settings.ffmpegCustomPath
+          : "") ||
       developerMode !== settings.developerMode ||
       downloadNotification !==
         (settings.downloadNotification !== undefined
@@ -3163,6 +3298,212 @@ export default function SettingsView({
                   </div>
                 </div>
               </div>
+
+              {/* Video Engine & FFmpeg */}
+              {(() => {
+                const isAndroidFfmpeg =
+                  isMobileApp() || ffmpegDiagnostics?.platform === "android";
+                const detectedEncoders = new Set(
+                  ffmpegDiagnostics?.encoders?.detected || [],
+                );
+                const encoderChoices = [
+                  { value: "auto", label: "Auto (Best Available)" },
+                  { value: "videotoolbox", label: "Apple VideoToolbox" },
+                  { value: "nvenc", label: "NVIDIA NVENC" },
+                  { value: "qsv", label: "Intel QuickSync (QSV)" },
+                  { value: "amf", label: "AMD AMF" },
+                  { value: "vaapi", label: "Linux VA-API" },
+                  { value: "software", label: "Software (libx264)" },
+                ].map((opt) => ({
+                  value: opt.value,
+                  label:
+                    opt.value !== "auto" && detectedEncoders.has(opt.value)
+                      ? `${opt.label} (Detected)`
+                      : opt.label,
+                }));
+
+                return (
+                  <div className="settings-section glass-panel">
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "12px",
+                        marginBottom: "16px",
+                      }}
+                    >
+                      <h2 className="settings-section-title" style={{ margin: 0 }}>
+                        Video Engine &amp; FFmpeg
+                      </h2>
+                      <button
+                        type="button"
+                        className="settings-market-btn"
+                        style={{ marginTop: 0 }}
+                        onClick={() => handleRecheckFfmpeg()}
+                        disabled={ffmpegDiagLoading}
+                      >
+                        {ffmpegDiagLoading ? (
+                          <Loader2 size={14} className="spin" />
+                        ) : (
+                          <RefreshCw size={14} />
+                        )}
+                        <span>{ffmpegDiagLoading ? "Checking..." : "Recheck"}</span>
+                      </button>
+                    </div>
+
+                    <SettingsRow
+                      label="Engine Diagnostics"
+                      desc={
+                        ffmpegDiagnostics
+                          ? ffmpegDiagnostics.available
+                            ? `FFmpeg ${ffmpegDiagnostics.version || "detected"} (${ffmpegDiagnostics.source}) · Active Cast Encoder: ${ffmpegDiagnostics.encoders?.active || "software"} · Path: ${ffmpegDiagnostics.path || "auto"}`
+                            : ffmpegDiagnostics.error || "FFmpeg binary unavailable"
+                          : ffmpegDiagLoading
+                            ? "Probing FFmpeg binary and hardware encoders..."
+                            : "Diagnostics unavailable"
+                      }
+                    >
+                      <span
+                        style={{
+                          fontSize: "12px",
+                          fontWeight: 600,
+                          padding: "4px 10px",
+                          borderRadius: "999px",
+                          background: ffmpegDiagnostics?.available
+                            ? "rgba(34, 197, 94, 0.16)"
+                            : "rgba(239, 68, 68, 0.16)",
+                          color: ffmpegDiagnostics?.available ? "#4ade80" : "#f87171",
+                        }}
+                      >
+                        {ffmpegDiagnostics?.available
+                          ? `Ready (${ffmpegDiagnostics.encoders?.active || "software"})`
+                          : "Unavailable"}
+                      </span>
+                    </SettingsRow>
+
+                    <SettingsRow
+                      label="Download Container"
+                      desc="MP4 maximizes player compatibility (with faststart). Matroska (MKV) preserves native ASS/VTT subtitle styling."
+                    >
+                      <Dropdown
+                        value={downloadContainer}
+                        onChange={setDownloadContainer}
+                        options={[
+                          { value: "mp4", label: "MP4 (.mp4) — Default" },
+                          { value: "mkv", label: "Matroska (.mkv) — Native Subs" },
+                        ]}
+                        minWidth={220}
+                      />
+                    </SettingsRow>
+
+                    <SettingsRow
+                      label="Remux Concurrency"
+                      desc={
+                        isAndroidFfmpeg
+                          ? "Locked to 1 concurrent remux job on Android to preserve battery and memory."
+                          : "Maximum concurrent FFmpeg remux jobs when merging downloaded segments."
+                      }
+                    >
+                      {isAndroidFfmpeg ? (
+                        <span style={{ fontSize: "13px", opacity: 0.8 }}>
+                          1 job (Android fixed)
+                        </span>
+                      ) : (
+                        <Dropdown
+                          value={String(remuxConcurrency)}
+                          onChange={(val) =>
+                            setRemuxConcurrency(parseInt(val, 10) === 2 ? 2 : 1)
+                          }
+                          options={[
+                            { value: "1", label: "1 job (Default)" },
+                            { value: "2", label: "2 jobs (Faster batch)" },
+                          ]}
+                          minWidth={200}
+                        />
+                      )}
+                    </SettingsRow>
+
+                    <SettingsRow
+                      label="Cast Hardware Encoder"
+                      desc="Preferred H.264 encoder for live Cast subtitle burn-in. Automatically falls back to software if unavailable."
+                    >
+                      <Dropdown
+                        value={castHwEncoder}
+                        onChange={setCastHwEncoder}
+                        options={encoderChoices}
+                        minWidth={220}
+                      />
+                    </SettingsRow>
+
+                    {!isAndroidFfmpeg && (
+                      <SettingsRow
+                        label="Custom FFmpeg Binary Path"
+                        desc="Optional absolute path to a custom Desktop FFmpeg executable. Leave empty to use bundled/system FFmpeg."
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "flex-end",
+                            gap: "6px",
+                            width: "100%",
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              gap: "8px",
+                              alignItems: "center",
+                              flexWrap: "wrap",
+                              justifyContent: "flex-end",
+                            }}
+                          >
+                            <input
+                              type="text"
+                              className="settings-text-input"
+                              style={{ minWidth: "240px" }}
+                              value={ffmpegCustomPathInput}
+                              onChange={(e) => {
+                                setFfmpegCustomPathInput(e.target.value);
+                                if (ffmpegDiagError) setFfmpegDiagError("");
+                              }}
+                              placeholder="/path/to/ffmpeg (optional)"
+                              aria-label="Custom FFmpeg Binary Path"
+                            />
+                            <button
+                              type="button"
+                              className="settings-market-btn"
+                              style={{ marginTop: 0 }}
+                              onClick={handleApplyCustomFfmpegPath}
+                              disabled={ffmpegDiagLoading}
+                            >
+                              Test &amp; Save
+                            </button>
+                            {ffmpegCustomPath && (
+                              <button
+                                type="button"
+                                className="settings-logout-btn"
+                                style={{ marginTop: 0 }}
+                                onClick={handleClearCustomFfmpegPath}
+                                disabled={ffmpegDiagLoading}
+                              >
+                                <Trash2 size={14} />
+                                <span>Clear</span>
+                              </button>
+                            )}
+                          </div>
+                          {ffmpegDiagError && (
+                            <span style={{ color: "#f87171", fontSize: "12px" }}>
+                              {ffmpegDiagError}
+                            </span>
+                          )}
+                        </div>
+                      </SettingsRow>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           )}
           {activeTab === "history" && (
