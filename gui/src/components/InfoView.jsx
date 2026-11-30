@@ -33,6 +33,7 @@ import {
   isSingleMovieDetails,
 } from "../utils/common";
 import Dropdown from "./common/Dropdown";
+import { useUIStore } from "../state/uiStore";
 import MediaEnrichmentMeta, {
   MediaEnrichmentBadges,
 } from "./info/MediaEnrichmentMeta";
@@ -117,6 +118,13 @@ export default function InfoView({
           : "Anime";
 
   const [id, setId] = useState(propId);
+  const infoStateKey = `${type}:${id}`;
+  const infoWrapperRef = useRef(null);
+  const infoScrollRestoredRef = useRef(false);
+  const infoScrollTimerRef = useRef(null);
+  const setInfoViewState = useUIStore((s) => s.setInfoViewState);
+  const invalidateCatalogCache = useUIStore((s) => s.invalidateCatalogCache);
+
   const [localMalProvider, setLocalMalProvider] =
     useState(propLocalMalProvider);
   const [details, setDetails] = useState(null);
@@ -422,7 +430,16 @@ export default function InfoView({
 
   const [selectedItems, setSelectedItems] = useState(new Set());
   const [isDescExpanded, setIsDescExpanded] = useState(false);
-  const [dubSelect, setDubSelect] = useState("sub");
+  const [dubSelect, setDubSelectState] = useState(
+    () => useUIStore.getState().infoView[`${type}:${propId}`]?.dubSelect || "sub",
+  );
+  const setDubSelect = useCallback(
+    (val) => {
+      setDubSelectState(val);
+      setInfoViewState(`${type}:${id}`, { dubSelect: val });
+    },
+    [type, id, setInfoViewState],
+  );
   const [rangeInput, setRangeInput] = useState("");
   const [lastClickedId, setLastClickedId] = useState(null);
   const [isRangeInputInvalid, setIsRangeInputInvalid] = useState(false);
@@ -995,10 +1012,16 @@ export default function InfoView({
     touchDistRef.current = 0;
   };
   const [installedExtensions, setInstalledExtensions] = useState(null);
-  const [sortDirection, setSortDirection] = useState(() =>
-    sortOrder === "desc" ? "desc" : "asc",
-  );
-  const [selectedSeason, setSelectedSeason] = useState("all");
+  const [sortDirection, setSortDirection] = useState(() => {
+    const saved = useUIStore.getState().infoView[`${type}:${propId}`]?.sortOrder;
+    if (saved === "asc" || saved === "desc") return saved;
+    return sortOrder === "desc" ? "desc" : "asc";
+  });
+  const [selectedSeason, setSelectedSeason] = useState(() => {
+    const saved =
+      useUIStore.getState().infoView[`${type}:${propId}`]?.selectedSeason;
+    return saved || "all";
+  });
 
   useEffect(() => {
     if (sortOrder === "asc" || sortOrder === "desc") {
@@ -1092,13 +1115,57 @@ export default function InfoView({
   // Automatically select the last playing season, or Season 1, when availableSeasons or historyProgress changes
   useEffect(() => {
     userSelectedSeasonRef.current = false;
+    infoScrollRestoredRef.current = false;
   }, [id, type]);
+
+  useEffect(() => {
+    if (
+      loading ||
+      !details ||
+      !infoWrapperRef.current ||
+      infoScrollRestoredRef.current
+    ) {
+      return;
+    }
+    const savedScroll =
+      useUIStore.getState().infoView[infoStateKey]?.scrollTop || 0;
+    if (savedScroll > 0) {
+      requestAnimationFrame(() => {
+        if (infoWrapperRef.current) {
+          infoWrapperRef.current.scrollTop = savedScroll;
+        }
+      });
+    }
+    infoScrollRestoredRef.current = true;
+  }, [loading, details, infoStateKey]);
+
+  const handleInfoScroll = useCallback(
+    (e) => {
+      const top = e.target.scrollTop;
+      if (infoScrollTimerRef.current) clearTimeout(infoScrollTimerRef.current);
+      infoScrollTimerRef.current = setTimeout(() => {
+        setInfoViewState(infoStateKey, { scrollTop: top });
+      }, 200);
+    },
+    [infoStateKey, setInfoViewState],
+  );
 
   useEffect(() => {
     if (userSelectedSeasonRef.current) return;
     if (propTargetSeason !== undefined && propTargetSeason !== null) {
       if (availableSeasons.includes(Number(propTargetSeason))) {
         setSelectedSeason(String(propTargetSeason));
+        return;
+      }
+    }
+    const savedSeason =
+      useUIStore.getState().infoView[`${type}:${id}`]?.selectedSeason;
+    if (
+      savedSeason &&
+      (savedSeason === "all" || availableSeasons.includes(Number(savedSeason)))
+    ) {
+      if (availableSeasons.length > 0) {
+        setSelectedSeason(savedSeason);
         return;
       }
     }
@@ -1339,8 +1406,10 @@ export default function InfoView({
       }
 
       if (isInitial) {
-        let savedSort = null;
-        if (window.sharedStateAPI && window.sharedStateAPI.getSettings) {
+        const persistedInfoSort =
+          useUIStore.getState().infoView[`${type}:${id}`]?.sortOrder;
+        let savedSort = persistedInfoSort || null;
+        if (!savedSort && window.sharedStateAPI && window.sharedStateAPI.getSettings) {
           try {
             const res = await window.sharedStateAPI.getSettings([
               "infoSortOrder",
@@ -2825,14 +2894,14 @@ export default function InfoView({
   };
 
   const invalidateAllCatalogCaches = () => {
-    if (window.catalogCache) {
-      delete window.catalogCache.Anime_mal;
-      delete window.catalogCache.Manga_mal;
-      delete window.catalogCache.Anime_local;
-      delete window.catalogCache.Manga_local;
-      delete window.catalogCache.Anime_provider;
-      delete window.catalogCache.Manga_provider;
-    }
+    invalidateCatalogCache([
+      "Anime_mal",
+      "Manga_mal",
+      "Anime_local",
+      "Manga_local",
+      "Anime_provider",
+      "Manga_provider",
+    ]);
   };
 
   // MAL Status sync
@@ -3057,10 +3126,8 @@ export default function InfoView({
         );
         return false;
       }
-      if (type === "Movies" && window.catalogCache) {
-        Object.keys(window.catalogCache).forEach((k) => {
-          if (k.startsWith("Movies_")) delete window.catalogCache[k];
-        });
+      if (type === "Movies") {
+        invalidateCatalogCache((k) => k.startsWith("Movies_"));
       }
     } catch (err) {
       console.error("Failed to migrate provider in database:", err);
@@ -3841,7 +3908,11 @@ export default function InfoView({
   }).length;
 
   return (
-    <div className="info-wrapper">
+    <div
+      ref={infoWrapperRef}
+      onScroll={handleInfoScroll}
+      className="info-wrapper"
+    >
       {details?.image && (
         <div
           className="info-blur-bg"
@@ -4730,6 +4801,7 @@ export default function InfoView({
                   setSortOrder(newOrder);
                   if (newOrder === "asc" || newOrder === "desc") {
                     setSortDirection(newOrder);
+                    setInfoViewState(infoStateKey, { sortOrder: newOrder });
                     if (
                       window.sharedStateAPI &&
                       window.sharedStateAPI.updateSetting
@@ -4780,6 +4852,7 @@ export default function InfoView({
                     userSelectedSeasonRef.current = true;
                     setSelectedItems(new Set());
                     setSelectedSeason(v);
+                    setInfoViewState(infoStateKey, { selectedSeason: v });
                   }}
                   options={[
                     ...availableSeasons.map((s) => ({

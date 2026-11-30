@@ -28,6 +28,7 @@ import {
 } from "../../utils/common";
 import SettingsRow from "./SettingsRow";
 import Dropdown from "../common/Dropdown";
+import { useUIStore } from "../../state/uiStore";
 import "../css/SettingsView.css";
 import "../css/InfoEnrichment.css";
 
@@ -392,16 +393,27 @@ export default function SettingsView({
     return ext?.icon || null;
   };
 
+  const persistedTab = useUIStore((s) => s.settingsTab);
+  const setPersistedSettingsTab = useUIStore((s) => s.setSettingsTab);
+  const invalidateCatalogCache = useUIStore((s) => s.invalidateCatalogCache);
+
   const [hasChanges, setHasChanges] = useState(false);
-  const [activeTab, setActiveTab] = useState(() => {
+  const [activeTab, setActiveTabState] = useState(() => {
     if (initialTab === "anime_manga") return "anime";
-    return initialTab || "general";
+    return initialTab || persistedTab || "general";
   });
 
+  const setActiveTab = (tab) => {
+    const safeTab = tab === "anime_manga" ? "anime" : tab || "general";
+    setActiveTabState(safeTab);
+    setPersistedSettingsTab(safeTab);
+  };
+
   useEffect(() => {
-    setActiveTab(
-      initialTab === "anime_manga" ? "anime" : initialTab || "general",
-    );
+    if (!initialTab) return;
+    const mapped = initialTab === "anime_manga" ? "anime" : initialTab;
+    setActiveTabState(mapped);
+    setPersistedSettingsTab(mapped);
   }, [initialTab]);
 
   useEffect(() => {
@@ -1208,11 +1220,11 @@ export default function SettingsView({
           dirty.Mangaprovider ||
           dirty.Moviesprovider
         ) {
-          if (window.catalogCache) {
-            delete window.catalogCache[`Anime_provider`];
-            delete window.catalogCache[`Manga_provider`];
-            delete window.catalogCache[`Movies_provider`];
-          }
+          invalidateCatalogCache([
+            "Anime_provider",
+            "Manga_provider",
+            "Movies_provider",
+          ]);
         }
 
         if (onSettingsSaved) {

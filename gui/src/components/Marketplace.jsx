@@ -14,10 +14,28 @@ import {
 import Swal from "sweetalert2";
 import { swalSuccess, swalError, swalConfirm } from "../utils/swal";
 import Dropdown from "./common/Dropdown";
+import { useUIStore } from "../state/uiStore";
 import "./css/Marketplace.css";
 
 export default function Marketplace({ initialType }) {
-  const [activeType, setActiveType] = useState(initialType || "Anime");
+  const persistedType = useUIStore((s) => s.marketplaceType);
+  const setPersistedType = useUIStore((s) => s.setMarketplaceType);
+  const invalidateCatalogCache = useUIStore((s) => s.invalidateCatalogCache);
+
+  const [activeType, setActiveTypeState] = useState(
+    () => initialType || persistedType || "Anime",
+  );
+  const setActiveType = (nextType) => {
+    setActiveTypeState(nextType);
+    setPersistedType(nextType);
+  };
+
+  useEffect(() => {
+    if (initialType) {
+      setActiveTypeState(initialType);
+      setPersistedType(initialType);
+    }
+  }, [initialType]);
   const [extensions, setExtensions] = useState([]);
   const [repos, setRepos] = useState([]);
   const [selectedRepoFilter, setSelectedRepoFilter] = useState("all");
@@ -327,11 +345,11 @@ export default function Marketplace({ initialType }) {
         });
       }
 
-      if (window.catalogCache) {
-        delete window.catalogCache[`${activeType}_provider`];
-        delete window.catalogCache[`${activeType}_trending`];
-        delete window.catalogCache[`${activeType}_latest`];
-      }
+      invalidateCatalogCache([
+        `${activeType}_provider`,
+        `${activeType}_trending`,
+        `${activeType}_latest`,
+      ]);
 
       setActiveProviders((prev) => ({
         ...prev,

@@ -7,6 +7,11 @@ const { getChangelog } = require("../utils/changelog");
 const { getKeyValue, setKeyValue, run } = require("../utils/db");
 const { maskApiKey } = require("../utils/mediaEnrichment");
 const {
+  sanitizeUIState,
+  getPayloadByteSize,
+  UI_STATE_MAX_BYTES,
+} = require("../utils/uiState");
+const {
   getFfmpegDiagnostics,
   invalidateBinaryCache,
   isAndroidRuntime,
@@ -359,6 +364,63 @@ router.post("/api/system/ffmpeg/recheck", async (req, res) => {
   } catch (err) {
     logger.error("Failed to recheck FFmpeg diagnostics: " + err.message);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Persisted UI workspace state (navigation, layout, filters, scroll)
+router.get("/api/state/ui", async (req, res) => {
+  try {
+    const raw = await getKeyValue("Settings", "uiState");
+    const state = sanitizeUIState(raw);
+    return res.json({ ok: true, state });
+  } catch (err) {
+    logger.error("Failed to read UI state: " + err.message);
+    return res.status(500).json({ ok: false, error: "Failed to read UI state" });
+  }
+});
+
+router.put("/api/state/ui", async (req, res) => {
+  try {
+    const rawCandidate =
+      req.body && typeof req.body === "object" && "state" in req.body
+        ? req.body.state
+        : req.body;
+
+    if (
+      !rawCandidate ||
+      typeof rawCandidate !== "object" ||
+      Array.isArray(rawCandidate)
+    ) {
+      return res.status(400).json({ ok: false, error: "Invalid UI state payload" });
+    }
+
+    if (getPayloadByteSize(rawCandidate) > UI_STATE_MAX_BYTES) {
+      return res.status(413).json({
+        ok: false,
+        error: `UI state payload exceeds ${UI_STATE_MAX_BYTES} byte limit`,
+      });
+    }
+
+    const sanitized = sanitizeUIState(rawCandidate);
+    if (!sanitized) {
+      return res.status(400).json({
+        ok: false,
+        error: "Unsupported or invalid UI state schema",
+      });
+    }
+
+    if (getPayloadByteSize(sanitized) > UI_STATE_MAX_BYTES) {
+      return res.status(413).json({
+        ok: false,
+        error: `Sanitized UI state payload exceeds ${UI_STATE_MAX_BYTES} byte limit`,
+      });
+    }
+
+    await setKeyValue("Settings", "uiState", sanitized);
+    return res.json({ ok: true, state: sanitized });
+  } catch (err) {
+    logger.error("Failed to save UI state: " + err.message);
+    return res.status(500).json({ ok: false, error: "Failed to save UI state" });
   }
 });
 

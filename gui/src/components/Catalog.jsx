@@ -27,6 +27,7 @@ import RecentHistory from "./catalog/RecentHistory";
 import AiringCalendar from "./catalog/AiringCalendar";
 import CatalogGrid from "./catalog/CatalogGrid";
 import TagPickerModal from "./catalog/TagPickerModal";
+import { useUIStore } from "../state/uiStore";
 
 const UNIVERSAL_GENRES = [
   "Action",
@@ -316,6 +317,7 @@ function matchItemFilters(item, filters) {
 }
 
 export default function Catalog({
+  viewName: propViewName,
   type,
   provider,
   onSelectMedia,
@@ -324,6 +326,18 @@ export default function Catalog({
   malLoggedIn = false,
   onNavigate,
 }) {
+  const viewName =
+    propViewName ||
+    (provider === "local"
+      ? "home"
+      : provider === "provider"
+        ? "discover"
+        : "filters");
+  const persistedKey = `${viewName}:${type}`;
+  const setCatalogState = useUIStore((s) => s.setCatalogState);
+  const setCatalogCache = useUIStore((s) => s.setCatalogCache);
+  const invalidateCatalogCache = useUIStore((s) => s.invalidateCatalogCache);
+
   const lastRequestRef = useRef(null);
   const sentinelRef = useRef(null);
   const infiniteObserverRef = useRef(null);
@@ -346,11 +360,9 @@ export default function Catalog({
     didFetchRef.current = false;
   }
 
-  if (!window.catalogCache) {
-    window.catalogCache = {};
-  }
   const cacheKey = `${type}_${provider}`;
-  const cache = window.catalogCache[cacheKey];
+  const cache = useUIStore.getState().catalogCache[cacheKey];
+  const persistedCatalog = useUIStore.getState().catalog[persistedKey];
 
   const [data, setData] = useState(
     () =>
@@ -363,17 +375,23 @@ export default function Catalog({
   );
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState(
-    () => cache?.searchQuery || "",
+    () => cache?.searchQuery ?? persistedCatalog?.searchQuery ?? "",
   );
-  const [currentPage, setCurrentPage] = useState(() => cache?.currentPage || 1);
+  const [currentPage, setCurrentPage] = useState(
+    () => cache?.currentPage || persistedCatalog?.currentPage || 1,
+  );
   const [activeFilters, setActiveFilters] = useState(() => {
     if (cache?.activeFilters && Object.keys(cache.activeFilters).length > 0) {
       return cache.activeFilters;
     }
+    if (
+      persistedCatalog?.filters &&
+      Object.keys(persistedCatalog.filters).length > 0
+    ) {
+      return persistedCatalog.filters;
+    }
     if (provider === "local") {
-      const savedTag = sessionStorage.getItem(`active_tag_${type}`);
-      const defaultTag =
-        savedTag || (type === "Manga" ? "Reading" : "Watching");
+      const defaultTag = type === "Manga" ? "Reading" : "Watching";
       return { tag: defaultTag };
     }
     return {};
@@ -384,12 +402,15 @@ export default function Catalog({
   const [errorMsg, setErrorMsg] = useState(() => cache?.errorMsg || "");
   const [localTags, setLocalTags] = useState([]);
   const [tagModalMedia, setTagModalMedia] = useState(null);
-  const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(
-    () => provider === "mal" && type !== "Movies",
-  );
+  const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(() => {
+    if (persistedCatalog?.isFilterPanelOpen !== undefined) {
+      return persistedCatalog.isFilterPanelOpen;
+    }
+    return provider === "mal" && type !== "Movies";
+  });
   const [providerMetadataList, setProviderMetadataList] = useState([]);
   const [catalogSource, setCatalogSource] = useState(() => {
-    return sessionStorage.getItem(`catalog_source_${type}`) || "mal";
+    return persistedCatalog?.source || "mal";
   });
   const [totalCount, setTotalCount] = useState(null);
   const tagChipsRef = useRef(null);
@@ -416,7 +437,7 @@ export default function Catalog({
             );
             if (!match) {
               setCatalogSource("mal");
-              sessionStorage.setItem(`catalog_source_${type}`, "mal");
+              setCatalogState(persistedKey, { source: "mal" });
             }
           }
         }
@@ -493,11 +514,11 @@ export default function Catalog({
       });
 
       if (!response?.error) {
-        if (window.catalogCache) {
-          delete window.catalogCache[`Anime_local`];
-          delete window.catalogCache[`Manga_local`];
-          delete window.catalogCache[`Movies_local`];
-        }
+        invalidateCatalogCache([
+          "Anime_local",
+          "Manga_local",
+          "Movies_local",
+        ]);
         if (provider === "local") {
           setData((prev) => {
             if (!prev || !prev.results) return prev;
@@ -556,11 +577,11 @@ export default function Catalog({
       });
 
       if (!response?.error) {
-        if (window.catalogCache) {
-          delete window.catalogCache[`Anime_local`];
-          delete window.catalogCache[`Manga_local`];
-          delete window.catalogCache[`Movies_local`];
-        }
+        invalidateCatalogCache([
+          "Anime_local",
+          "Manga_local",
+          "Movies_local",
+        ]);
         if (provider === "local") {
           setData((prev) => {
             if (!prev || !prev.results) return prev;
@@ -714,8 +735,7 @@ export default function Catalog({
   const [dragOverIndex, setDragOverIndex] = useState(null);
 
   const [discoverTab, setDiscoverTab] = useState(
-    () =>
-      cache?.discoverTab || sessionStorage.getItem("discover_tab") || "latest",
+    () => cache?.discoverTab || persistedCatalog?.discoverTab || "latest",
   );
 
   const [fetchedPages, setFetchedPages] = useState(
@@ -735,40 +755,61 @@ export default function Catalog({
 
   const lastLoadedKeyRef = useRef(`${type}_${provider}`);
   const scrollDebounceRef = useRef(null);
+  const persistedScrollTimerRef = useRef(null);
 
   const handleScroll = (e) => {
     const scrollTop = e.target.scrollTop;
-    const cacheKey = `${type}_${provider}`;
-    if (!window.catalogCache) {
-      window.catalogCache = {};
-    }
-    if (!window.catalogCache[cacheKey]) {
-      window.catalogCache[cacheKey] = {};
-    }
+    const activeCacheKey = `${type}_${provider}`;
+    const currentCacheEntry =
+      useUIStore.getState().catalogCache[activeCacheKey] || {};
 
     if (discoverTab === "calendar") {
-      window.catalogCache[cacheKey].calendarScrollPosition = scrollTop;
+      setCatalogCache(activeCacheKey, { calendarScrollPosition: scrollTop });
+      if (persistedScrollTimerRef.current) {
+        clearTimeout(persistedScrollTimerRef.current);
+      }
+      persistedScrollTimerRef.current = setTimeout(() => {
+        setCatalogState(persistedKey, { calendarScrollTop: scrollTop });
+      }, 200);
       return;
     }
 
     // CRITICAL: If the view was just mounted and scroll restoration hasn't completed,
     // do not allow an initial mount event (scrollTop = 0) to wipe out the saved scroll position!
+    const savedPersistedScroll =
+      useUIStore.getState().catalog[persistedKey]?.scrollTop || 0;
     if (
       !isRestoredRef.current &&
-      ((window.catalogCache[cacheKey]?.scrollPosition || 0) > 10 ||
-        (window.catalogCache[cacheKey]?.lastActivePage || 1) > 1)
+      ((currentCacheEntry?.scrollPosition || 0) > 10 ||
+        (currentCacheEntry?.lastActivePage || 1) > 1 ||
+        savedPersistedScroll > 10)
     ) {
       return;
     }
 
-    window.catalogCache[cacheKey].scrollPosition = scrollTop;
-
     if (scrollTop <= 10) {
-      window.catalogCache[cacheKey].lastActivePage = 1;
-      window.catalogCache[cacheKey].cardIndexInPage = 0;
-      window.catalogCache[cacheKey].cardTopOffset = 0;
+      setCatalogCache(activeCacheKey, {
+        scrollPosition: scrollTop,
+        lastActivePage: 1,
+        cardIndexInPage: 0,
+        cardTopOffset: 0,
+      });
+      if (persistedScrollTimerRef.current) {
+        clearTimeout(persistedScrollTimerRef.current);
+      }
+      persistedScrollTimerRef.current = setTimeout(() => {
+        setCatalogState(persistedKey, { scrollTop: 0 });
+      }, 200);
       return;
     }
+
+    setCatalogCache(activeCacheKey, { scrollPosition: scrollTop });
+    if (persistedScrollTimerRef.current) {
+      clearTimeout(persistedScrollTimerRef.current);
+    }
+    persistedScrollTimerRef.current = setTimeout(() => {
+      setCatalogState(persistedKey, { scrollTop });
+    }, 200);
 
     // Debounce layout-thrashing DOM queries and offset measurements during fast scrolling
     if (scrollDebounceRef.current) {
@@ -809,11 +850,11 @@ export default function Catalog({
           const cardEl = cards[topCardIdx];
           const cardOffset = cardEl ? visibleTop - cardEl.offsetTop : 0;
 
-          if (window.catalogCache && window.catalogCache[cacheKey]) {
-            window.catalogCache[cacheKey].lastActivePage = activePage;
-            window.catalogCache[cacheKey].cardIndexInPage = cardInPage;
-            window.catalogCache[cacheKey].cardTopOffset = cardOffset;
-          }
+          setCatalogCache(activeCacheKey, {
+            lastActivePage: activePage,
+            cardIndexInPage: cardInPage,
+            cardTopOffset: cardOffset,
+          });
         }
       }
     }, 150);
@@ -823,20 +864,14 @@ export default function Catalog({
     const activeKey = lastLoadedKeyRef.current;
     if (!activeKey) return;
     if (!didFetchRef.current) return;
-    if (!window.catalogCache) {
-      window.catalogCache = {};
-    }
-    const existingScroll = window.catalogCache[activeKey]?.scrollPosition || 0;
-    const existingLastActivePage =
-      window.catalogCache[activeKey]?.lastActivePage || currentPage;
-    const existingCardIndexInPage =
-      window.catalogCache[activeKey]?.cardIndexInPage || 0;
-    const existingCardTopOffset =
-      window.catalogCache[activeKey]?.cardTopOffset || 0;
-    const existingCalendarScroll =
-      window.catalogCache[activeKey]?.calendarScrollPosition || 0;
+    const prevCache = useUIStore.getState().catalogCache[activeKey] || {};
+    const existingScroll = prevCache.scrollPosition || 0;
+    const existingLastActivePage = prevCache.lastActivePage || currentPage;
+    const existingCardIndexInPage = prevCache.cardIndexInPage || 0;
+    const existingCardTopOffset = prevCache.cardTopOffset || 0;
+    const existingCalendarScroll = prevCache.calendarScrollPosition || 0;
 
-    window.catalogCache[activeKey] = {
+    setCatalogCache(activeKey, {
       data,
       searchQuery,
       currentPage,
@@ -853,7 +888,15 @@ export default function Catalog({
       cardIndexInPage: existingCardIndexInPage,
       cardTopOffset: existingCardTopOffset,
       calendarScrollPosition: existingCalendarScroll,
-    };
+    });
+    setCatalogState(persistedKey, {
+      source: catalogSource,
+      filters: activeFilters,
+      searchQuery,
+      currentPage,
+      discoverTab,
+      isFilterPanelOpen,
+    });
   }, [
     data,
     searchQuery,
@@ -866,44 +909,54 @@ export default function Catalog({
     fetchedPages,
     loadedPageStart,
     loadedPageEnd,
+    catalogSource,
+    isFilterPanelOpen,
   ]);
 
   useEffect(() => {
-    const cacheKey = `${type}_${provider}`;
-    const cache = window.catalogCache[cacheKey];
+    const activeCacheKey = `${type}_${provider}`;
+    const currentCache = useUIStore.getState().catalogCache[activeCacheKey];
+    const currentPersisted = useUIStore.getState().catalog[persistedKey];
     if (
-      cache &&
+      (currentCache || (currentPersisted?.scrollTop || 0) > 0 || (currentPersisted?.calendarScrollTop || 0) > 0) &&
       wrapperRef.current &&
       data?.results &&
       data.results.length > 0 &&
       !isRestoredRef.current
     ) {
       if (discoverTab === "calendar") {
-        wrapperRef.current.scrollTop = cache.calendarScrollPosition || 0;
+        wrapperRef.current.scrollTop =
+          currentCache?.calendarScrollPosition ??
+          currentPersisted?.calendarScrollTop ??
+          0;
         isRestoredRef.current = true;
         return;
       }
 
       const applyScroll = () => {
         if (!wrapperRef.current) return;
-        let restoredScroll = cache.scrollPosition || 0;
+        let restoredScroll =
+          currentCache?.scrollPosition ?? currentPersisted?.scrollTop ?? 0;
         const headerEl = wrapperRef.current.querySelector(".catalog-header");
         const headerHeight = headerEl ? headerEl.offsetHeight : 80;
 
-        if (cache.lastActivePage && cache.cardIndexInPage !== undefined) {
+        if (
+          currentCache?.lastActivePage &&
+          currentCache?.cardIndexInPage !== undefined
+        ) {
           const cards = wrapperRef.current.querySelectorAll(".media-card");
           let targetCardIdx = 0;
-          for (let p = loadedPageStart; p < cache.lastActivePage; p++) {
+          for (let p = loadedPageStart; p < currentCache.lastActivePage; p++) {
             targetCardIdx += fetchedPages[p]?.length || 0;
           }
-          targetCardIdx += cache.cardIndexInPage || 0;
+          targetCardIdx += currentCache.cardIndexInPage || 0;
 
           if (cards && cards[targetCardIdx]) {
             restoredScroll = Math.max(
               0,
               cards[targetCardIdx].offsetTop -
                 headerHeight +
-                (cache.cardTopOffset || 0),
+                (currentCache.cardTopOffset || 0),
             );
           }
         }
@@ -1297,7 +1350,7 @@ export default function Catalog({
 
   const handleCatalogSourceChange = (newSource) => {
     setCatalogSource(newSource);
-    sessionStorage.setItem(`catalog_source_${type}`, newSource);
+    setCatalogState(persistedKey, { source: newSource, currentPage: 1 });
     setCurrentPage(1);
     setData(null);
     setFetchedPages({});
@@ -1568,44 +1621,58 @@ export default function Catalog({
   }, [type, provider]);
 
   useEffect(() => {
-    const cacheKey = `${type}_${provider}`;
-    const cache = window.catalogCache[cacheKey];
+    const activeCacheKey = `${type}_${provider}`;
+    const currentCache = useUIStore.getState().catalogCache[activeCacheKey];
+    const savedCatalog = useUIStore.getState().catalog[persistedKey];
 
     if (
-      cache &&
-      (!initialSearchQuery || cache.searchQuery === initialSearchQuery)
+      currentCache &&
+      (!initialSearchQuery || currentCache.searchQuery === initialSearchQuery)
     ) {
-      lastLoadedKeyRef.current = cacheKey;
-      setSearchQuery(cache.searchQuery || "");
-      setCurrentPage(cache.currentPage || cache.lastActivePage || 1);
-      setActiveFilters(cache.activeFilters || {});
-      setAvailableFilters(cache.availableFilters || null);
-      setErrorMsg(cache.errorMsg || "");
-      if (cache.discoverTab) setDiscoverTab(cache.discoverTab);
-      if (cache.infiniteScroll !== undefined)
-        setInfiniteScroll(cache.infiniteScroll);
+      lastLoadedKeyRef.current = activeCacheKey;
+      setSearchQuery(currentCache.searchQuery || "");
+      setCurrentPage(
+        currentCache.currentPage || currentCache.lastActivePage || 1,
+      );
+      setActiveFilters(currentCache.activeFilters || {});
+      setAvailableFilters(currentCache.availableFilters || null);
+      setErrorMsg(currentCache.errorMsg || "");
+      if (currentCache.discoverTab) setDiscoverTab(currentCache.discoverTab);
+      if (currentCache.infiniteScroll !== undefined)
+        setInfiniteScroll(currentCache.infiniteScroll);
 
-      if (cache.data?.results && cache.data.results.length > 0) {
-        setData(cache.data);
-        setFetchedPages(cache.fetchedPages || {});
-        setLoadedPageStart(cache.loadedPageStart || 1);
-        setLoadedPageEnd(cache.loadedPageEnd || cache.currentPage || 1);
+      if (currentCache.data?.results && currentCache.data.results.length > 0) {
+        setData(currentCache.data);
+        setFetchedPages(currentCache.fetchedPages || {});
+        setLoadedPageStart(currentCache.loadedPageStart || 1);
+        setLoadedPageEnd(
+          currentCache.loadedPageEnd || currentCache.currentPage || 1,
+        );
         isRestoredRef.current = false;
         didFetchRef.current = true;
       } else {
         isRestoredRef.current = false;
         didFetchRef.current = true;
-        fetchData(cache.currentPage || 1, cache.activeFilters || {});
+        fetchData(
+          currentCache.currentPage || 1,
+          currentCache.activeFilters || {},
+        );
       }
     } else {
       if ((provider !== "provider" && provider !== "mal") || type !== "Anime") {
         setDiscoverTab("latest");
-        sessionStorage.setItem("discover_tab", "latest");
+        setCatalogState(persistedKey, { discoverTab: "latest" });
+      } else if (savedCatalog?.discoverTab) {
+        setDiscoverTab(savedCatalog.discoverTab);
       }
 
-      setCurrentPage(1);
+      const restoredPage =
+        !initialSearchQuery && savedCatalog?.currentPage
+          ? savedCatalog.currentPage
+          : 1;
+      setCurrentPage(restoredPage);
       setLinkingMalItem(null);
-      const startQuery = initialSearchQuery || "";
+      const startQuery = initialSearchQuery || savedCatalog?.searchQuery || "";
       setSearchQuery(startQuery);
       setFetchedPages({});
       setLoadedPageStart(1);
@@ -1613,14 +1680,25 @@ export default function Catalog({
       isRestoredRef.current = false;
       didFetchRef.current = false;
 
-      const savedTag = sessionStorage.getItem(`active_tag_${type}`);
-      const defaultTag =
-        provider === "local"
-          ? savedTag || (type === "Manga" ? "Reading" : "Watching")
-          : "";
-      const initFilters = defaultTag ? { tag: defaultTag } : {};
+      let initFilters = {};
+      if (
+        savedCatalog?.filters &&
+        Object.keys(savedCatalog.filters).length > 0
+      ) {
+        initFilters = savedCatalog.filters;
+      } else if (provider === "local") {
+        const defaultTag = type === "Manga" ? "Reading" : "Watching";
+        initFilters = { tag: defaultTag };
+      }
       setActiveFilters(initFilters);
-      fetchData(1, initFilters, startQuery, null);
+      fetchData(
+        restoredPage,
+        initFilters,
+        startQuery,
+        null,
+        false,
+        savedCatalog?.source || null,
+      );
     }
 
     if (provider === "local") {
@@ -1738,7 +1816,7 @@ export default function Catalog({
 
   const triggerScrapeSearch = (title) => {
     setDiscoverTab("latest");
-    sessionStorage.setItem("discover_tab", "latest");
+    setCatalogState(persistedKey, { discoverTab: "latest" });
     isRestoredRef.current = false;
     const cleanTitle = title.replace(/LiveChart\s+\d+/i, "").trim();
     setSearchQuery(cleanTitle);
@@ -1907,11 +1985,11 @@ export default function Catalog({
         });
 
         if (!response?.error) {
-          if (window.catalogCache) {
-            delete window.catalogCache[`Anime_local`];
-            delete window.catalogCache[`Manga_local`];
-            delete window.catalogCache[`Movies_local`];
-          }
+          invalidateCatalogCache([
+            "Anime_local",
+            "Manga_local",
+            "Movies_local",
+          ]);
           swalSuccess(
             "Removed",
             isDownloaded
@@ -2062,13 +2140,9 @@ export default function Catalog({
       mediaItemType === "Anime"
         ? mediaItemType
         : type;
-    const cacheKey = `${type}_${provider}`;
-    if (!window.catalogCache) {
-      window.catalogCache = {};
-    }
+    const activeCacheKey = `${type}_${provider}`;
     const currentScroll = wrapperRef.current ? wrapperRef.current.scrollTop : 0;
-    window.catalogCache[cacheKey] = {
-      ...window.catalogCache[cacheKey],
+    setCatalogCache(activeCacheKey, {
       data,
       searchQuery,
       currentPage,
@@ -2082,7 +2156,16 @@ export default function Catalog({
       loadedPageEnd: loadedPageEnd || currentPage,
       scrollPosition: currentScroll,
       lastActivePage: currentPage,
-    };
+    });
+    setCatalogState(persistedKey, {
+      source: catalogSource,
+      filters: activeFilters,
+      searchQuery,
+      currentPage,
+      scrollTop: currentScroll,
+      discoverTab,
+      isFilterPanelOpen,
+    });
     onSelectMedia(
       id,
       prov,
@@ -2107,14 +2190,8 @@ export default function Catalog({
     } else {
       nextFilters[filterName] = val;
     }
-    if (filterName === "tag" && provider === "local") {
-      if (val) {
-        sessionStorage.setItem(`active_tag_${type}`, val);
-      } else {
-        sessionStorage.removeItem(`active_tag_${type}`);
-      }
-    }
     setActiveFilters(nextFilters);
+    setCatalogState(persistedKey, { filters: nextFilters, currentPage: 1 });
     setCurrentPage(1);
     fetchData(1, nextFilters);
   };
@@ -2321,7 +2398,7 @@ export default function Catalog({
         discoverTab={discoverTab}
         onSubTabChange={(tab) => {
           setDiscoverTab(tab);
-          sessionStorage.setItem("discover_tab", tab);
+          setCatalogState(persistedKey, { discoverTab: tab });
           isRestoredRef.current = false;
         }}
         linkingMalItem={linkingMalItem}
