@@ -50,6 +50,7 @@ import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.datasource.cronet.CronetDataSource;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
@@ -142,6 +143,172 @@ public class PlayerActivity extends Activity {
     private int subBorderColor = Color.BLACK;
     private int subBgColor = Color.TRANSPARENT;
     private float subFontSizeSp = 20f;
+    private long subtitleDelayMs = 0L;
+
+    public static class ParsedCue {
+        public final long startMs;
+        public final long endMs;
+        public final CharSequence text;
+
+        public ParsedCue(long startMs, long endMs, CharSequence text) {
+            this.startMs = startMs;
+            this.endMs = endMs;
+            this.text = text;
+        }
+    }
+
+    private List<ParsedCue> customCuesList = null;
+    private final Handler customCueHandler = new Handler(Looper.getMainLooper());
+    private final Runnable customCueRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (isActivityDead() || player == null || playerView == null) return;
+            updateCustomSubtitleCues();
+            if (player.isPlaying()) {
+                customCueHandler.postDelayed(this, 50);
+            } else {
+                customCueHandler.postDelayed(this, 250);
+            }
+        }
+    };
+
+    private void startCustomCueSync() {
+        customCueHandler.removeCallbacks(customCueRunnable);
+        customCueHandler.post(customCueRunnable);
+    }
+
+    private void stopCustomCueSync() {
+        customCueHandler.removeCallbacks(customCueRunnable);
+        customCuesList = null;
+    }
+
+    private void updateCustomSubtitleCues() {
+        if (playerView == null || playerView.getSubtitleView() == null) return;
+        if (selectedSubtitleIndex == -1 || customCuesList == null || customCuesList.isEmpty() || player == null) {
+            if (selectedSubtitleIndex == -1) {
+                playerView.getSubtitleView().setCues(java.util.Collections.emptyList());
+            }
+            return;
+        }
+        long currentPos = player.getCurrentPosition();
+        long effectivePos = currentPos - subtitleDelayMs;
+        List<androidx.media3.common.text.Cue> active = new ArrayList<>();
+        for (ParsedCue cue : customCuesList) {
+            if (cue.startMs <= effectivePos && effectivePos <= cue.endMs) {
+                active.add(new androidx.media3.common.text.Cue.Builder().setText(cue.text).build());
+            }
+        }
+        playerView.getSubtitleView().setCues(active);
+    }
+
+    private static long parseTimestamp(String timeStr) {
+        if (timeStr == null) return -1;
+        timeStr = timeStr.trim().replace(',', '.');
+        String[] parts = timeStr.split(":");
+        try {
+            if (parts.length == 3) {
+                long hours = Long.parseLong(parts[0].trim());
+                long mins = Long.parseLong(parts[1].trim());
+                double secs = Double.parseDouble(parts[2].trim());
+                return (long) ((hours * 3600 + mins * 60 + secs) * 1000);
+            } else if (parts.length == 2) {
+                long mins = Long.parseLong(parts[0].trim());
+                double secs = Double.parseDouble(parts[1].trim());
+                return (long) ((mins * 60 + secs) * 1000);
+            }
+        } catch (Exception ignored) {}
+        return -1;
+    }
+
+    private List<ParsedCue> parseSubtitleContent(String content) {
+        List<ParsedCue> cues = new ArrayList<>();
+        if (content == null || content.isEmpty()) return cues;
+
+        String[] lines = content.replace("\r\n", "\n").replace("\r", "\n").split("\n");
+        long currentStart = -1;
+        long currentEnd = -1;
+        StringBuilder currentText = new StringBuilder();
+
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.contains("-->")) {
+                if (currentStart != -1 && currentEnd != -1 && currentText.length() > 0) {
+                    String clean = currentText.toString().trim().replaceAll("<[^>]+>", "");
+                    cues.add(new ParsedCue(currentStart, currentEnd, clean));
+                    currentText.setLength(0);
+                }
+                String[] parts = trimmed.split("-->");
+                if (parts.length == 2) {
+                    String startStr = parts[0].trim().split("\\s+")[0];
+                    String endStr = parts[1].trim().split("\\s+")[0];
+                    currentStart = parseTimestamp(startStr);
+                    currentEnd = parseTimestamp(endStr);
+                }
+            } else if (currentStart != -1 && currentEnd != -1) {
+                if (trimmed.isEmpty()) {
+                    if (currentText.length() > 0) {
+                        String clean = currentText.toString().trim().replaceAll("<[^>]+>", "");
+                        cues.add(new ParsedCue(currentStart, currentEnd, clean));
+                        currentText.setLength(0);
+                    }
+                    currentStart = -1;
+                    currentEnd = -1;
+                } else {
+                    if (!trimmed.matches("^\\d+$")) {
+                        if (currentText.length() > 0) currentText.append("\n");
+                        currentText.append(trimmed);
+                    }
+                }
+            }
+        }
+        if (currentStart != -1 && currentEnd != -1 && currentText.length() > 0) {
+            String clean = currentText.toString().trim().replaceAll("<[^>]+>", "");
+            cues.add(new ParsedCue(currentStart, currentEnd, clean));
+        }
+        return cues;
+    }
+
+    private void loadSubtitleCues(final String subUrl) {
+        if (subUrl == null || subUrl.isEmpty()) {
+            stopCustomCueSync();
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String fullUrl = subUrl;
+                    if (fullUrl.startsWith("/")) {
+                        fullUrl = "http://127.0.0.1:9545" + fullUrl;
+                    }
+                    URL u = new URL(fullUrl);
+                    HttpURLConnection conn = (HttpURLConnection) u.openConnection();
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(8000);
+                    if (conn.getResponseCode() == 200) {
+                        BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), "UTF-8"));
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = reader.readLine()) != null) {
+                            sb.append(line).append("\n");
+                        }
+                        reader.close();
+                        final List<ParsedCue> cues = parseSubtitleContent(sb.toString());
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (isActivityDead()) return;
+                                customCuesList = cues;
+                                startCustomCueSync();
+                            }
+                        });
+                    }
+                } catch (Exception e) {
+                    Log.e("PlayerActivity", "Error loading subtitle cues: " + e.getMessage());
+                }
+            }
+        }).start();
+    }
 
     private int parseColorHex(String hex, int defaultColor) {
         if (hex == null || hex.isEmpty() || "transparent".equalsIgnoreCase(hex) || "none".equalsIgnoreCase(hex)) {
@@ -1324,7 +1491,9 @@ public class PlayerActivity extends Activity {
             }
 
             Log.d("PlayerActivity", "initializePlayer: videoUrl=" + videoUrl + ", headers=" + headers.toString());
-            rawPlayer = new ExoPlayer.Builder(this).build();
+            DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this)
+                    .setEnableAudioTrackPlaybackParams(true);
+            rawPlayer = new ExoPlayer.Builder(this, renderersFactory).build();
             player = new ForwardingPlayer(rawPlayer) {
                 @Override
                 public Player.Commands getAvailableCommands() {
@@ -1414,6 +1583,11 @@ public class PlayerActivity extends Activity {
                 @Override
                 public void onRenderedFirstFrame() {
                     hideLoading();
+                }
+
+                @Override
+                public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
+                    updateCustomSubtitleCues();
                 }
 
                 @Override
@@ -1912,6 +2086,10 @@ public class PlayerActivity extends Activity {
         selectedSubtitleIndex = index;
         if (player == null) return;
         if (index == -1) {
+            stopCustomCueSync();
+            if (playerView != null && playerView.getSubtitleView() != null) {
+                playerView.getSubtitleView().setCues(java.util.Collections.emptyList());
+            }
             player.setTrackSelectionParameters(
                     player.getTrackSelectionParameters()
                             .buildUpon()
@@ -1924,62 +2102,80 @@ public class PlayerActivity extends Activity {
             }
         } else {
             try {
+                String subUrl = "";
                 String targetTrackId = "sub_" + index;
                 String targetLang = "";
                 if (subtitlesArray != null && index >= 0 && index < subtitlesArray.length()) {
-                    targetLang = subtitlesArray.getJSONObject(index).optString("lang", "");
+                    JSONObject sObj = subtitlesArray.getJSONObject(index);
+                    targetLang = sObj.optString("lang", "");
+                    subUrl = sObj.optString("url", "");
                 }
 
-                Tracks currentTracks = player.getCurrentTracks();
-                boolean overrideApplied = false;
+                if (!subUrl.isEmpty()) {
+                    loadSubtitleCues(subUrl);
+                    player.setTrackSelectionParameters(
+                            player.getTrackSelectionParameters()
+                                    .buildUpon()
+                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                    .build()
+                    );
+                } else {
+                    stopCustomCueSync();
+                    Tracks currentTracks = player.getCurrentTracks();
+                    boolean overrideApplied = false;
 
-                TrackSelectionParameters.Builder builder = player.getTrackSelectionParameters().buildUpon();
-                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false);
-                builder.clearOverridesOfType(C.TRACK_TYPE_TEXT);
+                    TrackSelectionParameters.Builder builder = player.getTrackSelectionParameters().buildUpon();
+                    builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false);
+                    builder.clearOverridesOfType(C.TRACK_TYPE_TEXT);
 
-                int globalTextTrackIndex = 0;
-                for (Tracks.Group trackGroup : currentTracks.getGroups()) {
-                    if (trackGroup.getType() == C.TRACK_TYPE_TEXT) {
-                        boolean isCeaGroup = false;
-                        for (int i = 0; i < trackGroup.getMediaTrackGroup().length; i++) {
-                            Format format = trackGroup.getTrackFormat(i);
-                            if (MimeTypes.APPLICATION_CEA608.equals(format.sampleMimeType) ||
-                                MimeTypes.APPLICATION_CEA708.equals(format.sampleMimeType)) {
-                                isCeaGroup = true;
+                    int globalTextTrackIndex = 0;
+                    for (Tracks.Group trackGroup : currentTracks.getGroups()) {
+                        if (trackGroup.getType() == C.TRACK_TYPE_TEXT) {
+                            boolean isCeaGroup = false;
+                            for (int i = 0; i < trackGroup.getMediaTrackGroup().length; i++) {
+                                Format format = trackGroup.getTrackFormat(i);
+                                if (MimeTypes.APPLICATION_CEA608.equals(format.sampleMimeType) ||
+                                    MimeTypes.APPLICATION_CEA708.equals(format.sampleMimeType)) {
+                                    isCeaGroup = true;
+                                    break;
+                                }
+                            }
+                            if (isCeaGroup) {
+                                continue;
+                            }
+
+                            for (int i = 0; i < trackGroup.getMediaTrackGroup().length; i++) {
+                                Format format = trackGroup.getTrackFormat(i);
+                                Log.d("PlayerActivity", "Text track candidate: groupIndex=" + i + ", globalIndex=" + globalTextTrackIndex + ", id=" + format.id + ", lang=" + format.language + ", label=" + format.label);
+
+                                boolean isMatch = (format.id != null && format.id.equals(targetTrackId)) ||
+                                                  (format.language != null && format.language.equals(targetTrackId)) ||
+                                                  (format.label != null && !targetLang.isEmpty() && format.label.equalsIgnoreCase(targetLang)) ||
+                                                  (globalTextTrackIndex == index);
+
+                                if (isMatch) {
+                                    builder.setOverrideForType(new TrackSelectionOverride(trackGroup.getMediaTrackGroup(), i));
+                                    overrideApplied = true;
+                                    if (targetLang.isEmpty() && format.label != null) {
+                                        targetLang = format.label;
+                                    }
+                                    Log.d("PlayerActivity", "Matched subtitle track index=" + index + " to group track " + i + " (label=" + format.label + ")");
+                                    break;
+                                }
+                                globalTextTrackIndex++;
+                            }
+                            if (overrideApplied) {
                                 break;
                             }
-                        }
-                        if (isCeaGroup) {
-                            continue; // Skip embedded CEA closed captions
-                        }
-
-                        for (int i = 0; i < trackGroup.getMediaTrackGroup().length; i++) {
-                            Format format = trackGroup.getTrackFormat(i);
-                            Log.d("PlayerActivity", "Text track candidate: groupIndex=" + i + ", globalIndex=" + globalTextTrackIndex + ", id=" + format.id + ", lang=" + format.language + ", label=" + format.label);
-
-                            boolean isMatch = (format.id != null && format.id.equals(targetTrackId)) ||
-                                              (format.language != null && format.language.equals(targetTrackId)) ||
-                                              (format.label != null && !targetLang.isEmpty() && format.label.equalsIgnoreCase(targetLang)) ||
-                                              (globalTextTrackIndex == index);
-
-                            if (isMatch) {
-                                builder.setOverrideForType(new TrackSelectionOverride(trackGroup.getMediaTrackGroup(), i));
-                                overrideApplied = true;
-                                Log.d("PlayerActivity", "Matched subtitle track index=" + index + " to group track " + i + " (label=" + format.label + ")");
-                                break;
-                            }
-                            globalTextTrackIndex++;
-                        }
-                        if (overrideApplied) {
-                            break;
                         }
                     }
+
+                    player.setTrackSelectionParameters(builder.build());
                 }
 
-                player.setTrackSelectionParameters(builder.build());
-
                 String label = targetLang.isEmpty() ? "Subtitles" : targetLang;
-                Log.d("PlayerActivity", "selectSubtitle index=" + index + ", overrideApplied=" + overrideApplied + ", label=" + label);
+                Log.d("PlayerActivity", "selectSubtitle index=" + index + ", label=" + label);
                 if (showToast) {
                     Toast.makeText(this, "Subtitles: " + label, Toast.LENGTH_SHORT).show();
                 }
@@ -2384,20 +2580,187 @@ public class PlayerActivity extends Activity {
         }
     }
 
+    private TextView createPillButton(String text, View.OnClickListener onClickListener) {
+        float density = getResources().getDisplayMetrics().density;
+        TextView btn = new TextView(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, (int) (38 * density), 1.0f);
+        lp.setMargins((int) (4 * density), 0, (int) (4 * density), 0);
+        btn.setLayoutParams(lp);
+        btn.setText(text);
+        btn.setTextColor(0xFFFFFFFF);
+        btn.setTextSize(13);
+        btn.setTypeface(null, Typeface.BOLD);
+        btn.setGravity(Gravity.CENTER);
+        btn.setBackgroundResource(R.drawable.bg_pill_button);
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        btn.setOnClickListener(onClickListener);
+        return btn;
+    }
+
     private void populateSubtitlesOptions(final LinearLayout container, final TextView txtSubtitle) {
         if (container == null) return;
         container.removeAllViews();
 
-        if (subtitlesArray == null || subtitlesArray.length() == 0) {
-            TextView noSubText = new TextView(this);
-            noSubText.setText("No subtitles available");
-            noSubText.setTextColor(0x88FFFFFF);
-            noSubText.setPadding(20, 20, 20, 20);
-            container.addView(noSubText);
-            return;
-        }
+        float density = getResources().getDisplayMetrics().density;
 
-        // Add "Off" row
+        // 1. Subtitle Delay / Sync Card
+        LinearLayout delayCard = new LinearLayout(this);
+        delayCard.setOrientation(LinearLayout.VERTICAL);
+        delayCard.setPadding((int) (14 * density), (int) (12 * density), (int) (14 * density), (int) (12 * density));
+        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        cardParams.setMargins(0, 0, 0, (int) (12 * density));
+        delayCard.setLayoutParams(cardParams);
+        delayCard.setBackgroundColor(0xFF1E1E1E);
+
+        LinearLayout delayHeader = new LinearLayout(this);
+        delayHeader.setOrientation(LinearLayout.HORIZONTAL);
+        delayHeader.setGravity(Gravity.CENTER_VERTICAL);
+        delayHeader.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+
+        TextView delayTitle = new TextView(this);
+        delayTitle.setText("Subtitle Delay / Sync");
+        delayTitle.setTextColor(0xFFFFFFFF);
+        delayTitle.setTextSize(14);
+        delayTitle.setTypeface(null, Typeface.BOLD);
+        delayTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+        delayHeader.addView(delayTitle);
+
+        final TextView txtDelayVal = new TextView(this);
+        txtDelayVal.setText(String.format(java.util.Locale.US, "%+.1fs", subtitleDelayMs / 1000.0f));
+        txtDelayVal.setTextColor(0xFF3B82F6);
+        txtDelayVal.setTextSize(14);
+        txtDelayVal.setTypeface(null, Typeface.BOLD);
+        delayHeader.addView(txtDelayVal);
+        delayCard.addView(delayHeader);
+
+        LinearLayout delayButtons = new LinearLayout(this);
+        delayButtons.setOrientation(LinearLayout.HORIZONTAL);
+        delayButtons.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams btnRowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        btnRowParams.setMargins(0, (int) (10 * density), 0, 0);
+        delayButtons.setLayoutParams(btnRowParams);
+
+        TextView btnMinus = createPillButton("-0.1s", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                subtitleDelayMs -= 100;
+                txtDelayVal.setText(String.format(java.util.Locale.US, "%+.1fs", subtitleDelayMs / 1000.0f));
+                updateCustomSubtitleCues();
+            }
+        });
+        TextView btnReset = createPillButton("Reset (0.0s)", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                subtitleDelayMs = 0;
+                txtDelayVal.setText("0.0s");
+                updateCustomSubtitleCues();
+            }
+        });
+        TextView btnPlus = createPillButton("+0.1s", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                subtitleDelayMs += 100;
+                txtDelayVal.setText(String.format(java.util.Locale.US, "%+.1fs", subtitleDelayMs / 1000.0f));
+                updateCustomSubtitleCues();
+            }
+        });
+
+        delayButtons.addView(btnMinus);
+        delayButtons.addView(btnReset);
+        delayButtons.addView(btnPlus);
+        delayCard.addView(delayButtons);
+        container.addView(delayCard);
+
+        // 2. Subtitle Size Card
+        LinearLayout sizeCard = new LinearLayout(this);
+        sizeCard.setOrientation(LinearLayout.VERTICAL);
+        sizeCard.setPadding((int) (14 * density), (int) (12 * density), (int) (14 * density), (int) (12 * density));
+        LinearLayout.LayoutParams sizeCardParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        sizeCardParams.setMargins(0, 0, 0, (int) (16 * density));
+        sizeCard.setLayoutParams(sizeCardParams);
+        sizeCard.setBackgroundColor(0xFF1E1E1E);
+
+        LinearLayout sizeHeader = new LinearLayout(this);
+        sizeHeader.setOrientation(LinearLayout.HORIZONTAL);
+        sizeHeader.setGravity(Gravity.CENTER_VERTICAL);
+        sizeHeader.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+
+        TextView sizeTitle = new TextView(this);
+        sizeTitle.setText("Subtitle Font Size");
+        sizeTitle.setTextColor(0xFFFFFFFF);
+        sizeTitle.setTextSize(14);
+        sizeTitle.setTypeface(null, Typeface.BOLD);
+        sizeTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+        sizeHeader.addView(sizeTitle);
+
+        final TextView txtSizeVal = new TextView(this);
+        txtSizeVal.setText(String.format(java.util.Locale.US, "%.0fsp", subFontSizeSp));
+        txtSizeVal.setTextColor(0xFF3B82F6);
+        txtSizeVal.setTextSize(14);
+        txtSizeVal.setTypeface(null, Typeface.BOLD);
+        sizeHeader.addView(txtSizeVal);
+        sizeCard.addView(sizeHeader);
+
+        LinearLayout sizeButtons = new LinearLayout(this);
+        sizeButtons.setOrientation(LinearLayout.HORIZONTAL);
+        sizeButtons.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams sizeBtnRowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        sizeBtnRowParams.setMargins(0, (int) (10 * density), 0, 0);
+        sizeButtons.setLayoutParams(sizeBtnRowParams);
+
+        TextView btnSizeMinus = createPillButton("− Smaller", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                subFontSizeSp = Math.max(12f, subFontSizeSp - 2f);
+                txtSizeVal.setText(String.format(java.util.Locale.US, "%.0fsp", subFontSizeSp));
+                saveSetting("subFontSizeSp", subFontSizeSp);
+                applySubtitleStyle();
+            }
+        });
+        TextView btnSizePlus = createPillButton("+ Larger", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                subFontSizeSp = Math.min(44f, subFontSizeSp + 2f);
+                txtSizeVal.setText(String.format(java.util.Locale.US, "%.0fsp", subFontSizeSp));
+                saveSetting("subFontSizeSp", subFontSizeSp);
+                applySubtitleStyle();
+            }
+        });
+
+        sizeButtons.addView(btnSizeMinus);
+        sizeButtons.addView(btnSizePlus);
+        sizeCard.addView(sizeButtons);
+        container.addView(sizeCard);
+
+        // 3. Section Header: AVAILABLE TRACKS
+        TextView tracksHeader = new TextView(this);
+        tracksHeader.setText("AVAILABLE TRACKS");
+        tracksHeader.setTextColor(0x88FFFFFF);
+        tracksHeader.setTextSize(12);
+        tracksHeader.setTypeface(null, Typeface.BOLD);
+        tracksHeader.setPadding((int) (4 * density), (int) (6 * density), (int) (4 * density), (int) (8 * density));
+        container.addView(tracksHeader);
+
+        // 4. "Subtitles Off" row
         boolean isOffSelected = selectedSubtitleIndex == -1;
         View offRow = createOptionRow("Subtitles Off", isOffSelected, new View.OnClickListener() {
             @Override
@@ -2409,27 +2772,67 @@ public class PlayerActivity extends Activity {
         });
         container.addView(offRow);
 
-        // Add language rows
-        for (int i = 0; i < subtitlesArray.length(); i++) {
-            final int index = i;
-            String lang = "";
-            try {
-                lang = subtitlesArray.getJSONObject(i).optString("lang", "Language " + (i + 1));
-            } catch (Exception e) {
-                lang = "Language " + (i + 1);
-            }
-            final String finalLang = lang;
-            boolean isSelected = selectedSubtitleIndex == index;
-
-            View row = createOptionRow(lang, isSelected, new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    selectSubtitle(index);
-                    if (txtSubtitle != null) txtSubtitle.setText(finalLang);
-                    populateSubtitlesOptions(container, txtSubtitle);
+        // 5. Track rows: external (subtitlesArray) or embedded tracks
+        if (subtitlesArray != null && subtitlesArray.length() > 0) {
+            for (int i = 0; i < subtitlesArray.length(); i++) {
+                final int index = i;
+                String lang = "";
+                try {
+                    lang = subtitlesArray.getJSONObject(i).optString("lang", "Language " + (i + 1));
+                } catch (Exception e) {
+                    lang = "Language " + (i + 1);
                 }
-            });
-            container.addView(row);
+                final String finalLang = lang;
+                boolean isSelected = selectedSubtitleIndex == index;
+
+                View row = createOptionRow(lang, isSelected, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        selectSubtitle(index);
+                        if (txtSubtitle != null) txtSubtitle.setText(finalLang);
+                        populateSubtitlesOptions(container, txtSubtitle);
+                    }
+                });
+                container.addView(row);
+            }
+        } else if (player != null) {
+            Tracks currentTracks = player.getCurrentTracks();
+            int embeddedCount = 0;
+            for (Tracks.Group trackGroup : currentTracks.getGroups()) {
+                if (trackGroup.getType() == C.TRACK_TYPE_TEXT) {
+                    for (int i = 0; i < trackGroup.getMediaTrackGroup().length; i++) {
+                        Format format = trackGroup.getTrackFormat(i);
+                        if (MimeTypes.APPLICATION_CEA608.equals(format.sampleMimeType) ||
+                            MimeTypes.APPLICATION_CEA708.equals(format.sampleMimeType)) {
+                            continue;
+                        }
+                        final int index = embeddedCount;
+                        String label = format.label != null && !format.label.isEmpty()
+                                ? format.label
+                                : (format.language != null && !format.language.isEmpty() ? format.language : "Track " + (embeddedCount + 1));
+                        final String finalLabel = label;
+                        boolean isSelected = selectedSubtitleIndex == index;
+
+                        View row = createOptionRow(label, isSelected, new View.OnClickListener() {
+                            @Override
+                            public void onClick(View v) {
+                                selectSubtitle(index);
+                                if (txtSubtitle != null) txtSubtitle.setText(finalLabel);
+                                populateSubtitlesOptions(container, txtSubtitle);
+                            }
+                        });
+                        container.addView(row);
+                        embeddedCount++;
+                    }
+                }
+            }
+            if (embeddedCount == 0) {
+                TextView noSubText = new TextView(this);
+                noSubText.setText("No subtitle tracks found in video");
+                noSubText.setTextColor(0x88FFFFFF);
+                noSubText.setPadding(20, 20, 20, 20);
+                container.addView(noSubText);
+            }
         }
     }
 
@@ -3713,6 +4116,8 @@ public class PlayerActivity extends Activity {
     private synchronized void releasePlayer() {
         if (isTerminated && player == null && rawPlayer == null) return;
         isTerminated = true;
+
+        stopCustomCueSync();
 
         try {
             stopCastPolling();

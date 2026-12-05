@@ -514,7 +514,8 @@ local server_menu = {
 
 local sub_menu = {
     active = false,
-    selected_index = 1
+    selected_index = 1,
+    view = "tracks"
 }
 
 local function unquote(s)
@@ -1078,9 +1079,18 @@ local function draw_server_menu(ass)
     end
 end
 
+local function get_sub_menu_count()
+    if sub_menu.view == "settings" then
+        return 7
+    end
+    local has_tracks = (#tracks_osc.sub > 0)
+    return has_tracks and (#tracks_osc.sub + 2) or 2
+end
+
 close_sub_menu = function()
     if not sub_menu.active then return end
     sub_menu.active = false
+    sub_menu.view = "tracks"
     mp.remove_key_binding("sub-menu-up")
     mp.remove_key_binding("sub-menu-down")
     mp.remove_key_binding("sub-menu-enter")
@@ -1092,11 +1102,59 @@ end
 
 local function select_sub()
     if not sub_menu.active then return end
+
+    if sub_menu.view == "settings" then
+        local cur_delay = mp.get_property_number("sub-delay", 0) or 0
+        local cur_size = math.floor(mp.get_property_number("sub-font-size", 55) or 55)
+
+        if sub_menu.selected_index == 1 then
+            sub_menu.view = "tracks"
+            sub_menu.selected_index = 1
+            request_tick()
+            return
+        elseif sub_menu.selected_index == 2 then
+            local new_delay = cur_delay - 0.1
+            mp.set_property_number("sub-delay", new_delay)
+            mp.osd_message(string.format("Sub Delay: %+.2fs", new_delay), 1.2)
+            request_tick()
+            return
+        elseif sub_menu.selected_index == 3 then
+            local new_delay = cur_delay + 0.1
+            mp.set_property_number("sub-delay", new_delay)
+            mp.osd_message(string.format("Sub Delay: %+.2fs", new_delay), 1.2)
+            request_tick()
+            return
+        elseif sub_menu.selected_index == 4 then
+            mp.set_property_number("sub-delay", 0)
+            mp.osd_message("Sub Delay: 0.0s", 1.2)
+            request_tick()
+            return
+        elseif sub_menu.selected_index == 5 then
+            local new_size = math.max(16, cur_size - 2)
+            mp.set_property_number("sub-font-size", new_size)
+            mp.osd_message(string.format("Sub Font Size: %d", new_size), 1.2)
+            request_tick()
+            return
+        elseif sub_menu.selected_index == 6 then
+            local new_size = math.min(120, cur_size + 2)
+            mp.set_property_number("sub-font-size", new_size)
+            mp.osd_message(string.format("Sub Font Size: %d", new_size), 1.2)
+            request_tick()
+            return
+        elseif sub_menu.selected_index == 7 then
+            close_sub_menu()
+            mp.set_property("user-data/strawverse-action", "open-subtitle-settings")
+            return
+        end
+        return
+    end
+
     local has_tracks = (#tracks_osc.sub > 0)
     local total_items = has_tracks and (#tracks_osc.sub + 2) or 2
     if sub_menu.selected_index == total_items then
-        close_sub_menu()
-        mp.set_property("user-data/strawverse-action", "open-subtitle-settings")
+        sub_menu.view = "settings"
+        sub_menu.selected_index = 1
+        request_tick()
         return
     end
     if not has_tracks then
@@ -1129,10 +1187,9 @@ local function open_sub_menu()
     
     update_tracklist()
     sub_menu.active = true
+    sub_menu.view = "tracks"
     
     local has_tracks = (#tracks_osc.sub > 0)
-    local total_items = has_tracks and (#tracks_osc.sub + 2) or 2
-    
     if not has_tracks then
         sub_menu.selected_index = 1
     else
@@ -1150,13 +1207,15 @@ local function open_sub_menu()
     end
     
     mp.add_forced_key_binding("UP", "sub-menu-up", function()
+        local count = get_sub_menu_count()
         sub_menu.selected_index = sub_menu.selected_index - 1
-        if sub_menu.selected_index < 1 then sub_menu.selected_index = total_items end
+        if sub_menu.selected_index < 1 then sub_menu.selected_index = count end
         request_tick()
     end)
     mp.add_forced_key_binding("DOWN", "sub-menu-down", function()
+        local count = get_sub_menu_count()
         sub_menu.selected_index = sub_menu.selected_index + 1
-        if sub_menu.selected_index > total_items then sub_menu.selected_index = 1 end
+        if sub_menu.selected_index > count then sub_menu.selected_index = 1 end
         request_tick()
     end)
     mp.add_forced_key_binding("ENTER", "sub-menu-enter", select_sub)
@@ -1169,40 +1228,54 @@ local function draw_sub_menu(ass)
     if not sub_menu.active then return end
     update_tracklist()
     
-    local custom_subs = get_all_subtitles()
     local items = {}
-    local has_tracks = (#tracks_osc.sub > 0)
-    local subdub = mp.get_opt("modernx-subdub") or "sub"
+    local is_settings_view = (sub_menu.view == "settings")
     
-    if has_tracks then
-        table.insert(items, "Off")
-        local ext_count = 0
-        for n = 1, #tracks_osc.sub do
-            local tr = tracks_osc.sub[n]
-            local name = nil
-            if tr.external then
-                ext_count = ext_count + 1
-                if custom_subs and custom_subs[ext_count] and custom_subs[ext_count].name then
-                    name = custom_subs[ext_count].name
-                end
-            elseif custom_subs and custom_subs[n] and custom_subs[n].name then
-                name = custom_subs[n].name
-            end
-            if not name or name == "" then
-                name = tr.title or tr.lang or ("Track " .. n)
-            end
-            table.insert(items, name)
-        end
+    if is_settings_view then
+        local cur_delay = mp.get_property_number("sub-delay", 0) or 0
+        local cur_size = math.floor(mp.get_property_number("sub-font-size", 55) or 55)
+        table.insert(items, "‹ Back to Tracks")
+        table.insert(items, string.format("Delay -0.1s (%+.1fs)", cur_delay))
+        table.insert(items, string.format("Delay +0.1s (%+.1fs)", cur_delay))
+        table.insert(items, "Reset Delay (0.0s)")
+        table.insert(items, string.format("Font Size -2 (%d)", cur_size))
+        table.insert(items, string.format("Font Size +2 (%d)", cur_size))
+        table.insert(items, "Advanced Settings...")
     else
-        if subdub == "dub" then
-            table.insert(items, "No Subtitles (Dub)")
+        local custom_subs = get_all_subtitles()
+        local has_tracks = (#tracks_osc.sub > 0)
+        local subdub = mp.get_opt("modernx-subdub") or "sub"
+        
+        if has_tracks then
+            table.insert(items, "Off")
+            local ext_count = 0
+            for n = 1, #tracks_osc.sub do
+                local tr = tracks_osc.sub[n]
+                local name = nil
+                if tr.external then
+                    ext_count = ext_count + 1
+                    if custom_subs and custom_subs[ext_count] and custom_subs[ext_count].name then
+                        name = custom_subs[ext_count].name
+                    end
+                elseif custom_subs and custom_subs[n] and custom_subs[n].name then
+                    name = custom_subs[n].name
+                end
+                if not name or name == "" then
+                    name = tr.title or tr.lang or ("Track " .. n)
+                end
+                table.insert(items, name)
+            end
         else
-            table.insert(items, "Hardsubbed (English)")
+            if subdub == "dub" then
+                table.insert(items, "No Subtitles (Dub)")
+            else
+                table.insert(items, "Hardsubbed (English)")
+            end
         end
+        table.insert(items, "Subtitle Settings...")
     end
-    table.insert(items, "Subtitle Settings...")
     
-    local w = 185
+    local w = is_settings_view and 210 or 185
     local item_h = 28
     local h = 30 + item_h * #items + 10
     local menu_x = osc_param.playresx - w - 15
@@ -1218,10 +1291,11 @@ local function draw_sub_menu(ass)
     bg_ass:draw_stop()
     ass:merge(bg_ass)
     
-    -- Header "Subtitles"
+    -- Header
+    local header_text = is_settings_view and "Subtitle Settings" or "Subtitles"
     ass:new_event()
     ass:append(string.format("{\\pos(%f,%f)\\an5\\q2\\margl0\\margr0\\margv0\\blur0\\bord0\\1c&HA0A0A0&\\fs12\\fn%s\\b1}", menu_x + w/2, menu_y + 16, user_opts.font or "sans-serif"))
-    ass:append("Subtitles")
+    ass:append(header_text)
     
     local mx, my = get_virt_mouse_pos()
     
@@ -1229,9 +1303,9 @@ local function draw_sub_menu(ass)
         local item_y = menu_y + 30 + item_h * (idx - 1)
         local is_hovered = (mx >= menu_x + 6 and mx <= menu_x + w - 6 and my >= item_y and my <= item_y + item_h)
         local is_selected = (idx == sub_menu.selected_index)
-        local is_settings = (idx == #items)
+        local is_special = is_settings_view and (idx == 1 or idx == #items) or (not is_settings_view and idx == #items)
         
-        if is_hovered or (is_selected and not is_settings) then
+        if is_hovered or (is_selected and not is_special) then
             ass:new_event()
             local sel_ass = assdraw.ass_new()
             sel_ass:append(string.format("{\\pos(%f,%f)\\an7\\q2\\margl0\\margr0\\margv0\\bord0\\1c&H303030&\\1a&H00&}", menu_x + 6, item_y + 1))
@@ -1241,19 +1315,19 @@ local function draw_sub_menu(ass)
             ass:merge(sel_ass)
         end
         
-        if is_selected and not is_settings then
+        if not is_settings_view and is_selected and not is_special then
             ass:new_event()
             ass:append(string.format("{\\pos(%f,%f)\\an5\\q2\\margl0\\margr0\\margv0\\blur0\\bord0\\1c&HFFFFFF&\\fs12\\fnMaterial-Design-Iconic-Font}", menu_x + w - 18, item_y + item_h/2))
             ass:append("\239\137\171")
         end
         
         local text_color = "\\1c&HB0B0B0&"
-        if is_settings then
+        if is_special then
             text_color = is_hovered and "\\1c&H8B5CF6&" or "\\1c&HA855F7&"
         elseif is_selected or is_hovered then
             text_color = "\\1c&HFFFFFF&"
         end
-        local font_weight = (is_selected or is_settings) and "\\b1" or "\\b0"
+        local font_weight = (is_selected or is_special) and "\\b1" or "\\b0"
         
         ass:new_event()
         ass:append(string.format("{\\pos(%f,%f)\\an4\\q2\\margl0\\margr0\\margv0\\blur0\\bord0%s%s\\fs12\\fn%s}", menu_x + 16, item_y + item_h/2, text_color, font_weight, user_opts.font or "sans-serif"))
@@ -3402,10 +3476,10 @@ function process_event(source, what)
                 menu_click_in_progress = true
                 return
             elseif sub_menu.active then
-                local w = 185
+                local is_settings_view = (sub_menu.view == "settings")
+                local w = is_settings_view and 210 or 185
                 local item_h = 28
-                local has_tracks = (#tracks_osc.sub > 0)
-                local total_items = has_tracks and (#tracks_osc.sub + 2) or 2
+                local total_items = get_sub_menu_count()
                 local h = 30 + item_h * total_items + 10
                 local menu_x = osc_param.playresx - w - 15
                 local menu_y = osc_param.playresy - h - 55

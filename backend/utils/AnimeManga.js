@@ -1214,12 +1214,18 @@ async function processServer(provider, server) {
     const isAlive = await verifyStreamReachability(
       resolved.url,
       resolved.headers || {},
+      resolved.isM3U8 !== false,
     );
-    if (!isAlive.ok) {
+    if (!isAlive.ok && !isAlive.isProtected) {
       logger.warn(
         `[processServer] Server "${server.name || server.quality}" stream verification failed: ${isAlive.message}`,
       );
       return null;
+    }
+    if (isAlive.isProtected) {
+      logger.info(
+        `[processServer] Server "${server.name || server.quality}" is protected (${isAlive.message}). Proceeding as viable candidate.`,
+      );
     }
     if (cacheKey) {
       cache.set(cacheKey, resolved, 300);
