@@ -359,44 +359,115 @@ function getCurrentAppVersion() {
   return process.env.STRAWVERSE_APP_VERSION || "10.1.2";
 }
 
+const QUALITY_MATCH_TOLERANCE_PX = 20;
+
+function parseQualityHeight(value) {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return Math.round(value);
+  }
+  const qStr = String(value || "")
+    .toLowerCase()
+    .trim();
+  if (!qStr || qStr === "highest" || qStr === "auto" || qStr === "default") {
+    return 0;
+  }
+  const match = qStr.match(/(\d+)\s*p/);
+  if (match) return parseInt(match[1], 10);
+  if (qStr.includes("2160") || qStr === "4k") return 2160;
+  if (qStr.includes("1440")) return 1440;
+  if (qStr.includes("1080")) return 1080;
+  if (qStr.includes("720")) return 720;
+  if (qStr.includes("480")) return 480;
+  if (qStr.includes("360")) return 360;
+  if (/^\d+$/.test(qStr)) {
+    const num = parseInt(qStr, 10);
+    return num > 0 ? num : 0;
+  }
+  return 0;
+}
+
+/**
+ * Compares two candidate heights for how well they satisfy targetHeight.
+ * Returns < 0 if heightA is preferred over heightB, > 0 if heightB is preferred.
+ *
+ * Priority order:
+ * 1. Exact match (h === targetHeight)
+ * 2. Near-exact match within QUALITY_MATCH_TOLERANCE_PX (closest distance wins)
+ * 3. Highest known resolution below targetHeight (avoids exceeding data budget)
+ * 4. Lowest known resolution above targetHeight (avoids jumping straight to 1080p)
+ * 5. Unknown resolution (h <= 0)
+ */
+function compareQualityHeightForTarget(heightA, heightB, targetHeight) {
+  const a = Number(heightA) || 0;
+  const b = Number(heightB) || 0;
+  const target = Number(targetHeight) || 0;
+
+  if (target <= 0) {
+    return b - a;
+  }
+
+  const rank = (h) => {
+    if (h <= 0) return { tier: 4, metric: 0 };
+    const diff = Math.abs(h - target);
+    if (diff === 0) return { tier: 0, metric: 0 };
+    if (diff <= QUALITY_MATCH_TOLERANCE_PX) return { tier: 1, metric: diff };
+    if (h < target) return { tier: 2, metric: target - h };
+    return { tier: 3, metric: h - target };
+  };
+
+  const rA = rank(a);
+  const rB = rank(b);
+  if (rA.tier !== rB.tier) return rA.tier - rB.tier;
+  return rA.metric - rB.metric;
+}
+
+/**
+ * Picks the best stream variant from a list of `{ height, bandwidth? }` entries
+ * for a requested quality string or numeric target height.
+ */
+function selectBestQualityVariant(variants, preferredQuality = "highest") {
+  if (!Array.isArray(variants) || variants.length === 0) {
+    return null;
+  }
+
+  const targetHeight = parseQualityHeight(preferredQuality);
+  const sorted = [...variants].sort((a, b) => {
+    const hA = Number(a?.height) || 0;
+    const hB = Number(b?.height) || 0;
+    if (targetHeight > 0) {
+      const cmp = compareQualityHeightForTarget(hA, hB, targetHeight);
+      if (cmp !== 0) return cmp;
+    } else if (hB !== hA) {
+      return hB - hA;
+    }
+    return (Number(b?.bandwidth) || 0) - (Number(a?.bandwidth) || 0);
+  });
+
+  return sorted[0] || null;
+}
+
 function sortSourcesByPreferredQuality(sources, preferredQuality = "highest") {
   if (!sources || !Array.isArray(sources) || sources.length <= 1) {
     return sources ? [...sources] : [];
   }
 
-  const parseQualNum = (s) => {
-    const qStr = (s?.quality || s?.name || "").toLowerCase();
-    const match = qStr.match(/(\d+)p/);
-    if (match) return parseInt(match[1], 10);
-    if (qStr.includes("1080")) return 1080;
-    if (qStr.includes("720")) return 720;
-    if (qStr.includes("480")) return 480;
-    if (qStr.includes("360")) return 360;
-    return 0;
-  };
-
-  const prefNorm = String(preferredQuality || "highest")
-    .toLowerCase()
-    .trim();
+  const parseQualNum = (s) => parseQualityHeight(s?.quality || s?.name || "");
   const copy = [...sources];
-
-  if (prefNorm !== "highest" && prefNorm !== "auto" && prefNorm !== "default") {
-    const prefNum = parseInt(prefNorm.replace(/\D/g, ""), 10);
-    if (prefNum > 0) {
-      const matchIdx = copy.findIndex((s) => parseQualNum(s) === prefNum);
-      if (matchIdx > 0) {
-        const matched = copy.splice(matchIdx, 1)[0];
-        copy.unshift(matched);
-        return copy;
-      }
-    }
-  }
-
   const hasQualities = copy.some((s) => parseQualNum(s) > 0);
-  if (hasQualities) {
-    copy.sort((a, b) => parseQualNum(b) - parseQualNum(a));
+
+  if (!hasQualities) {
+    return copy;
   }
 
+  const prefNum = parseQualityHeight(preferredQuality);
+  if (prefNum > 0) {
+    copy.sort((a, b) =>
+      compareQualityHeightForTarget(parseQualNum(a), parseQualNum(b), prefNum),
+    );
+    return copy;
+  }
+
+  copy.sort((a, b) => parseQualNum(b) - parseQualNum(a));
   return copy;
 }
 
@@ -853,5 +924,9 @@ module.exports = {
   DISCORD_CLIENT_ID,
   DISCORD_IDLE_MESSAGES,
   getCurrentAppVersion,
+  QUALITY_MATCH_TOLERANCE_PX,
+  parseQualityHeight,
+  compareQualityHeightForTarget,
+  selectBestQualityVariant,
   sortSourcesByPreferredQuality,
 };

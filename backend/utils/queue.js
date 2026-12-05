@@ -28,6 +28,10 @@ const {
   settingfetch,
 } = require("./settings");
 const {
+  QUALITY_MATCH_TOLERANCE_PX,
+  parseQualityHeight,
+  compareQualityHeightForTarget,
+  selectBestQualityVariant,
   sortSourcesByPreferredQuality,
   mediaServerFileBase,
   formatMovieFilename,
@@ -947,18 +951,27 @@ async function downloadep(
 }
 
 function extractSourceQualityHeight(s) {
-  const qStr = String(s?.quality || s?.name || "").toLowerCase();
-  const match = qStr.match(/(\d+)p/);
-  if (match) return parseInt(match[1], 10);
-  if (qStr.includes("1080")) return 1080;
-  if (qStr.includes("720")) return 720;
-  if (qStr.includes("480")) return 480;
-  if (qStr.includes("360")) return 360;
-  return 0;
+  return parseQualityHeight(s?.quality || s?.name || "");
 }
 
-async function inspectStreamMaxHeight(streamUrl, headers = {}) {
-  if (!streamUrl || typeof streamUrl !== "string") return 0;
+function parseMasterPlaylistHeights(body) {
+  if (!body || typeof body !== "string" || !body.includes("#EXT-X-STREAM-INF:")) {
+    return [];
+  }
+  const heights = new Set();
+  const lines = body.split("\n");
+  for (const line of lines) {
+    const resMatch = line.match(/RESOLUTION=\d+x(\d+)/i);
+    if (resMatch) {
+      const h = parseInt(resMatch[1], 10);
+      if (h > 0) heights.add(h);
+    }
+  }
+  return Array.from(heights).sort((a, b) => a - b);
+}
+
+async function inspectStreamHeights(streamUrl, headers = {}) {
+  if (!streamUrl || typeof streamUrl !== "string") return [];
   try {
     const res = await axios.get(streamUrl, {
       headers: {
@@ -970,22 +983,37 @@ async function inspectStreamMaxHeight(streamUrl, headers = {}) {
       responseType: "text",
     });
     const body = typeof res.data === "string" ? res.data : "";
-    if (body.includes("#EXT-X-STREAM-INF:")) {
-      let maxHeight = 0;
-      const lines = body.split("\n");
-      for (const line of lines) {
-        const resMatch = line.match(/RESOLUTION=\d+x(\d+)/i);
-        if (resMatch) {
-          const h = parseInt(resMatch[1], 10);
-          if (h > maxHeight) maxHeight = h;
-        }
-      }
-      return maxHeight;
-    }
-    return 0;
+    return parseMasterPlaylistHeights(body);
   } catch (_) {
-    return 0;
+    return [];
   }
+}
+
+function evaluateServerQualityForTarget(availableHeights, targetQuality) {
+  const heights = Array.isArray(availableHeights)
+    ? availableHeights.filter((h) => Number.isFinite(h) && h > 0)
+    : [];
+  const targetHeight = parseQualityHeight(targetQuality);
+
+  if (heights.length === 0) {
+    return { effectiveHeight: 0, isMatch: false };
+  }
+
+  if (targetHeight <= 0) {
+    const maxHeight = Math.max(...heights);
+    return { effectiveHeight: maxHeight, isMatch: maxHeight >= 1080 };
+  }
+
+  const best = selectBestQualityVariant(
+    heights.map((height) => ({ height })),
+    targetHeight,
+  );
+  const effectiveHeight = best ? best.height : 0;
+  const isMatch =
+    effectiveHeight > 0 &&
+    Math.abs(effectiveHeight - targetHeight) <= QUALITY_MATCH_TOLERANCE_PX;
+
+  return { effectiveHeight, isMatch };
 }
 
 // Download episode by quality
@@ -1159,8 +1187,7 @@ async function downloadEpisodeByQuality(
 
     const Animeprovider = provider;
     const targetQualStr = config?.quality ?? "1080p";
-    const targetHeight =
-      parseInt(String(targetQualStr).replace(/\D/g, ""), 10) || 1080;
+    const targetHeight = parseQualityHeight(targetQualStr);
     const sortedSources = sortSourcesByPreferredQuality(
       sourcesList,
       targetQualStr,
@@ -1263,29 +1290,44 @@ async function downloadEpisodeByQuality(
       }
 
       if (candidate) {
-        if (targetHeight > 0 && sortedSources.length > 1) {
-          let qualHeight = extractSourceQualityHeight(candidate);
-          if (qualHeight === 0 && candidate.isM3U8 !== false) {
-            qualHeight = await inspectStreamMaxHeight(
+        if (sortedSources.length > 1) {
+          const declaredHeight = extractSourceQualityHeight(candidate);
+          let availableHeights = [];
+          if (declaredHeight > 0) {
+            availableHeights = [declaredHeight];
+          } else if (candidate.isM3U8 !== false) {
+            availableHeights = await inspectStreamHeights(
               candidate.url,
               candidate.headers || {},
             );
           }
 
-          if (qualHeight >= targetHeight) {
+          const { effectiveHeight, isMatch } = evaluateServerQualityForTarget(
+            availableHeights,
+            targetQualStr,
+          );
+
+          if (isMatch) {
             logger.info(
-              `[Download] Server #${i + 1} "${src.name || src.quality}" satisfies requested quality (${qualHeight}p >= ${targetHeight}p). Selecting this server.`,
+              `[Download] Server #${i + 1} "${src.name || src.quality}" matches requested quality (${effectiveHeight}p for ${targetHeight ? `${targetHeight}p` : targetQualStr}). Selecting this server.`,
             );
             selectedSource = candidate;
             if (candidateSubtitles) subtitles = candidateSubtitles;
             break;
           } else {
             logger.info(
-              `[Download] Server #${i + 1} "${src.name || src.quality}" provides ${qualHeight ? `${qualHeight}p` : "unknown resolution"} (requested: ${targetHeight}p). Retaining as fallback...`,
+              `[Download] Server #${i + 1} "${src.name || src.quality}" provides ${effectiveHeight ? `${effectiveHeight}p` : "unknown resolution"} (requested: ${targetHeight ? `${targetHeight}p` : targetQualStr}). Retaining as fallback...`,
             );
-            if (!bestQualityFallback || qualHeight > bestFallbackHeight) {
+            if (
+              !bestQualityFallback ||
+              compareQualityHeightForTarget(
+                effectiveHeight,
+                bestFallbackHeight,
+                targetHeight,
+              ) < 0
+            ) {
               bestQualityFallback = candidate;
-              bestFallbackHeight = qualHeight;
+              bestFallbackHeight = effectiveHeight;
               if (candidateSubtitles)
                 bestFallbackSubtitles = candidateSubtitles;
             }
@@ -1666,4 +1708,6 @@ module.exports = {
   isQueuePaused,
   pauseQueue,
   resumeQueue,
+  parseMasterPlaylistHeights,
+  evaluateServerQualityForTarget,
 };
