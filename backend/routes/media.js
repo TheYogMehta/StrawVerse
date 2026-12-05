@@ -2402,7 +2402,7 @@ router.post(
       }
 
       if (
-        LocalMalProvider !== "local" ||
+        (LocalMalProvider !== "local" && LocalMalProvider !== "local source") ||
         (provider && provider !== "local source")
       ) {
         try {

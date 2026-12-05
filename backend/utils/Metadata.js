@@ -1775,20 +1775,33 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
           Downloads = [FoundRow];
         }
         if (Downloads.length === 0 && AnimeMangaid) {
-          const directDir = path.join(dir, type, AnimeMangaid);
-          const sanitizedDir = path.join(
-            dir,
-            type,
-            sanitizeFolderName(AnimeMangaid),
-          );
-          if (fs.existsSync(directDir) || fs.existsSync(sanitizedDir)) {
+          const sanitized = sanitizeFolderName(AnimeMangaid);
+          const candidateDirs = [
+            { path: path.join(dir, type, AnimeMangaid), folder: AnimeMangaid },
+            { path: path.join(dir, type, sanitized), folder: sanitized },
+            ...(type === "Movies"
+              ? [
+                  {
+                    path: path.join(dir, "MoviesSeries", AnimeMangaid),
+                    folder: AnimeMangaid,
+                  },
+                  {
+                    path: path.join(dir, "MoviesSeries", sanitized),
+                    folder: sanitized,
+                  },
+                ]
+              : []),
+            { path: path.join(dir, AnimeMangaid), folder: AnimeMangaid },
+            { path: path.join(dir, sanitized), folder: sanitized },
+          ];
+          const matchedDir = candidateDirs.find((c) => fs.existsSync(c.path));
+          if (matchedDir) {
             Downloads = [
               {
                 id: AnimeMangaid,
                 title: AnimeMangaid,
-                folder_name: fs.existsSync(directDir)
-                  ? AnimeMangaid
-                  : sanitizeFolderName(AnimeMangaid),
+                folder_name: matchedDir.folder,
+                provider: "local source",
               },
             ];
           }
@@ -1993,6 +2006,26 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
         if (downloadsList.length === 0 && mainRecord) {
           downloadsList = [mainRecord];
         }
+        if (downloadsList.length === 0 && AnimeMangaid) {
+          const sanitized = sanitizeFolderName(AnimeMangaid);
+          const candidateDirs = [
+            { path: path.join(dir, type, AnimeMangaid), folder: AnimeMangaid },
+            { path: path.join(dir, type, sanitized), folder: sanitized },
+            { path: path.join(dir, AnimeMangaid), folder: AnimeMangaid },
+            { path: path.join(dir, sanitized), folder: sanitized },
+          ];
+          const matchedDir = candidateDirs.find((c) => fs.existsSync(c.path));
+          if (matchedDir) {
+            downloadsList = [
+              {
+                id: AnimeMangaid,
+                title: AnimeMangaid,
+                folder_name: matchedDir.folder,
+                provider: "local source",
+              },
+            ];
+          }
+        }
 
         if (downloadsList.length > 0) {
           const firstRecord =
@@ -2054,8 +2087,12 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
               });
 
               filesAndFolders
-                .filter((file) => file.isFile() && isMangaFile(file.name))
-                .map((file) => getChapterNumberFromFilename(file.name))
+                .filter(
+                  (entry) =>
+                    (entry.isFile() && isMangaFile(entry.name)) ||
+                    (entry.isDirectory() && !entry.name.startsWith(".")),
+                )
+                .map((entry) => getChapterNumberFromFilename(entry.name))
                 .filter((num) => num !== null && !isNaN(num))
                 .forEach((chNum) => uniqueChapters.add(chNum));
             }
