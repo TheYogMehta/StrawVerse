@@ -66,8 +66,14 @@ process.on("uncaughtException", (err) => {
     }
   } catch (_) {}
   try {
-    fs.appendFileSync(LogFilePath, `\n${new Date().toISOString()} [fatal]: ${msg}\n`);
-    fs.appendFileSync(CrashLogFilePath, `\n${new Date().toISOString()} [fatal]: ${msg}\n`);
+    fs.appendFileSync(
+      LogFilePath,
+      `\n${new Date().toISOString()} [fatal]: ${msg}\n`,
+    );
+    fs.appendFileSync(
+      CrashLogFilePath,
+      `\n${new Date().toISOString()} [fatal]: ${msg}\n`,
+    );
   } catch (_) {}
 });
 
@@ -79,8 +85,14 @@ process.on("unhandledRejection", (reason) => {
     }
   } catch (_) {}
   try {
-    fs.appendFileSync(LogFilePath, `\n${new Date().toISOString()} [fatal]: ${msg}\n`);
-    fs.appendFileSync(CrashLogFilePath, `\n${new Date().toISOString()} [fatal]: ${msg}\n`);
+    fs.appendFileSync(
+      LogFilePath,
+      `\n${new Date().toISOString()} [fatal]: ${msg}\n`,
+    );
+    fs.appendFileSync(
+      CrashLogFilePath,
+      `\n${new Date().toISOString()} [fatal]: ${msg}\n`,
+    );
   } catch (_) {}
 });
 
@@ -128,6 +140,7 @@ try {
   const mirror = (level, fnName) => {
     const orig = console[fnName].bind(console);
     console[fnName] = (...args) => {
+      let loggedViaWinston = false;
       try {
         if (!mirroringConsole) {
           const text = util.format(...args);
@@ -135,12 +148,17 @@ try {
             mirroringConsole = true;
             logger.log({ level, message: text });
             mirroringConsole = false;
+            if (level !== "debug") {
+              loggedViaWinston = true;
+            }
           }
         }
       } catch (_) {
         mirroringConsole = false;
       }
-      return orig(...args);
+      if (!loggedViaWinston) {
+        return orig(...args);
+      }
     };
   };
   mirror("info", "log");
@@ -326,9 +344,7 @@ function getCurrentLogPath() {
 
 function configureExternalLogs(opts = {}) {
   const dirOverride =
-    opts && typeof opts.dir === "string" && opts.dir.trim()
-      ? opts.dir
-      : null;
+    opts && typeof opts.dir === "string" && opts.dir.trim() ? opts.dir : null;
   const max = clampLogFileCount(opts.maxFiles);
   if (!opts.enabled) {
     if (externalFileTransport) {
