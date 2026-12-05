@@ -1809,6 +1809,12 @@ export default function VideoPlayer({
       ref={wrapperRef}
       className={`player-wrapper ${!showUI ? "hide-ui" : ""}`}
       onMouseMove={resetUITimeout}
+      onTouchStart={resetUITimeout}
+      onMouseLeave={() => {
+        if (videoRef.current && !videoRef.current.paused && !showSettings) {
+          setShowUI(false);
+        }
+      }}
     >
       {/* Header Overlay */}
       <div className="player-controls-header u-style-96">

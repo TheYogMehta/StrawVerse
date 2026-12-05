@@ -546,6 +546,13 @@ public class PlayerActivity extends Activity {
             public boolean onSingleTapConfirmed(MotionEvent e) {
                 if (playerView != null) {
                     if (playerView.isControllerFullyVisible()) {
+                        // Do not hide overlay if user tapped inside visible controls
+                        if (isTouchInsideView(topBar, e) ||
+                                isTouchInsideView(skipButton, e) ||
+                                isTouchInsideView(playerView.findViewById(androidx.media3.ui.R.id.exo_bottom_bar), e) ||
+                                isTouchInsideView(playerView.findViewById(androidx.media3.ui.R.id.exo_center_controls), e)) {
+                            return false;
+                        }
                         playerView.hideController();
                     } else {
                         playerView.showController();
@@ -562,6 +569,7 @@ public class PlayerActivity extends Activity {
 
         // Media3 PlayerView
         playerView = new PlayerView(this);
+        playerView.setControllerHideOnTouch(false);
         playerView.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
@@ -2229,6 +2237,16 @@ public class PlayerActivity extends Activity {
                 Log.e("PlayerActivity", "Failed selecting subtitle track: " + e.getMessage());
             }
         }
+    }
+
+    private boolean isTouchInsideView(View view, MotionEvent event) {
+        if (view == null || view.getVisibility() != View.VISIBLE) return false;
+        int[] loc = new int[2];
+        view.getLocationOnScreen(loc);
+        float x = event.getRawX();
+        float y = event.getRawY();
+        return x >= loc[0] && x <= loc[0] + view.getWidth() &&
+               y >= loc[1] && y <= loc[1] + view.getHeight();
     }
 
     // Touch volume & brightness (vertical) and seek (horizontal) swipe overrides
