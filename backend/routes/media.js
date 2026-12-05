@@ -3161,9 +3161,9 @@ router.post(
       if (AnimeManga === "Movies" && data) {
         data.malid = null;
         delete data.MalID;
-        data.availableProviders = Object.keys(global.Movies_providers || {}).map(
-          (p) => ({ provider: p }),
-        );
+        data.availableProviders = Object.keys(
+          global.Movies_providers || {},
+        ).map((p) => ({ provider: p }));
         data.isSingleMovie = detectIsSingleMovie({
           mediaType: "Movies",
           type: data.type,
@@ -4015,8 +4015,7 @@ router.post("/api/watch", async (req, res) => {
         typeof ep === "string" &&
         (ep.startsWith("tv:") || ep.startsWith("movie:"));
       const isMovieProv = isMovieProvider(provider);
-      const isMovie =
-        type === "Movies" || isMovieEp || isMovieProv;
+      const isMovie = type === "Movies" || isMovieEp || isMovieProv;
       const mediaType = isMovie
         ? "Movies"
         : type === "Manga"
@@ -4176,8 +4175,9 @@ router.post("/api/watch/server", async (req, res) => {
   try {
     if (!server) throw new Error("Server payload missing");
     const isMovieProv = isMovieProvider(provider);
-    const mediaType = (type === "Movies" || isMovieProv) ? "Movies" : "Anime";
-    const safeProvider = mediaType === "Movies" && !isMovieProv ? null : provider;
+    const mediaType = type === "Movies" || isMovieProv ? "Movies" : "Anime";
+    const safeProvider =
+      mediaType === "Movies" && !isMovieProv ? null : provider;
     const Animeprovider = await providerFetch(mediaType, safeProvider);
     const resolved = await processServer(Animeprovider, server);
     if (!resolved) {
@@ -4681,6 +4681,113 @@ router.get("/api/image", async (req, res) => {
   }
 });
 
+function fetchViaHttp2(
+  targetUrl,
+  reqHeaders = {},
+  responseType = "text",
+  timeoutMs = 15000,
+) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (err, val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) reject(err);
+      else resolve(val);
+    };
+
+    let parsed;
+    try {
+      parsed = new URL(targetUrl);
+    } catch (e) {
+      return reject(e);
+    }
+    if (parsed.protocol !== "https:") {
+      return reject(new Error("HTTP/2 fallback requires HTTPS"));
+    }
+
+    const http2 = require("http2");
+    const client = http2.connect(parsed.origin);
+    const timer = setTimeout(() => {
+      try {
+        client.close();
+      } catch (_) {}
+      finish(new Error("HTTP/2 request timeout"));
+    }, timeoutMs);
+
+    client.on("error", (err) => {
+      try {
+        client.close();
+      } catch (_) {}
+      finish(err);
+    });
+
+    const h2Headers = {
+      ":method": "GET",
+      ":path": `${parsed.pathname}${parsed.search || ""}`,
+      accept: "*/*",
+      "accept-language": "en-US,en;q=0.9",
+    };
+    for (const [k, v] of Object.entries(reqHeaders || {})) {
+      const kl = k.toLowerCase();
+      if (
+        v &&
+        kl !== "host" &&
+        kl !== "connection" &&
+        kl !== "keep-alive" &&
+        kl !== "transfer-encoding" &&
+        kl !== "accept-encoding" &&
+        !kl.startsWith("sec-")
+      ) {
+        h2Headers[kl] = String(v);
+      }
+    }
+
+    const req = client.request(h2Headers);
+    let status = 0;
+    const resHeaders = {};
+    const chunks = [];
+
+    req.on("response", (headers) => {
+      status = Number(headers[":status"] || 0);
+      for (const [k, v] of Object.entries(headers)) {
+        if (!k.startsWith(":")) resHeaders[k.toLowerCase()] = v;
+      }
+    });
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      try {
+        client.close();
+      } catch (_) {}
+      const buf = Buffer.concat(chunks);
+      if (status >= 400 || status === 0) {
+        const err = new Error(
+          `Request failed with status code ${status || 502}`,
+        );
+        err.response = {
+          status: status || 502,
+          headers: resHeaders,
+          data: buf.toString("utf8"),
+        };
+        return finish(err);
+      }
+      finish(null, {
+        status,
+        headers: resHeaders,
+        data: responseType === "arraybuffer" ? buf : buf.toString("utf8"),
+      });
+    });
+    req.on("error", (err) => {
+      try {
+        client.close();
+      } catch (_) {}
+      finish(err);
+    });
+    req.end();
+  });
+}
+
 // Proxy for m3u8 playlist
 router.get("/api/stream/m3u8", async (req, res) => {
   const url = req.query.url;
@@ -4705,20 +4812,28 @@ router.get("/api/stream/m3u8", async (req, res) => {
     } catch (fetchErr) {
       if (
         fetchErr.response &&
-        (fetchErr.response.status === 403 ||
-          fetchErr.response.status === 503) &&
-        global.cloudflarebypass
+        (fetchErr.response.status === 403 || fetchErr.response.status === 503)
       ) {
-        const bypassTarget = customReferer || url;
-        await global.cloudflarebypass(bypassTarget, true);
-        const freshHeaders = getHeaders(url);
-        if (customReferer) freshHeaders.Referer = customReferer;
-        const retry = await global.axios.get(url, {
-          headers: freshHeaders,
-          responseType: "text",
-          timeout: 15000,
-        });
-        data = retry.data;
+        let h2Ok = false;
+        try {
+          const h2Res = await fetchViaHttp2(url, reqHeaders, "text", 15000);
+          data = h2Res.data;
+          h2Ok = true;
+        } catch (_) {}
+
+        if (!h2Ok && global.cloudflarebypass) {
+          await global.cloudflarebypass(url, true, customReferer);
+          const freshHeaders = getHeaders(url);
+          if (customReferer) freshHeaders.Referer = customReferer;
+          const retry = await global.axios.get(url, {
+            headers: freshHeaders,
+            responseType: "text",
+            timeout: 15000,
+          });
+          data = retry.data;
+        } else if (!h2Ok) {
+          throw fetchErr;
+        }
       } else {
         throw fetchErr;
       }
@@ -4844,8 +4959,7 @@ router.get(
               global.cloudflarebypass
             ) {
               try {
-                const bypassTarget = customReferer || url;
-                await global.cloudflarebypass(bypassTarget, true);
+                await global.cloudflarebypass(url, true, customReferer);
                 const fresh = getHeaders(url);
                 if (customReferer) fresh.Referer = customReferer;
                 if (req.headers.range) fresh.Range = req.headers.range;
@@ -4898,18 +5012,30 @@ router.get(
           const status = err.response?.status;
           if (status === 429 && attempts < 2) {
             await new Promise((r) => setTimeout(r, 1000));
-          } else if (
-            (status === 403 || status === 503) &&
-            attempts < 2 &&
-            global.cloudflarebypass
-          ) {
+          } else if ((status === 403 || status === 503) && attempts < 2) {
+            let h2Ok = false;
             try {
-              const bypassTarget = customReferer || url;
-              await global.cloudflarebypass(bypassTarget, true);
-              const fresh = getHeaders(url);
-              if (customReferer) fresh.Referer = customReferer;
-              Object.assign(reqHeaders, fresh);
+              const h2Res = await fetchViaHttp2(
+                url,
+                reqHeaders,
+                "arraybuffer",
+                10000,
+              );
+              data = h2Res.data;
+              headers = h2Res.headers;
+              h2Ok = true;
+              break;
             } catch (_) {}
+            if (!h2Ok && global.cloudflarebypass) {
+              try {
+                await global.cloudflarebypass(url, true, customReferer);
+                const fresh = getHeaders(url);
+                if (customReferer) fresh.Referer = customReferer;
+                Object.assign(reqHeaders, fresh);
+              } catch (_) {}
+            } else if (!h2Ok) {
+              throw err;
+            }
           } else if (attempts >= 2) {
             throw err;
           }
@@ -5272,7 +5398,10 @@ router.post("/api/movies/resolve-provider", async (req, res) => {
     const isManualQuery = typeof query === "string" && query.trim().length > 0;
     const ranked = rankMovieCandidates(
       {
-        title: typeof title === "string" && title.trim() ? title.trim() : searchTitle,
+        title:
+          typeof title === "string" && title.trim()
+            ? title.trim()
+            : searchTitle,
         year,
         mediaType,
       },
