@@ -3,6 +3,10 @@ package app.strawverse.android;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.app.PictureInPictureParams;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.util.Rational;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -46,6 +50,7 @@ import androidx.media3.common.ForwardingPlayer;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
+import androidx.media3.common.VideoSize;
 import java.util.Collections;
 import java.util.Comparator;
 import androidx.media3.datasource.DataSource;
@@ -681,6 +686,25 @@ public class PlayerActivity extends Activity {
             }
         });
         topBar.addView(btnCastIcon);
+
+        // Picture-in-Picture icon (Android 8.0+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            ImageView btnPipIcon = new ImageView(this);
+            LinearLayout.LayoutParams pipParams = new LinearLayout.LayoutParams(iconSize, iconSize);
+            pipParams.setMargins(10, 0, 10, 0);
+            btnPipIcon.setLayoutParams(pipParams);
+            btnPipIcon.setImageResource(R.drawable.ic_pip);
+            btnPipIcon.setColorFilter(0xFFFFFFFF);
+            btnPipIcon.setPadding(6, 6, 6, 6);
+            btnPipIcon.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    enterPipMode();
+                }
+            });
+            topBar.addView(btnPipIcon);
+        }
 
         // Settings gear icon
         ImageView btnSettingsIcon = new ImageView(this);
@@ -4222,9 +4246,73 @@ public class PlayerActivity extends Activity {
         finish();
     }
 
+    private void enterPipMode() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return;
+        try {
+            Rational aspectRatio = new Rational(16, 9);
+            if (player != null) {
+                VideoSize vs = player.getVideoSize();
+                if (vs != null && vs.width > 0 && vs.height > 0) {
+                    double ratio = (double) vs.width / (double) vs.height;
+                    if (ratio >= 0.42 && ratio <= 2.39) {
+                        aspectRatio = new Rational(vs.width, vs.height);
+                    }
+                }
+            }
+            PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                    .setAspectRatio(aspectRatio);
+            enterPictureInPictureMode(builder.build());
+        } catch (Exception e) {
+            Log.w("PlayerActivity", "Failed to enter PiP mode: " + e.getMessage());
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                player != null &&
+                player.isPlaying() &&
+                !isFinishing() &&
+                !isTerminated &&
+                !isCastingToTv) {
+            enterPipMode();
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        if (isInPictureInPictureMode) {
+            if (playerView != null) {
+                playerView.hideController();
+                playerView.setUseController(false);
+            }
+            if (topBar != null) topBar.setVisibility(View.GONE);
+            if (skipButton != null) skipButton.setVisibility(View.GONE);
+            if (hudTextView != null) hudTextView.setVisibility(View.GONE);
+        } else {
+            if (playerView != null) {
+                playerView.setUseController(true);
+            }
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            );
+        }
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode()) {
+            return;
+        }
         skipCheckHandler.removeCallbacks(skipCheckRunnable);
         if (isFinishing() || isDestroyed() || isTerminated) {
             releasePlayer();

@@ -4316,6 +4316,38 @@ mp.register_script_message("strawverse-next-ep", function()
     trigger_strawverse_episode("next")
 end)
 
+local pip_state = {
+    active = false,
+    prev_fullscreen = true,
+    prev_border = true,
+    prev_ontop = false,
+}
+
+local function toggle_strawverse_pip()
+    if not pip_state.active then
+        pip_state.prev_fullscreen = mp.get_property_bool("fullscreen", false)
+        pip_state.prev_border = mp.get_property_bool("border", true)
+        pip_state.prev_ontop = mp.get_property_bool("ontop", false)
+        pip_state.active = true
+        mp.set_property_bool("fullscreen", false)
+        mp.set_property_bool("border", false)
+        mp.set_property_bool("ontop", true)
+        mp.set_property("autofit", "480")
+        mp.set_property("geometry", "-24-24")
+        mp.osd_message("PiP: ON", 1.2)
+    else
+        pip_state.active = false
+        mp.set_property("autofit", "")
+        mp.set_property("geometry", "")
+        mp.set_property_bool("ontop", pip_state.prev_ontop)
+        mp.set_property_bool("border", pip_state.prev_border)
+        mp.set_property_bool("fullscreen", pip_state.prev_fullscreen)
+        mp.osd_message("PiP: OFF", 1.2)
+    end
+end
+
+mp.register_script_message("strawverse-toggle-pip", toggle_strawverse_pip)
+
 set_virt_mouse_area(0, 0, 0, 0, 'input')
 set_virt_mouse_area(0, 0, 0, 0, 'window-controls')
 set_virt_mouse_area(0, 0, 0, 0, 'info_btn')
