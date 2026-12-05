@@ -284,7 +284,8 @@ export default function VideoPlayer({
   // Cast Quality & Subtitle selection states
   const [castSelectedDevice, setCastSelectedDevice] = useState(null);
   const [castSelectedSource, setCastSelectedSource] = useState(null);
-  const [castSelectedSubtitleUrl, setCastSelectedSubtitleUrl] = useState("none");
+  const [castSelectedSubtitleUrl, setCastSelectedSubtitleUrl] =
+    useState("none");
 
   const scanCastDevices = async (timeout = 3500) => {
     setIsScanningCast(true);
@@ -316,27 +317,38 @@ export default function VideoPlayer({
         const activeSub =
           subtitles[selectedSubtitleIndex] ||
           subtitles.find((s) => s.default) ||
-          subtitles.find((s) => (s.lang || s.label || "").toLowerCase().includes("english")) ||
+          subtitles.find((s) =>
+            (s.lang || s.label || "").toLowerCase().includes("english"),
+          ) ||
           subtitles[0];
         setCastSelectedSubtitleUrl(activeSub?.url || "none");
       } else {
         setCastSelectedSubtitleUrl("none");
       }
     }
-  }, [showCastModal, selectedSource, sources, subtitles, selectedSubtitleIndex]);
+  }, [
+    showCastModal,
+    selectedSource,
+    sources,
+    subtitles,
+    selectedSubtitleIndex,
+  ]);
 
   const handleStartCast = async (targetDevice = null) => {
     const device = targetDevice || castSelectedDevice;
     if (!device) return;
     setCastConnecting(true);
     try {
-      const currentPos = videoRef.current ? videoRef.current.currentTime : currentTime;
+      const currentPos = videoRef.current
+        ? videoRef.current.currentTime
+        : currentTime;
       const chosenSource = castSelectedSource || selectedSource || sources[0];
 
       const payload = {
         deviceId: device.id,
         device: device,
-        title: animeTitle || (type === "Movies" ? "Movie Stream" : "Anime Stream"),
+        title:
+          animeTitle || (type === "Movies" ? "Movie Stream" : "Anime Stream"),
         position: currentPos || 0,
         poster: image || "",
         subtitles: Array.isArray(subtitles) ? subtitles : [],
@@ -346,12 +358,15 @@ export default function VideoPlayer({
 
       if (isCurrentDownloaded && chosenSource?.url) {
         if (chosenSource.url.startsWith("/video?path=")) {
-          payload.filePath = decodeURIComponent(chosenSource.url.replace("/video?path=", ""));
+          payload.filePath = decodeURIComponent(
+            chosenSource.url.replace("/video?path=", ""),
+          );
         } else {
           payload.filePath = chosenSource.url;
         }
       } else {
-        payload.url = typeof chosenSource?.url === "string" ? chosenSource.url : sourceUrl;
+        payload.url =
+          typeof chosenSource?.url === "string" ? chosenSource.url : sourceUrl;
         payload.headers = chosenSource?.headers || {};
       }
 
@@ -428,7 +443,10 @@ export default function VideoPlayer({
               timelineRef.current.value = status.media.position;
             }
           }
-          if (typeof status.media.duration === "number" && status.media.duration > 0) {
+          if (
+            typeof status.media.duration === "number" &&
+            status.media.duration > 0
+          ) {
             setDuration(status.media.duration);
           }
           setIsPlaying(status.media.state === "PLAYING");
@@ -1431,13 +1449,19 @@ export default function VideoPlayer({
       );
       const isMovieStream =
         type === "Movies" ||
-        (typeof id === "string" && (id.startsWith("tv:") || id.startsWith("movie:"))) ||
-        (currentEpisodeObj && typeof currentEpisodeObj.id === "string" && (currentEpisodeObj.id.startsWith("tv:") || currentEpisodeObj.id.startsWith("movie:")));
+        (typeof id === "string" &&
+          (id.startsWith("tv:") || id.startsWith("movie:"))) ||
+        (currentEpisodeObj &&
+          typeof currentEpisodeObj.id === "string" &&
+          (currentEpisodeObj.id.startsWith("tv:") ||
+            currentEpisodeObj.id.startsWith("movie:")));
       const finalType = isMovieStream ? "Movies" : type || "Anime";
       window.Capacitor.Plugins.CloudflareBypass.playVideo({
         type: finalType,
         url,
-        animeTitle: animeTitle || (finalType === "Movies" ? "Movie Stream" : "Anime Stream"),
+        animeTitle:
+          animeTitle ||
+          (finalType === "Movies" ? "Movie Stream" : "Anime Stream"),
         subtitles: subtitleList,
         sources: sourcesList,
         skipTimes: skipsList,
@@ -1637,6 +1661,7 @@ export default function VideoPlayer({
       switch (e.key.toLowerCase()) {
         case " ":
         case "k":
+        case "mediaplaypause":
           e.preventDefault();
           if (video.paused) {
             showIndicator(Play, "Play");
@@ -1725,6 +1750,18 @@ export default function VideoPlayer({
               showIndicator(Settings, `${nextSpeed}x Speed`);
             }
           }
+          break;
+
+        case "pageup":
+        case "mediatrackprevious":
+          e.preventDefault();
+          handlePrevEpisode();
+          break;
+
+        case "pagedown":
+        case "mediatracknext":
+          e.preventDefault();
+          handleNextEpisode();
           break;
 
         default:
@@ -2166,7 +2203,10 @@ export default function VideoPlayer({
                         : "Cast to TV"
                     }
                   >
-                    <Cast size={16} style={isCasting ? { color: "#3b82f6" } : {}} />
+                    <Cast
+                      size={16}
+                      style={isCasting ? { color: "#3b82f6" } : {}}
+                    />
                   </button>
 
                   {/* Picture-in-Picture Button */}
@@ -2286,7 +2326,8 @@ export default function VideoPlayer({
                   <div className="player-cast-spinner" />
                   <p>Searching for TVs on Wi-Fi...</p>
                   <span>
-                    Scanning for Samsung Tizen, LG webOS, Sony, Roku, and DLNA devices
+                    Scanning for Samsung Tizen, LG webOS, Sony, Roku, and DLNA
+                    devices
                   </span>
                 </div>
               ) : castDevices.length === 0 ? (
@@ -2294,7 +2335,8 @@ export default function VideoPlayer({
                   <Tv size={42} opacity={0.4} />
                   <p>No TV devices detected on Wi-Fi</p>
                   <span>
-                    Make sure your TV and this device are connected to the same Wi-Fi network with DLNA / casting enabled.
+                    Make sure your TV and this device are connected to the same
+                    Wi-Fi network with DLNA / casting enabled.
                   </span>
                   <button
                     onClick={() => scanCastDevices()}
@@ -2323,11 +2365,17 @@ export default function VideoPlayer({
                         style={{ cursor: "pointer" }}
                       >
                         <div className="player-cast-item-icon">
-                          <Tv size={22} style={{ color: isSelected ? "#3b82f6" : undefined }} />
+                          <Tv
+                            size={22}
+                            style={{
+                              color: isSelected ? "#3b82f6" : undefined,
+                            }}
+                          />
                         </div>
                         <div className="player-cast-item-info">
                           <div className="player-cast-item-name">
-                            {device.name} {isCurrent ? "(Currently Playing)" : ""}
+                            {device.name}{" "}
+                            {isCurrent ? "(Currently Playing)" : ""}
                           </div>
                           <div className="player-cast-item-details">
                             {device.manufacturer !== "Unknown"
@@ -2356,7 +2404,10 @@ export default function VideoPlayer({
                               name="webplayer-cast-dev"
                               checked={isSelected}
                               onChange={() => setCastSelectedDevice(device)}
-                              style={{ cursor: "pointer", accentColor: "#3b82f6" }}
+                              style={{
+                                cursor: "pointer",
+                                accentColor: "#3b82f6",
+                              }}
                             />
                           )}
                         </div>
@@ -2370,7 +2421,14 @@ export default function VideoPlayer({
                       <span>2. Stream Quality & Subtitles</span>
                     </div>
 
-                    <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginTop: "6px" }}>
+                    <div
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "10px",
+                        marginTop: "6px",
+                      }}
+                    >
                       {/* Quality Selector */}
                       <div>
                         <label
@@ -2395,8 +2453,7 @@ export default function VideoPlayer({
                           onChange={(e) => {
                             const val = e.target.value;
                             const found = sources.find(
-                              (s) =>
-                                (s.id || s.url || s.quality) === val
+                              (s) => (s.id || s.url || s.quality) === val,
                             );
                             if (found) setCastSelectedSource(found);
                           }}
@@ -2411,7 +2468,9 @@ export default function VideoPlayer({
                                 value={s.id || s.url || s.quality}
                               >
                                 {s.quality || s.name || `Source ${idx + 1}`}
-                                {s.name && s.name !== s.quality ? ` (${s.name})` : ""}
+                                {s.name && s.name !== s.quality
+                                  ? ` (${s.name})`
+                                  : ""}
                               </option>
                             ))
                           )}
@@ -2433,13 +2492,18 @@ export default function VideoPlayer({
                         <select
                           className="player-cast-select"
                           value={castSelectedSubtitleUrl}
-                          onChange={(e) => setCastSelectedSubtitleUrl(e.target.value)}
+                          onChange={(e) =>
+                            setCastSelectedSubtitleUrl(e.target.value)
+                          }
                           disabled={castConnecting}
                         >
                           <option value="none">Off (No Subtitles)</option>
                           {subtitles.map((sub, idx) => {
                             const lang =
-                              sub.lang || sub.label || sub.name || `Track ${idx + 1}`;
+                              sub.lang ||
+                              sub.label ||
+                              sub.name ||
+                              `Track ${idx + 1}`;
                             const isDef = sub.default ? " [Default]" : "";
                             return (
                               <option key={sub.url || idx} value={sub.url}>
@@ -2465,8 +2529,8 @@ export default function VideoPlayer({
                         {castConnecting
                           ? "Connecting to TV..."
                           : castSelectedDevice
-                          ? `Cast to ${castSelectedDevice.name || "Smart TV"}`
-                          : "Select a Device to Cast"}
+                            ? `Cast to ${castSelectedDevice.name || "Smart TV"}`
+                            : "Select a Device to Cast"}
                       </span>
                     </button>
                   </div>

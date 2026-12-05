@@ -4278,6 +4278,44 @@ mp.register_script_message("thumbfast-info", function(json)
     end
 end)
 
+local function trigger_strawverse_episode(direction)
+    if direction == "prev" then
+        if state.has_prev ~= "yes" then
+            mp.osd_message("No previous episode", 1.2)
+            return
+        end
+        state.loading_active = true
+        state.switching_episode = true
+        state.loading_message = "Loading previous episode..."
+        state.loading_start_time = mp.get_time()
+        mp.set_property("pause", "yes")
+        show_osc()
+        request_tick()
+        mp.set_property("user-data/strawverse-action", "prev")
+    elseif direction == "next" then
+        if state.has_next ~= "yes" then
+            mp.osd_message("No next episode", 1.2)
+            return
+        end
+        state.loading_active = true
+        state.switching_episode = true
+        state.loading_message = "Loading next episode..."
+        state.loading_start_time = mp.get_time()
+        mp.set_property("pause", "yes")
+        show_osc()
+        request_tick()
+        mp.set_property("user-data/strawverse-action", "next")
+    end
+end
+
+mp.register_script_message("strawverse-prev-ep", function()
+    trigger_strawverse_episode("prev")
+end)
+
+mp.register_script_message("strawverse-next-ep", function()
+    trigger_strawverse_episode("next")
+end)
+
 set_virt_mouse_area(0, 0, 0, 0, 'input')
 set_virt_mouse_area(0, 0, 0, 0, 'window-controls')
 set_virt_mouse_area(0, 0, 0, 0, 'info_btn')

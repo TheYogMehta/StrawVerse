@@ -22,6 +22,7 @@ import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.GestureDetector;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -35,6 +36,7 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
@@ -54,6 +56,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.session.MediaSession;
 import androidx.media3.ui.PlayerView;
 
 import org.json.JSONArray;
@@ -144,6 +147,7 @@ public class PlayerActivity extends Activity {
     private int subBgColor = Color.TRANSPARENT;
     private float subFontSizeSp = 20f;
     private long subtitleDelayMs = 0L;
+    private MediaSession mediaSession;
 
     public static class ParsedCue {
         public final long startMs;
@@ -1483,6 +1487,12 @@ public class PlayerActivity extends Activity {
             if (videoUrl != null && videoUrl.startsWith("/")) {
                 videoUrl = "http://127.0.0.1:9545" + videoUrl;
             }
+            if (mediaSession != null) {
+                try {
+                    mediaSession.release();
+                } catch (Exception ignored) {}
+                mediaSession = null;
+            }
             if (player != null) {
                 player.release();
             }
@@ -1493,7 +1503,14 @@ public class PlayerActivity extends Activity {
             Log.d("PlayerActivity", "initializePlayer: videoUrl=" + videoUrl + ", headers=" + headers.toString());
             DefaultRenderersFactory renderersFactory = new DefaultRenderersFactory(this)
                     .setEnableAudioTrackPlaybackParams(true);
-            rawPlayer = new ExoPlayer.Builder(this, renderersFactory).build();
+            AudioAttributes audioAttributes = new AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build();
+            rawPlayer = new ExoPlayer.Builder(this, renderersFactory)
+                    .setAudioAttributes(audioAttributes, true)
+                    .setHandleAudioBecomingNoisy(true)
+                    .build();
             player = new ForwardingPlayer(rawPlayer) {
                 @Override
                 public Player.Commands getAvailableCommands() {
@@ -1537,6 +1554,11 @@ public class PlayerActivity extends Activity {
                     }
                 }
             };
+            try {
+                mediaSession = new MediaSession.Builder(this, player).build();
+            } catch (Exception e) {
+                Log.w("PlayerActivity", "Failed to create MediaSession: " + e.getMessage());
+            }
             player.addListener(new androidx.media3.common.Player.Listener() {
                 @Override
                 public void onPlaybackStateChanged(int playbackState) {
@@ -4135,6 +4157,13 @@ public class PlayerActivity extends Activity {
             } catch (Exception ignored) {}
         }
 
+        if (mediaSession != null) {
+            try {
+                mediaSession.release();
+            } catch (Exception ignored) {}
+            mediaSession = null;
+        }
+
         if (player != null) {
             try {
                 reportProgress();
@@ -4221,6 +4250,48 @@ public class PlayerActivity extends Activity {
                 Log.e("PlayerActivity", "Error pausing player onStop: " + e.getMessage());
             }
         }
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (player != null) {
+            switch (keyCode) {
+                case KeyEvent.KEYCODE_HEADSETHOOK:
+                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                    if (player.isPlaying()) {
+                        player.pause();
+                    } else {
+                        player.play();
+                    }
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_PLAY:
+                    player.play();
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                case KeyEvent.KEYCODE_MEDIA_STOP:
+                    player.pause();
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_NEXT:
+                    if (nextEpisode != null) {
+                        loadNewEpisode(nextEpisode);
+                    }
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                    if (prevEpisode != null) {
+                        loadNewEpisode(prevEpisode);
+                    }
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                    player.seekTo(player.getCurrentPosition() + 10000L);
+                    return true;
+                case KeyEvent.KEYCODE_MEDIA_REWIND:
+                    player.seekTo(Math.max(0L, player.getCurrentPosition() - 10000L));
+                    return true;
+                default:
+                    break;
+            }
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     @Override
