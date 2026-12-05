@@ -23,6 +23,7 @@ const {
   getChapterNumberFromFilename,
   parseTags,
   SEASON_FOLDER_RE,
+  parseSeasonFolderNumber,
   detectIsSingleMovie,
 } = require("./constants");
 const { resolveMalIdFromMapping } = require("./mappingResolver");
@@ -454,26 +455,10 @@ async function getAllMetadata(
             !dir.name.startsWith(".")
           ) {
             const subDirPath = path.join(cDir, dir.name);
-            if (hasLocalMediaFiles(subDirPath, type)) {
+            if (hasLocalMediaFiles(subDirPath, type, true)) {
               if (!seenFolders.has(dir.name)) {
                 seenFolders.add(dir.name);
                 folders.push(dir.name);
-              }
-            }
-            // Media-server layout: each "<Show>/Season NN" is its own entry
-            for (const sub of fs.readdirSync(subDirPath, {
-              withFileTypes: true,
-            })) {
-              if (
-                sub.isDirectory() &&
-                SEASON_FOLDER_RE.test(sub.name) &&
-                hasLocalMediaFiles(path.join(subDirPath, sub.name), type)
-              ) {
-                const seasonKey = `${dir.name}/${sub.name}`;
-                if (!seenFolders.has(seasonKey)) {
-                  seenFolders.add(seasonKey);
-                  folders.push(seasonKey);
-                }
               }
             }
           }
@@ -1201,6 +1186,34 @@ async function getAllMetadata(
                 .map((file) => getEpisodeNumberFromFilename(file.name))
                 .filter((num) => num !== null && !isNaN(num))
                 .sort((a, b) => a - b);
+
+              const seasonDirs = filesAndFolders.filter(
+                (f) => f.isDirectory() && SEASON_FOLDER_RE.test(f.name),
+              );
+              for (const sDir of seasonDirs) {
+                try {
+                  const seasonNum = parseSeasonFolderNumber(sDir.name) ?? 1;
+                  const sFiles = await fs.promises.readdir(
+                    path.join(folderPath, sDir.name),
+                    { withFileTypes: true },
+                  );
+                  for (const sFile of sFiles) {
+                    if (
+                      sFile.isFile() &&
+                      isVideoFile(sFile.name) &&
+                      !sFile.name.startsWith(".") &&
+                      !sFile.name.includes(".temp")
+                    ) {
+                      const epNum = getEpisodeNumberFromFilename(sFile.name);
+                      if (epNum !== null && !isNaN(epNum)) {
+                        content.push(`s${seasonNum}_e${epNum}`);
+                      }
+                    }
+                  }
+                } catch (_) {}
+              }
+              content = Array.from(new Set(content));
+
               if (
                 type === "Movies" &&
                 content.length === 0 &&
@@ -1404,10 +1417,10 @@ async function getSourceById(type, baseDir, id, number, subdub, season = null) {
             if (sMatch) {
               if (Number(sMatch[1]) !== targetSeason) return false;
             } else {
-              const folderSMatch = path
-                .basename(fPath)
-                .match(/^Season\s+(\d+)$/i);
-              if (folderSMatch && Number(folderSMatch[1]) !== targetSeason) {
+              const folderSeason = parseSeasonFolderNumber(
+                path.basename(fPath),
+              );
+              if (folderSeason !== null && folderSeason !== targetSeason) {
                 return false;
               }
             }
@@ -1457,6 +1470,7 @@ async function getSourceById(type, baseDir, id, number, subdub, season = null) {
     let dirsToSearch = [];
     if (targetSeason !== null) {
       const sPadded = String(targetSeason).padStart(2, "0");
+      dirsToSearch.push(path.join(folderPath, String(targetSeason)));
       dirsToSearch.push(path.join(folderPath, `Season ${sPadded}`));
       dirsToSearch.push(path.join(folderPath, `Season ${targetSeason}`));
     }
