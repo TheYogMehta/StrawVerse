@@ -162,6 +162,7 @@ export default function SettingsView({
   ]);
   const [imageCacheSizeLimit, setImageCacheSizeLimit] = useState(5);
   const [developerMode, setDeveloperMode] = useState(false);
+  const [enableCast, setEnableCast] = useState(false);
   const [downloadNotification, setDownloadNotification] = useState(true);
   const [animeDownloadLocation, setAnimeDownloadLocation] = useState("");
   const [mangaDownloadLocation, setMangaDownloadLocation] = useState("");
@@ -774,6 +775,7 @@ export default function SettingsView({
         );
         setImageCacheSizeLimit(s.imageCacheSizeLimit || 5);
         setDeveloperMode(s.developerMode);
+        setEnableCast(Boolean(s.enableCast));
         setDownloadNotification(
           s.downloadNotification !== undefined ? s.downloadNotification : true,
         );
@@ -1023,6 +1025,8 @@ export default function SettingsView({
       dirty.playerSpeed = playerSpeed;
     if (developerMode !== settings.developerMode)
       dirty.developerMode = developerMode;
+    if (enableCast !== Boolean(settings.enableCast))
+      dirty.enableCast = enableCast;
     if (
       downloadNotification !==
       (settings.downloadNotification !== undefined
@@ -1193,6 +1197,7 @@ export default function SettingsView({
           ? parseFloat(settings.playerSpeed)
           : 1.0) ||
       developerMode !== settings.developerMode ||
+      enableCast !== Boolean(settings.enableCast) ||
       downloadNotification !==
         (settings.downloadNotification !== undefined
           ? settings.downloadNotification
@@ -1259,6 +1264,7 @@ export default function SettingsView({
     subBgColor,
     playerSpeed,
     developerMode,
+    enableCast,
     downloadNotification,
     animeDownloadLocation,
     mangaDownloadLocation,
@@ -1486,6 +1492,20 @@ export default function SettingsView({
                   <Dropdown
                     value={String(developerMode)}
                     onChange={(val) => setDeveloperMode(val === "true")}
+                    options={[
+                      { value: "true", label: "Enabled" },
+                      { value: "false", label: "Disabled" },
+                    ]}
+                    minWidth={200}
+                  />
+                </SettingsRow>
+                <SettingsRow
+                  label="Cast to TV"
+                  desc="Show Cast to TV buttons on media and episode lists."
+                >
+                  <Dropdown
+                    value={String(enableCast)}
+                    onChange={(val) => setEnableCast(val === "true")}
                     options={[
                       { value: "true", label: "Enabled" },
                       { value: "false", label: "Disabled" },

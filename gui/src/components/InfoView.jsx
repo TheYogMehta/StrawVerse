@@ -935,6 +935,7 @@ export default function InfoView({
     touchDistRef.current = 0;
   };
   const [installedExtensions, setInstalledExtensions] = useState(null);
+  const [enableCast, setEnableCast] = useState(false);
   const [sortDirection, setSortDirection] = useState(() =>
     sortOrder === "desc" ? "desc" : "asc",
   );
@@ -1215,11 +1216,12 @@ export default function InfoView({
   useEffect(() => {
     if (window.sharedStateAPI && window.sharedStateAPI.getSettings) {
       window.sharedStateAPI
-        .getSettings(["installedExtensions"])
+        .getSettings(["installedExtensions", "enableCast"])
         .then((settingsData) => {
           setInstalledExtensions(
             settingsData.settings?.installedExtensions || null,
           );
+          setEnableCast(Boolean(settingsData.settings?.enableCast));
         })
         .catch((err) =>
           console.error("Failed to load extensions for icons:", err),
@@ -4031,18 +4033,20 @@ export default function InfoView({
                         )
                       )}
 
-                      <button
-                        onClick={() => handleOpenCastModal(targetMovie)}
-                        className={`btn-action-base btn-cast ${isCasting ? "active" : ""}`}
-                        title="Cast movie to Smart TV (Samsung, LG, Sony, Roku, Chromecast)"
-                      >
-                        <Cast size={16} className="u-style-35" />
-                        <span>
-                          {isCasting
-                            ? `Casting to ${activeCastDevice?.name || "TV"}`
-                            : "Cast to TV"}
-                        </span>
-                      </button>
+                      {enableCast && (
+                        <button
+                          onClick={() => handleOpenCastModal(targetMovie)}
+                          className={`btn-action-base btn-cast ${isCasting ? "active" : ""}`}
+                          title="Cast movie to Smart TV (Samsung, LG, Sony, Roku, Chromecast)"
+                        >
+                          <Cast size={16} className="u-style-35" />
+                          <span>
+                            {isCasting
+                              ? `Casting to ${activeCastDevice?.name || "TV"}`
+                              : "Cast to TV"}
+                          </span>
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -4117,7 +4121,7 @@ export default function InfoView({
                     </button>
                   )}
 
-                  {type !== "Manga" && (
+                  {enableCast && type !== "Manga" && (
                     <button
                       onClick={() =>
                         handleOpenCastModal(
@@ -5092,17 +5096,19 @@ export default function InfoView({
                             <Play size={11} fill="currentColor" />
                             <span>PLAY</span>
                           </button>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleOpenCastModal(item);
-                            }}
-                            className="badge-cast-btn"
-                            title={`Cast Episode ${item.number} to Smart TV`}
-                          >
-                            <Cast size={11} />
-                            <span>CAST</span>
-                          </button>
+                          {enableCast && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenCastModal(item);
+                              }}
+                              className="badge-cast-btn"
+                              title={`Cast Episode ${item.number} to Smart TV`}
+                            >
+                              <Cast size={11} />
+                              <span>CAST</span>
+                            </button>
+                          )}
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -5288,17 +5294,19 @@ export default function InfoView({
                                       : "DOWNLOAD"}
                                   </span>
                                 </button>
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleOpenCastModal(item);
-                                  }}
-                                  className="badge-cast-btn"
-                                  title={`Cast Episode ${item.number} to Smart TV`}
-                                >
-                                  <Cast size={11} />
-                                  <span>CAST</span>
-                                </button>
+                                {enableCast && (
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleOpenCastModal(item);
+                                    }}
+                                    className="badge-cast-btn"
+                                    title={`Cast Episode ${item.number} to Smart TV`}
+                                  >
+                                    <Cast size={11} />
+                                    <span>CAST</span>
+                                  </button>
+                                )}
                               </div>
                             )
                           );

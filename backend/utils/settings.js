@@ -288,6 +288,11 @@ async function settingfetch() {
       changes = true;
     }
 
+    if (!config?.hasOwnProperty("enableCast")) {
+      config.enableCast = false;
+      changes = true;
+    }
+
     if (!config?.hasOwnProperty("upscalePreset")) {
       config.upscalePreset = "off";
       changes = true;
@@ -423,6 +428,7 @@ async function SettingsLoad() {
             malDiscordProfile: false,
             imageCacheSizeLimit: 5,
             developerMode: false,
+            enableCast: false,
             autoSkipIntro: true,
             autoPlayNextEpisode: true,
             subFontSize: 46,
@@ -487,6 +493,10 @@ async function SettingsLoad() {
 
     if (config && !config.hasOwnProperty("developerMode")) {
       config.developerMode = false;
+    }
+
+    if (config && !config.hasOwnProperty("enableCast")) {
+      config.enableCast = false;
     }
 
     if (config && !config.hasOwnProperty("upscalePreset")) {
