@@ -1,11 +1,15 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const {
+  extractDomain,
   getDomainConcurrency,
   getInitialDomainConcurrency,
   recordDomainBatchSuccess,
   resetDomainConcurrency,
+  markCoolingDown,
+  isCoolingDown,
 } = require("./domainConcurrency");
+const { downloader } = require("./downloader");
 
 test("DomainConcurrency should maintain a floor of 4 on slow CDN throughput without 429", async () => {
   const domain = "test-slow-domain.top";
@@ -49,4 +53,54 @@ test("DomainConcurrency should ignore stale failure records older than 30 minute
   // When requesting initial concurrency, it should not be clamped by the 1-hour-old failure
   const conc = await getInitialDomainConcurrency(staleDomain, 8);
   assert.strictEqual(conc, 8, `Expected initial concurrency 8, got ${conc}`);
+});
+
+test("resolveHlsSubtitlePlaylist respects domainConcurrency cooldown and throttles on 429", async () => {
+  const playlistUrl = "https://sub-cdn.subtest.invalid/sub.m3u8";
+  const domain = extractDomain(playlistUrl);
+  resetDomainConcurrency(domain);
+  markCoolingDown(domain, 30000);
+
+  const dl = new downloader({
+    directory: "/tmp",
+    streamUrl: "https://sub-cdn.subtest.invalid/master.m3u8",
+  });
+  let activeFetches = 0;
+  let maxConcurrentFetches = 0;
+
+  dl.fetchSubtitleText = async (url) => {
+    activeFetches++;
+    maxConcurrentFetches = Math.max(maxConcurrentFetches, activeFetches);
+    await new Promise((r) => setTimeout(r, 15));
+    activeFetches--;
+    if (url.endsWith("seg2.vtt")) {
+      const err = new Error("HTTP 429");
+      err.statusCode = 429;
+      throw err;
+    }
+    return "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nLine\n";
+  };
+
+  const playlist = [
+    "#EXTM3U",
+    "#EXTINF:4.0,",
+    "seg1.vtt",
+    "#EXTINF:4.0,",
+    "seg2.vtt",
+    "#EXTINF:4.0,",
+    "seg3.vtt",
+    "#EXTINF:4.0,",
+    "seg4.vtt",
+    "#EXTINF:4.0,",
+    "seg5.vtt",
+  ].join("\n");
+
+  const merged = await dl.resolveHlsSubtitlePlaylist(playlist, playlistUrl);
+  assert.ok(merged.includes("WEBVTT"));
+  assert.ok(
+    maxConcurrentFetches <= 2,
+    `Expected <= 2 concurrent fetches during cooldown, got ${maxConcurrentFetches}`,
+  );
+  assert.strictEqual(isCoolingDown(domain), true);
+  resetDomainConcurrency(domain);
 });

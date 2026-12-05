@@ -33,7 +33,13 @@ import {
   isSingleMovieDetails,
 } from "../utils/common";
 import Dropdown from "./common/Dropdown";
+import MediaEnrichmentMeta, {
+  MediaEnrichmentBadges,
+} from "./info/MediaEnrichmentMeta";
+import TrailerSection from "./info/TrailerSection";
+import CastSection from "./info/CastSection";
 import "./css/InfoView.css";
+import "./css/InfoEnrichment.css";
 
 const getItemLangs = (item, details, dubSelect) => {
   let langs = [];
@@ -114,6 +120,60 @@ export default function InfoView({
   const [localMalProvider, setLocalMalProvider] =
     useState(propLocalMalProvider);
   const [details, setDetails] = useState(null);
+  const [enrichmentState, setEnrichmentState] = useState(null);
+
+  const enrichmentRequestKey =
+    (type === "Anime" || type === "Movies") && details?.title && !details?.error
+      ? `${type}::${details.id || id || ""}::${details.malid || details.MalID || ""}::${details.title}`
+      : null;
+
+  useEffect(() => {
+    if (!enrichmentRequestKey || !details?.title) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      type,
+      title: details.title,
+    });
+    if (details.id || id) params.set("id", String(details.id || id));
+    const malIdVal = details.malid || details.MalID;
+    if (malIdVal) params.set("malId", String(malIdVal));
+    const yearVal = details.released || details.aired;
+    if (yearVal) params.set("year", String(yearVal));
+    if (details.type) params.set("mediaType", String(details.type));
+
+    fetch(`/api/media/enrichment?${params.toString()}`, {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!controller.signal.aborted && data) {
+          setEnrichmentState({ key: enrichmentRequestKey, data });
+        }
+      })
+      .catch((err) => {
+        if (err?.name !== "AbortError") {
+          console.warn("[InfoView] Enrichment fetch skipped:", err?.message);
+        }
+      });
+
+    return () => controller.abort();
+  }, [
+    enrichmentRequestKey,
+    type,
+    id,
+    details?.id,
+    details?.title,
+    details?.malid,
+    details?.MalID,
+    details?.released,
+    details?.aired,
+    details?.type,
+  ]);
+
+  const enrichment =
+    enrichmentRequestKey && enrichmentState?.key === enrichmentRequestKey
+      ? enrichmentState.data
+      : null;
 
   const [mappingSearchQuery, setMappingSearchQuery] = useState(
     propTitle || propId || "",
@@ -3858,6 +3918,8 @@ export default function InfoView({
             )}
           </div>
 
+          <MediaEnrichmentBadges enrichment={enrichment} />
+
           {(() => {
             const rawDescription = (details?.description || "")
               .replace(/\s*\[\s*more\s*\]\s*$/i, "")
@@ -3904,6 +3966,7 @@ export default function InfoView({
               <strong>Author:</strong> {details.author}
             </div>
           )}
+          <MediaEnrichmentMeta enrichment={enrichment} />
 
           {/* Action Row containing Play Actions & Library/Tracking Controls */}
           <div className="actions-row">
@@ -4606,6 +4669,21 @@ export default function InfoView({
           )}
         </div>
       </div>
+
+      {/* Inline Trailer & Cast Enrichment */}
+      {enrichment?.found && (
+        <>
+          <TrailerSection
+            key={`trailer-${details?.id || id}`}
+            trailers={enrichment.trailers}
+          />
+          <CastSection
+            key={`cast-${details?.id || id}`}
+            cast={enrichment.cast}
+            mediaType={type}
+          />
+        </>
+      )}
 
       {/* Episodes / Chapters List (hidden for single standalone movies) */}
       {!isSingleMovie && (

@@ -28,6 +28,8 @@ const {
   getDomainConcurrency,
   getInitialDomainConcurrency,
   recordDomainBatchSuccess,
+  isCoolingDown,
+  markCoolingDown,
   isCircuitOpen,
   waitForCircuit,
   setDomainErrorCap,
@@ -2041,16 +2043,41 @@ class downloader {
 
     if (segmentUrls.length === 0) return "";
 
+    const domainName = extractDomain(baseUrl, this.referer || "");
+    await waitForCircuit(domainName);
+    let activeWorkers = Math.max(
+      1,
+      Math.min(6, await getDomainConcurrency(domainName, 4)),
+    );
+    if (isCoolingDown(domainName)) {
+      activeWorkers = Math.min(activeWorkers, 2);
+    }
+
     const results = new Array(segmentUrls.length);
-    const CONCURRENCY = 6;
     let nextIdx = 0;
 
-    const worker = async () => {
-      while (nextIdx < segmentUrls.length) {
+    const worker = async (workerIdx) => {
+      while (workerIdx < activeWorkers && nextIdx < segmentUrls.length) {
         const idx = nextIdx++;
         try {
           results[idx] = await this.fetchSubtitleText(segmentUrls[idx]);
         } catch (err) {
+          const status =
+            err?.response?.statusCode ||
+            err?.response?.status ||
+            err?.statusCode ||
+            err?.status ||
+            null;
+          if (status === 429 || status === 503) {
+            markCoolingDown(domainName);
+            activeWorkers = Math.min(activeWorkers, 2);
+          } else {
+            setDomainErrorCap(domainName, activeWorkers);
+            activeWorkers = Math.max(
+              1,
+              Math.min(activeWorkers, await getDomainConcurrency(domainName, 4)),
+            );
+          }
           logger.warn(
             `[Subtitles] Failed to fetch HLS subtitle chunk ${idx + 1}/${segmentUrls.length}: ${err.message}`,
           );
@@ -2060,8 +2087,9 @@ class downloader {
     };
 
     await Promise.all(
-      Array.from({ length: Math.min(CONCURRENCY, segmentUrls.length) }, () =>
-        worker(),
+      Array.from(
+        { length: Math.min(activeWorkers, segmentUrls.length) },
+        (_, workerIdx) => worker(workerIdx),
       ),
     );
 
