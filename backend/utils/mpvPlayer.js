@@ -1148,6 +1148,7 @@ async function playInMpv(window, options) {
       : "--sub-border-style=outline-and-shadow",
     "--sub-shadow-offset=0",
     "--sub-margin-y=36",
+    "--sub-fix-timing=yes",
     "--profile=fast",
     "--hwdec=auto-safe",
     "--video-sync=audio",

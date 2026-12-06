@@ -777,7 +777,7 @@ async function hasValidClearance(domain) {
   try {
     const cleanDom = normalizeHostname(domain);
     const row = await queryOne(
-      "SELECT expirationDate, local_saved_at FROM cookie WHERE (id = ? OR name = 'cf_clearance' OR domain = ? OR domain = '.' || ? OR ? LIKE '%.' || domain OR domain LIKE '%.' || ?) AND name != 'user_agent' ORDER BY CAST(local_saved_at AS REAL) DESC LIMIT 1",
+      "SELECT expirationDate, local_saved_at FROM cookie WHERE (id = ? OR (name = 'cf_clearance' AND (domain = ? OR domain = '.' || ? OR ? LIKE '%.' || domain OR domain LIKE '%.' || ?))) AND name != 'user_agent' ORDER BY CAST(local_saved_at AS REAL) DESC LIMIT 1",
       [`${cleanDom}-cf_clearance`, cleanDom, cleanDom, cleanDom, cleanDom],
     );
     if (row) {
@@ -1062,9 +1062,7 @@ global.scrapperFetch = (url, options = {}) => {
     const fetchOptions = { ...options, credentials: "include" };
     try {
       const parentDom = getDomain(url);
-      const targetOrigin = parentDom
-        ? `https://${parentDom}`
-        : new URL(url).origin;
+      const targetOrigin = new URL(url).origin;
       const currentUrl = global.ScrapperWindow.webContents.getURL() || "";
 
       const isGet =
@@ -1085,7 +1083,12 @@ global.scrapperFetch = (url, options = {}) => {
         }
       }
 
-      if (!currentUrl.startsWith(targetOrigin)) {
+      let currentOrigin = "";
+      try {
+        currentOrigin = new URL(currentUrl).origin;
+      } catch (_) {}
+
+      if (currentOrigin !== targetOrigin) {
         await safeNavigateWindow(
           global.ScrapperWindow,
           targetOrigin + "/",
@@ -1116,8 +1119,20 @@ global.scrapperFetch = (url, options = {}) => {
         if (isCloudflareChallengeText(currentTitle)) {
           return null;
         }
+
+        let postNavOrigin = "";
+        try {
+          postNavOrigin = new URL(
+            global.ScrapperWindow.webContents.getURL() || "",
+          ).origin;
+        } catch (_) {}
+        if (postNavOrigin !== targetOrigin) {
+          return null;
+        }
       }
-    } catch (e) {}
+    } catch (e) {
+      return null;
+    }
 
     if (fetchOptions.headers) {
       const sanitized = {};

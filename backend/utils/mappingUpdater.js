@@ -216,7 +216,16 @@ async function ensureProviderTable(providerName) {
   }
 }
 
-async function applySyncResponse(data) {
+let applySyncQueue = Promise.resolve();
+
+function applySyncResponse(data) {
+  if (!data) return Promise.resolve(false);
+  const run = applySyncQueue.then(() => applySyncResponseInternal(data));
+  applySyncQueue = run.catch(() => {});
+  return run;
+}
+
+async function applySyncResponseInternal(data) {
   if (!data) return false;
   const { tables, unmapped } = data;
   let hasChanges = false;
@@ -355,7 +364,11 @@ async function applySyncResponse(data) {
                 const targetIds = [row.id, row.uuid]
                   .filter(Boolean)
                   .map(String);
-                if (global.db && unlinkedIdsSet.size > 0 && targetIds.length > 0) {
+                if (
+                  global.db &&
+                  unlinkedIdsSet.size > 0 &&
+                  targetIds.length > 0
+                ) {
                   for (const tid of targetIds) {
                     if (!unlinkedIdsSet.has(tid)) continue;
                     try {

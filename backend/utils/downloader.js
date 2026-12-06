@@ -22,6 +22,7 @@ const fs = require("fs");
 const crypto = require("crypto");
 const { getHeaders } = require("./proxyHeaders");
 const { isLanguagePreferred, settingfetch } = require("./settings");
+const { selectBestQualityVariant } = require("./constants");
 const {
   extractDomain,
   getDomainConcurrency,
@@ -622,23 +623,11 @@ class downloader {
         if (streams.length > 0) {
           streams.forEach((s) => {
             const parts = s.resolution.split("x");
-            s.height = parts.length === 2 ? parseInt(parts[1]) : 0;
+            s.height = parts.length === 2 ? parseInt(parts[1], 10) : 0;
           });
 
-          let selectedStream = null;
-          if (this.quality) {
-            const targetHeight = parseInt(this.quality);
-            if (!isNaN(targetHeight)) {
-              selectedStream = streams.find((s) => s.height === targetHeight);
-            }
-          }
-
-          if (!selectedStream) {
-            streams.sort(
-              (a, b) => b.height - a.height || b.bandwidth - a.bandwidth,
-            );
-            selectedStream = streams[0];
-          }
+          const selectedStream =
+            selectBestQualityVariant(streams, this.quality) || streams[0];
 
           this.streamUrl = selectedStream.url;
           try {

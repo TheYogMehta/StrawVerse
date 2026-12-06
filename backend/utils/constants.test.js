@@ -15,6 +15,9 @@ const {
   SEASON_FOLDER_RE,
   parseSeasonFolderNumber,
   detectIsSingleMovie,
+  parseQualityHeight,
+  selectBestQualityVariant,
+  sortSourcesByPreferredQuality,
 } = require("./constants");
 
 test("episode number from both naming schemes", () => {
@@ -271,4 +274,93 @@ test("detectIsSingleMovie distinguishes standalone movies from series", () => {
     }),
     false,
   );
+});
+
+test("sortSourcesByPreferredQuality honors index-0 match and closest fallback order", () => {
+  const paheSources = [
+    { name: "Server 360p", quality: "360p" },
+    { name: "Server 720p", quality: "720p" },
+    { name: "Server 1080p", quality: "1080p" },
+  ];
+
+  // Regression: 360p at index 0 previously fell through to highest-first (1080p)
+  assert.deepStrictEqual(
+    sortSourcesByPreferredQuality(paheSources, "360p").map((s) => s.quality),
+    ["360p", "720p", "1080p"],
+  );
+  assert.deepStrictEqual(
+    sortSourcesByPreferredQuality(paheSources, "720p").map((s) => s.quality),
+    ["720p", "360p", "1080p"],
+  );
+  assert.deepStrictEqual(
+    sortSourcesByPreferredQuality(paheSources, "1080p").map((s) => s.quality),
+    ["1080p", "720p", "360p"],
+  );
+  // Missing exact 480p prefers highest below target (360p) before lowest above (720p)
+  assert.deepStrictEqual(
+    sortSourcesByPreferredQuality(paheSources, "480p").map((s) => s.quality),
+    ["360p", "720p", "1080p"],
+  );
+  // Default / highest / auto sorts descending
+  assert.deepStrictEqual(
+    sortSourcesByPreferredQuality(paheSources, "highest").map((s) => s.quality),
+    ["1080p", "720p", "360p"],
+  );
+  // Unknown server names preserve original order
+  const namedSources = [
+    { name: "HD-1", quality: "HD-1" },
+    { name: "VidPlay", quality: "VidPlay" },
+  ];
+  assert.deepStrictEqual(
+    sortSourcesByPreferredQuality(namedSources, "360p").map((s) => s.name),
+    ["HD-1", "VidPlay"],
+  );
+});
+
+test("selectBestQualityVariant selects exact, near-exact, highest-below, or lowest-above variant", () => {
+  const fullLadder = [
+    { url: "u360", height: 360, bandwidth: 400000 },
+    { url: "u720", height: 720, bandwidth: 1200000 },
+    { url: "u1080", height: 1080, bandwidth: 2500000 },
+  ];
+
+  assert.strictEqual(selectBestQualityVariant(fullLadder, "360p").url, "u360");
+  assert.strictEqual(selectBestQualityVariant(fullLadder, "720p").url, "u720");
+  assert.strictEqual(selectBestQualityVariant(fullLadder, "1080p").url, "u1080");
+  assert.strictEqual(selectBestQualityVariant(fullLadder, "highest").url, "u1080");
+  assert.strictEqual(selectBestQualityVariant(fullLadder, null).url, "u1080");
+
+  // Near-exact cropped height (e.g., 716p for 720p) should not jump to 1080p
+  const croppedLadder = [
+    { url: "u360", height: 360, bandwidth: 400000 },
+    { url: "u716", height: 716, bandwidth: 1100000 },
+    { url: "u1080", height: 1080, bandwidth: 2500000 },
+  ];
+  assert.strictEqual(selectBestQualityVariant(croppedLadder, "720p").url, "u716");
+
+  // When 360p is unavailable, pick lowest above (480p) instead of jumping to 1080p
+  const no360Ladder = [
+    { url: "u480", height: 480, bandwidth: 700000 },
+    { url: "u720", height: 720, bandwidth: 1200000 },
+    { url: "u1080", height: 1080, bandwidth: 2500000 },
+  ];
+  assert.strictEqual(selectBestQualityVariant(no360Ladder, "360p").url, "u480");
+
+  // When 720p is unavailable, pick highest below (540p) rather than jumping to 1080p
+  const gapLadder = [
+    { url: "u360", height: 360, bandwidth: 400000 },
+    { url: "u540", height: 540, bandwidth: 900000 },
+    { url: "u1080", height: 1080, bandwidth: 2500000 },
+  ];
+  assert.strictEqual(selectBestQualityVariant(gapLadder, "720p").url, "u540");
+  // When 1080p is unavailable, pick highest available below (720p)
+  const cap720Ladder = [
+    { url: "u360", height: 360, bandwidth: 400000 },
+    { url: "u720", height: 720, bandwidth: 1200000 },
+  ];
+  assert.strictEqual(selectBestQualityVariant(cap720Ladder, "1080p").url, "u720");
+
+  assert.strictEqual(parseQualityHeight("Server 360p"), 360);
+  assert.strictEqual(parseQualityHeight("HD-1"), 0);
+  assert.strictEqual(parseQualityHeight("highest"), 0);
 });
