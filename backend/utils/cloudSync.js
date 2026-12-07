@@ -545,8 +545,12 @@ async function applyRemoteLibrary(rec) {
       return;
     }
 
+    const selectCols =
+      table === "Movies"
+        ? "id, title, image_url"
+        : "id, title, image_url, MalID";
     const existing = await queryOne(
-      `SELECT id, title, image_url, MalID FROM ${table} WHERE id = ?`,
+      `SELECT ${selectCols} FROM ${table} WHERE id = ?`,
       [mediaId],
     );
     const needsEnrichment =
