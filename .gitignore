@@ -20,6 +20,7 @@ local.properties
 **/local.properties
 keystore.properties
 **/keystore.properties
+electron/dist-*/
 **/.idea/
 **/.gradle/
 **/build/

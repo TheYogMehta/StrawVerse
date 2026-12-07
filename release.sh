@@ -121,32 +121,64 @@ update_pkg_version "$CAPACITOR_PKG"
 update_pkg_version "$CAPACITOR_DIR/www/nodejs/package.json"
 
 
-# ── 7. Build Unified Frontend & Desktop Application ─────────
+# ── 7. Build Unified Frontend Once ───────────────────────
 log "Building Unified React GUI..."
 npm run build --prefix "$SCRIPT_DIR/gui"
 ok "Unified frontend built"
 
-log "Packaging Desktop application..."
-cd "$ELECTRON_DIR"
-node -e "require('fs').rmSync('dist', { recursive: true, force: true });"
-if [[ "$OSTYPE" == "darwin"* ]]; then
-  log "Building for macOS (DMG & ZIP)..."
-  npx electron-builder --mac dmg zip --arm64
-else
-  log "Building for Windows (x64), Linux (x64) & macOS (arm64 ZIP)..."
-  npx electron-builder --win --linux --mac zip
-fi
-ok "Desktop packaging complete"
-
-# ── 8. Build Android (Capacitor) Application ─────────────
-log "Building Android application (Capacitor)..."
-cd "$CAPACITOR_DIR"
+# ── 8. Build Desktop (Win/Linux/macOS) & Android in Parallel ──
 if [ -z "${STRAWVERSE_KEYSTORE_FILE:-}" ] && [ ! -f "$CAPACITOR_DIR/android/keystore.properties" ]; then
-  echo "❌ Refusing to build unsigned/debug Android release: set STRAWVERSE_KEYSTORE_FILE + STRAWVERSE_KEYSTORE_PASSWORD or create capacitor/android/keystore.properties"
-  exit 1
+  fail "Refusing to build unsigned/debug Android release: set STRAWVERSE_KEYSTORE_FILE + STRAWVERSE_KEYSTORE_PASSWORD or create capacitor/android/keystore.properties"
 fi
-npm run package:android
-ok "Android build complete"
+
+rm -rf "$DIST_DIR"
+mkdir -p "$DIST_DIR"
+
+PIDS=()
+NAMES=()
+
+if [[ "$OSTYPE" == "darwin"* ]]; then
+  log "Starting macOS Desktop + Android builds in parallel..."
+  (
+    cd "$ELECTRON_DIR" && npx electron-builder --mac dmg zip --arm64
+  ) &
+  PIDS+=($!); NAMES+=("Desktop")
+else
+  log "Starting Desktop (Win/Linux/macOS) + Android builds in parallel..."
+  (
+    cd "$ELECTRON_DIR" && npx electron-builder --win --linux --mac zip
+  ) &
+  PIDS+=($!); NAMES+=("Desktop")
+fi
+
+(
+  export GRADLE_OPTS="${GRADLE_OPTS:-} -Djava.net.preferIPv4Stack=true"
+  cd "$CAPACITOR_DIR"
+  node scripts/sync.mjs
+  npx cap sync android
+  node scripts/patch-gradle.mjs
+  cd android
+  ./gradlew assembleRelease
+) &
+PIDS+=($!); NAMES+=("Android")
+
+BUILD_FAILED=0
+for i in "${!PIDS[@]}"; do
+  pid="${PIDS[$i]}"
+  name="${NAMES[$i]}"
+  if wait "$pid"; then
+    ok "${name} build complete"
+  else
+    echo -e "${RED}[release] ✖ ${name} build FAILED.${NC}"
+    BUILD_FAILED=1
+  fi
+done
+
+if [ "$BUILD_FAILED" -ne 0 ]; then
+  fail "One or more parallel builds failed."
+fi
+
+ok "Desktop & Android builds complete"
 
 # Copy signed release APK to DIST_DIR with clean versioned name
 ANDROID_APK="$CAPACITOR_DIR/android/app/build/outputs/apk/release/app-release.apk"
