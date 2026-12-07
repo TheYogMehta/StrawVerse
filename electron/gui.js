@@ -71,6 +71,7 @@ const express = require("express");
 const path = require("node:path");
 const net = require("net");
 const fs = require("fs");
+const os = require("os");
 const Module = require("module");
 const electronNodeModules = path.join(__dirname, "node_modules");
 if (!Module.globalPaths.includes(electronNodeModules)) {
@@ -975,8 +976,46 @@ ipcMain.handle("check-for-update", async () => {
   }
   try {
     const result = await autoUpdater.checkForUpdates();
+    if (!result) {
+      // e.g. Linux non-AppImage build where electron-updater returns null without emitting events
+      try {
+        const axios = require("axios");
+        const relRes = await axios.get(
+          "https://api.github.com/repos/TheYogMehta/StrawVerse/releases/latest",
+          { timeout: 8000 },
+        );
+        const latestTag = (relRes.data?.tag_name || "").replace(/^v/, "");
+        const currentVer = app.getVersion();
+        const isNewer =
+          latestTag &&
+          latestTag !== currentVer &&
+          latestTag.localeCompare(currentVer, undefined, { numeric: true }) > 0;
+        if (global.win) {
+          if (isNewer) {
+            global.win.webContents.send("update-available", {
+              version: latestTag,
+            });
+          } else {
+            global.win.webContents.send("update-not-available");
+          }
+        }
+        return { success: true, version: latestTag || currentVer, fallback: true };
+      } catch (fbErr) {
+        if (global.win) {
+          global.win.webContents.send("update-error", {
+            message: fbErr.message || "Update check unavailable for this build.",
+          });
+        }
+        return { success: false, error: fbErr.message };
+      }
+    }
     return { success: true, version: result?.updateInfo?.version };
   } catch (err) {
+    if (global.win) {
+      global.win.webContents.send("update-error", {
+        message: err.message,
+      });
+    }
     return { success: false, error: err.message };
   }
 });
@@ -986,6 +1025,11 @@ ipcMain.handle("download-update", async () => {
     await autoUpdater.downloadUpdate();
     return { success: true };
   } catch (err) {
+    if (process.platform === "linux" && !process.env.APPIMAGE) {
+      shell.openExternal(
+        "https://github.com/TheYogMehta/StrawVerse/releases/latest",
+      );
+    }
     return { success: false, error: err.message };
   }
 });
@@ -1200,6 +1244,30 @@ function handleCustomProtocolUrl(urlStr) {
   logger.info("[Protocol] handleCustomProtocolUrl called with: " + cleanUrlStr);
   try {
     const url = new URL(cleanUrlStr);
+    if (url.hostname === "sync") {
+      const syncKey = (url.searchParams.get("key") || "").trim();
+      if (syncKey) {
+        fetch(`http://localhost:${global.PORT}/api/cloud-sync/recover`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ syncKey }),
+        })
+          .then((res) => {
+            logger.info(`[Protocol] Cloud sync link status: ${res.status}`);
+            if (res.ok && global.win) {
+              global.win.webContents.send("cloud-sync-linked", { ok: true });
+            }
+          })
+          .catch((err) => {
+            logger.error(`[Protocol] Cloud sync link failed: ${err.message}`);
+          });
+        if (global.win) {
+          if (global.win.isMinimized()) global.win.restore();
+          global.win.focus();
+        }
+      }
+      return;
+    }
     const code = url.searchParams.get("code");
     logger.info("[Protocol] Parsed code: " + code);
     if (code) {

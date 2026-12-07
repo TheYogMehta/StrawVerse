@@ -58,6 +58,16 @@ export default function CloudSyncCard() {
 
   useEffect(() => {
     fetchStatus();
+    const onLinked = () => fetchStatus();
+    window.addEventListener("cloud-sync-linked", onLinked);
+    let unsub = null;
+    if (window.sharedStateAPI?.on) {
+      unsub = window.sharedStateAPI.on("cloud-sync-linked", onLinked);
+    }
+    return () => {
+      window.removeEventListener("cloud-sync-linked", onLinked);
+      if (typeof unsub === "function") unsub();
+    };
   }, []);
 
   useEffect(() => {
@@ -65,7 +75,8 @@ export default function CloudSyncCard() {
       setQrDataUrl("");
       return;
     }
-    QRCode.toDataURL(status.syncKey, {
+    const qrPayload = `strawverse://sync?key=${encodeURIComponent(status.syncKey)}`;
+    QRCode.toDataURL(qrPayload, {
       width: 140,
       margin: 2,
       color: { dark: "#000000", light: "#ffffff" },
@@ -96,7 +107,13 @@ export default function CloudSyncCard() {
   };
 
   const handleLogin = async () => {
-    const key = loginKey.trim();
+    let key = loginKey.trim();
+    if (key.startsWith("strawverse://")) {
+      try {
+        const parsed = new URL(key);
+        key = (parsed.searchParams.get("key") || "").trim();
+      } catch (_) {}
+    }
     if (!key) {
       return swalError("Missing Key", "Enter your Sync Key to log in.");
     }

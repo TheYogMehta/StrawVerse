@@ -58,12 +58,26 @@ async function solvePow(nonce, difficulty) {
   }
 }
 
+function unwrapSettingValue(raw) {
+  if (raw === null || raw === undefined) return "";
+  let s = String(raw).trim();
+  if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    try {
+      const parsed = JSON.parse(s);
+      if (typeof parsed === "string") s = parsed.trim();
+    } catch (_) {
+      s = s.replace(/^"+|"+$/g, "").trim();
+    }
+  }
+  return s;
+}
+
 async function getSetting(key) {
   try {
     const row = await queryOne("SELECT value FROM Settings WHERE key = ?", [
       key,
     ]);
-    return row?.value || "";
+    return unwrapSettingValue(row?.value);
   } catch (_) {
     return "";
   }

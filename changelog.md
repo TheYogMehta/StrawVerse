@@ -1,5 +1,13 @@
 # Changelog
 
+# [12.1.1] - 2026-12-07
+
+### Fixes & Improvements
+
+- **Sync QR Deep Linking (`strawverse://sync?key=...`):** Encoded `strawverse://sync?key=...` in the Settings Sync QR code and added deep-link handlers in both Android (`MainActivity.java`) and Desktop (`electron/gui.js`), so scanning the QR code with a phone camera opens StrawVerse and links the sync account automatically.
+- **Cloud Sync Key Parsing:** Unwrapped JSON-quoted `cloudSyncKey` / `cloudSyncUserId` values when loading from the `Settings` table in `backend/utils/cloudSync.js`, fixing `"Missing or invalid sync key."` errors on **Sync Now**.
+- **Linux Protocol Registration & Update Check:** Added the missing `os` import in `electron/gui.js` (fixing `os is not defined` during `strawverse://` scheme registration) and added a GitHub Releases API fallback in `check-for-update` / `download-update` so non-AppImage Linux builds never hang on `"Checking for updates..."`.
+
 # [12.1.0] - 2026-12-07
 
 ### Cross-Device Cloud Sync (Anime, Movies & Series, Manga)

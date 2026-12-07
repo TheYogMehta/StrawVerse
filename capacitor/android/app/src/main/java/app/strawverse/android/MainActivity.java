@@ -262,6 +262,16 @@ public class MainActivity extends BridgeActivity {
         Uri uri = intent.getData();
         if (uri == null || !"strawverse".equals(uri.getScheme())) return;
 
+        if ("sync".equalsIgnoreCase(uri.getHost())) {
+            String syncKey = uri.getQueryParameter("key");
+            if (syncKey != null && !syncKey.trim().isEmpty()) {
+                forwardSyncRecover(syncKey.trim());
+            } else {
+                Log.w(TAG, "Sync deep link received without key parameter: " + uri);
+            }
+            return;
+        }
+
         String code = uri.getQueryParameter("code");
         if (code == null || code.isEmpty()) {
             Log.w(TAG, "Deep link received without code parameter: " + uri);
@@ -269,6 +279,61 @@ public class MainActivity extends BridgeActivity {
         }
 
         forwardMalCallback(code);
+    }
+
+    private void forwardSyncRecover(String syncKey) {
+        new Thread(() -> {
+            for (int attempt = 0; attempt < 20; attempt++) {
+                try {
+                    URL url = new URL("http://127.0.0.1:" + SERVER_PORT + "/api/cloud-sync/recover");
+                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    conn.setDoOutput(true);
+                    conn.setConnectTimeout(3000);
+                    conn.setReadTimeout(15000);
+                    String body = new org.json.JSONObject().put("syncKey", syncKey).toString();
+                    try (java.io.OutputStream os = conn.getOutputStream()) {
+                        os.write(body.getBytes("UTF-8"));
+                    }
+                    int status = conn.getResponseCode();
+                    try (InputStream is = (status >= 400 ? conn.getErrorStream() : conn.getInputStream())) {
+                        if (is != null) {
+                            while (is.read() != -1) { /* drain */ }
+                        }
+                    } catch (Exception ignored) {}
+                    conn.disconnect();
+                    Log.i(TAG, "Sync deep link forwarded, HTTP " + status);
+                    if (status >= 200 && status < 300) {
+                        runOnUiThread(() -> {
+                            android.widget.Toast.makeText(
+                                MainActivity.this,
+                                "Sync account linked!",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show();
+                            if (getBridge() != null && getBridge().getWebView() != null) {
+                                getBridge().getWebView().post(() ->
+                                    getBridge().getWebView().evaluateJavascript(
+                                        "window.dispatchEvent(new CustomEvent('cloud-sync-linked'))",
+                                        null
+                                    )
+                                );
+                            }
+                        });
+                    }
+                    return;
+                } catch (Exception e) {
+                    Log.w(TAG, "Sync deep link attempt " + (attempt + 1) + " failed: " + e.getMessage());
+                    try {
+                        Thread.sleep(1500);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            }
+            Log.e(TAG, "Sync deep link could not be delivered to the local server");
+        }, "sync-deep-link-thread").start();
     }
 
     private void forwardMalCallback(String code) {
