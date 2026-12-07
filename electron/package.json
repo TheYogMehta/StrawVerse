@@ -1,6 +1,6 @@
 {
   "name": "strawverse",
-  "version": "12.1.2",
+  "version": "12.2.0",
   "description": "Download anime in batches & its fast :3",
   "main": "gui.js",
   "scripts": {
@@ -33,11 +33,13 @@
     ],
     "files": [
       "**/*",
+      "!node_modules/ffmpeg-static/**/*",
       {
         "from": "../backend",
         "to": "backend",
         "filter": [
-          "**/*"
+          "**/*",
+          "!**/*.test.js"
         ]
       },
       {
@@ -127,10 +129,10 @@
       ]
     },
     "npmRebuild": false,
+    "afterPack": "scripts/after-pack.js",
     "icon": "assets/luffy.png",
     "compression": "normal",
     "asarUnpack": [
-      "node_modules/ffmpeg-static/**/*",
       "ffmpeg/**/*",
       "assets/**/*",
       "mpv/**/*"

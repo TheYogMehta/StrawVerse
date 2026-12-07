@@ -1,5 +1,14 @@
 # Changelog
 
+# [12.2.0] - 2026-12-08
+
+### Performance & App Size Optimizations (Android & Desktop)
+
+- **Android APK Size & Startup Reduction:** Configured `abiFilters 'arm64-v8a'` in `capacitor/android/app/build.gradle` (matching `fetch-ffmpeg.mjs`'s default `arm64-v8a` binary and stripping unused `x86`/`x86_64`/`armeabi-v7a` native libraries) and enabled `--minify` in `capacitor/scripts/bundle-backend.mjs`, shrinking `app-release.apk` from **99 MB** to **54 MB** and `main.bundle.js` from **~7.8 MiB** to **4.7 MB**.
+- **Desktop Installer Size Reduction:** Excluded duplicate `node_modules/ffmpeg-static` and `*.test.js` files in `electron/package.json` and added `electron/scripts/after-pack.js` (`afterPack`) to strip cross-platform `ffmpeg` and `mpv` binaries per target OS, shrinking installers by ~96–120 MB (`StrawVerse.Setup.exe`: **261 MB → 141 MB**, `.deb`: **271 MB → 172 MB**, `.AppImage`: **302 MB → 206 MB**).
+- **Desktop Idle RAM Reduction:** Switched `ScrapperWindow` (`backend/utils/scrapper.js` & `electron/gui.js`) from eager startup creation to lazy on-demand initialization with a 60-second idle auto-destroy timer (preserving `persist:scrapper` cookies) and cleared `global.marketplaceWin` references on close.
+- **UI Scroll Performance:** Added `decoding="async"` alongside `loading="lazy"` on catalog cover images in `gui/src/components/catalog/CatalogGrid.jsx`.
+
 # [12.1.2] - 2026-12-08
 
 ### Fixes

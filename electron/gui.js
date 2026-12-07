@@ -664,6 +664,10 @@ const createWindow = () => {
       },
     });
 
+    global.marketplaceWin.on("closed", () => {
+      global.marketplaceWin = null;
+    });
+
     global.marketplaceWin.loadURL(
       `http://localhost:${global.PORT}/marketplace?type=${AnimeManga}`,
     );
@@ -818,7 +822,6 @@ app.whenReady().then(async () => {
   await SettingsLoad();
   runStartupCleanup();
   createWindow();
-  createScrapperWindow();
   await loadQueue();
   global.updatePowerSaveBlocker();
 
@@ -999,11 +1002,16 @@ ipcMain.handle("check-for-update", async () => {
             global.win.webContents.send("update-not-available");
           }
         }
-        return { success: true, version: latestTag || currentVer, fallback: true };
+        return {
+          success: true,
+          version: latestTag || currentVer,
+          fallback: true,
+        };
       } catch (fbErr) {
         if (global.win) {
           global.win.webContents.send("update-error", {
-            message: fbErr.message || "Update check unavailable for this build.",
+            message:
+              fbErr.message || "Update check unavailable for this build.",
           });
         }
         return { success: false, error: fbErr.message };
@@ -1094,9 +1102,7 @@ ipcMain.handle("control-mpv", (event, command, args) => {
     const clientToDestroy = global.activeMpvClient;
     if (clientToDestroy && !clientToDestroy.destroyed) {
       try {
-        clientToDestroy.write(
-          JSON.stringify({ command: ["quit"] }) + "\n",
-        );
+        clientToDestroy.write(JSON.stringify({ command: ["quit"] }) + "\n");
       } catch (err) {}
     }
     setTimeout(() => {

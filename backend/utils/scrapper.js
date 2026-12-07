@@ -642,8 +642,65 @@ function createScrapperWindow() {
   });
 
   global.ScrapperWindow.on("closed", () => {
+    clearScrapperIdleTimer();
     global.ScrapperWindow = null;
   });
+}
+
+const SCRAPPER_IDLE_DESTROY_MS = 60000;
+let scrapperIdleTimer = null;
+
+function clearScrapperIdleTimer() {
+  if (scrapperIdleTimer) {
+    clearTimeout(scrapperIdleTimer);
+    scrapperIdleTimer = null;
+  }
+}
+
+function scheduleScrapperIdleDestroy() {
+  clearScrapperIdleTimer();
+  if (
+    !isElectron ||
+    !BrowserWindow ||
+    !global.ScrapperWindow ||
+    global.ScrapperWindow.isDestroyed() ||
+    typeof global.ScrapperWindow.destroy !== "function"
+  ) {
+    return;
+  }
+  scrapperIdleTimer = setTimeout(() => {
+    scrapperIdleTimer = null;
+    if (
+      bypassBusy ||
+      bypassQueue.length > 0 ||
+      !global.ScrapperWindow ||
+      global.ScrapperWindow.isDestroyed()
+    ) {
+      return;
+    }
+    if (
+      typeof global.ScrapperWindow.isVisible === "function" &&
+      global.ScrapperWindow.isVisible()
+    ) {
+      scheduleScrapperIdleDestroy();
+      return;
+    }
+    try {
+      global.ScrapperWindow.destroy();
+      global.ScrapperWindow = null;
+    } catch (_) {}
+  }, SCRAPPER_IDLE_DESTROY_MS);
+  if (scrapperIdleTimer && typeof scrapperIdleTimer.unref === "function") {
+    scrapperIdleTimer.unref();
+  }
+}
+
+function ensureScrapperWindow() {
+  clearScrapperIdleTimer();
+  if (!global.ScrapperWindow || global.ScrapperWindow.isDestroyed()) {
+    createScrapperWindow();
+  }
+  return global.ScrapperWindow;
 }
 
 const INTERACTIVE_CHALLENGE_GRACE_ITERATIONS = 3;
@@ -728,7 +785,13 @@ const BYPASS_TASK_TIMEOUT_MS = 90000;
 let currentBypassTaskId = 0;
 
 async function processBypassQueue() {
-  if (bypassBusy || bypassQueue.length === 0) return;
+  if (bypassBusy || bypassQueue.length === 0) {
+    if (!bypassBusy && bypassQueue.length === 0) {
+      scheduleScrapperIdleDestroy();
+    }
+    return;
+  }
+  clearScrapperIdleTimer();
   bypassBusy = true;
   const taskId = ++currentBypassTaskId;
   const { runBypass, resolve, reject } = bypassQueue.shift();
@@ -790,7 +853,7 @@ async function hasValidClearance(domain) {
 }
 
 global.cloudflarebypass = async (targetUrl, force = false, referer = null) => {
-  if (!global.ScrapperWindow)
+  if (!ensureScrapperWindow())
     throw new Error("Global ScrapperWindow is not initialized");
 
   const domain = getDomain(targetUrl);
@@ -1051,12 +1114,15 @@ global.cloudflarebypass = async (targetUrl, force = false, referer = null) => {
     await activeBypasses[domain];
   } finally {
     delete activeBypasses[domain];
+    if (!bypassBusy && bypassQueue.length === 0) {
+      scheduleScrapperIdleDestroy();
+    }
   }
 };
 
 global.scrapperFetch = (url, options = {}) => {
   return queueBypass(async () => {
-    if (!global.ScrapperWindow || global.ScrapperWindow.isDestroyed()) {
+    if (!ensureScrapperWindow() || global.ScrapperWindow.isDestroyed()) {
       throw new Error("ScrapperWindow is not initialized");
     }
     const fetchOptions = { ...options, credentials: "include" };
@@ -1192,6 +1258,7 @@ global.scrapperFetch = (url, options = {}) => {
 
 global.scrapperFetchDataUrl = (url) => {
   return queueBypass(async () => {
+    ensureScrapperWindow();
     try {
       const resolvedHeaders = getHeaders(url);
       const res = await net.fetch(url, {
@@ -1259,7 +1326,7 @@ global.scrapperFetchDataUrl = (url) => {
 
 global.scrapperLoad = (url, referer = null) => {
   return queueBypass(async () => {
-    if (!global.ScrapperWindow || global.ScrapperWindow.isDestroyed()) {
+    if (!ensureScrapperWindow() || global.ScrapperWindow.isDestroyed()) {
       throw new Error("ScrapperWindow is not initialized");
     }
     try {
@@ -1294,6 +1361,7 @@ global.scrapperLoad = (url, referer = null) => {
 };
 
 async function ExitScrapperWindow() {
+  clearScrapperIdleTimer();
   if (global.ScrapperWindow && !global.ScrapperWindow.isDestroyed()) {
     isQuitting = true;
     global.ScrapperWindow.close();
