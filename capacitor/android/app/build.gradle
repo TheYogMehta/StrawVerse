@@ -17,15 +17,23 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // True when a release keystore + password are available; else debug-sign.
-    def ksPath = System.getenv("STRAWVERSE_KEYSTORE_FILE")
-    def hasReleaseKeystore = ksPath != null && new File(ksPath).exists() && System.getenv("STRAWVERSE_KEYSTORE_PASSWORD")
+    // Load release keystore from env vars (CI) or local gitignored keystore.properties
+    def ksProps = new Properties()
+    def ksPropsFile = rootProject.file("keystore.properties")
+    if (ksPropsFile.exists()) {
+        ksPropsFile.withInputStream { ksProps.load(it) }
+    }
+    def ksPath = System.getenv("STRAWVERSE_KEYSTORE_FILE") ?: (ksProps.getProperty("storeFile") ? rootProject.file(ksProps.getProperty("storeFile")).absolutePath : null)
+    def ksPass = System.getenv("STRAWVERSE_KEYSTORE_PASSWORD") ?: ksProps.getProperty("storePassword")
+    def ksAlias = System.getenv("STRAWVERSE_KEY_ALIAS") ?: ksProps.getProperty("keyAlias") ?: "strawverse"
+    def ksKeyPass = System.getenv("STRAWVERSE_KEY_PASSWORD") ?: ksProps.getProperty("keyPassword") ?: ksPass
+    def hasReleaseKeystore = ksPath != null && new File(ksPath).exists() && ksPass != null && !ksPass.isEmpty()
     signingConfigs {
         release {
             storeFile ksPath ? file(ksPath) : null
-            storePassword System.getenv("STRAWVERSE_KEYSTORE_PASSWORD")
-            keyAlias System.getenv("STRAWVERSE_KEY_ALIAS") ?: "strawverse"
-            keyPassword System.getenv("STRAWVERSE_KEY_PASSWORD") ?: System.getenv("STRAWVERSE_KEYSTORE_PASSWORD")
+            storePassword ksPass
+            keyAlias ksAlias
+            keyPassword ksKeyPass
         }
     }
     buildTypes {

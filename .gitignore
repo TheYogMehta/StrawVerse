@@ -18,6 +18,8 @@ capacitor/www/nodejs/package-lock.json
 build/
 local.properties
 **/local.properties
+keystore.properties
+**/keystore.properties
 **/.idea/
 **/.gradle/
 **/build/

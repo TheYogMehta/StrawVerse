@@ -141,6 +141,10 @@ ok "Desktop packaging complete"
 # ── 8. Build Android (Capacitor) Application ─────────────
 log "Building Android application (Capacitor)..."
 cd "$CAPACITOR_DIR"
+if [ -z "${STRAWVERSE_KEYSTORE_FILE:-}" ] && [ ! -f "$CAPACITOR_DIR/android/keystore.properties" ]; then
+  echo "❌ Refusing to build unsigned/debug Android release: set STRAWVERSE_KEYSTORE_FILE + STRAWVERSE_KEYSTORE_PASSWORD or create capacitor/android/keystore.properties"
+  exit 1
+fi
 npm run package:android
 ok "Android build complete"
 
