@@ -30,6 +30,7 @@ import {
   parseTags,
   getMalStatusOptions,
   getMalStatusLabel,
+  formatProviderLabel,
   isSingleMovieDetails,
 } from "../utils/common";
 import Dropdown from "./common/Dropdown";
@@ -4284,7 +4285,10 @@ export default function InfoView({
                                 ? "Matching..."
                                 : activeProv === "local source"
                                   ? "Local Source"
-                                  : activeProv || "Select Extension"}
+                                  : formatProviderLabel(
+                                      activeProv,
+                                      installedMovies,
+                                    ) || "Select Extension"}
                             </span>
                             <ChevronDown
                               className="custom-dropdown-chevron"
@@ -4345,7 +4349,12 @@ export default function InfoView({
                                       }}
                                     />
                                   )}
-                                  <span>{p.provider}</span>
+                                  <span>
+                                    {formatProviderLabel(
+                                      p.provider,
+                                      installedMovies,
+                                    )}
+                                  </span>
                                 </div>
                               ))}
                             </div>
@@ -4394,7 +4403,7 @@ export default function InfoView({
                             className="custom-dropdown-trigger-text"
                             style={{ flex: 1 }}
                           >
-                            {activeProv}
+                            {formatProviderLabel(activeProv, validLinked)}
                           </span>
                           <ChevronDown
                             className="custom-dropdown-chevron"
@@ -4431,7 +4440,9 @@ export default function InfoView({
                                     }}
                                   />
                                 )}
-                                <span>{p.provider}</span>
+                                <span>
+                                  {formatProviderLabel(p.provider, validLinked)}
+                                </span>
                               </div>
                             ))}
                           </div>
@@ -4471,7 +4482,7 @@ export default function InfoView({
                                 }}
                               />
                             )}
-                            {activeProv}
+                            {formatProviderLabel(activeProv)}
                           </span>
                         )}
                       </div>

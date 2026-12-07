@@ -258,6 +258,23 @@ export function getMalStatusLabel(status) {
   return status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+export function formatProviderLabel(provider, allProviders = []) {
+  if (!provider || typeof provider !== "string") return "";
+  const shortName = provider.replace(/^@[^/]+\//, "");
+  if (!shortName || shortName === provider || !Array.isArray(allProviders)) {
+    return shortName || provider;
+  }
+  const collisions = allProviders.filter((p) => {
+    const entry = typeof p === "string" ? p : p?.provider;
+    return (
+      entry &&
+      String(entry).replace(/^@[^/]+\//, "").toLowerCase() ===
+        shortName.toLowerCase()
+    );
+  });
+  return collisions.length > 1 ? provider : shortName;
+}
+
 /**
  * Determine whether a Movies/Series item represents a single standalone movie
  * rather than a multi-episode / multi-season series.
