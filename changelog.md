@@ -1,48 +1,43 @@
 # Changelog
 
-# [12.1.1] - 2026-11-23
+# [12.1.0] - 2026-12-07
+
+### Cross-Device Cloud Sync (Anime, Movies & Series, Manga)
+
+- **Anonymous Zero-PII Cloud Sync:** Added cross-device sync for watch/read history, library items & custom tags, tag ordering/visibility (`tag_order_*`, `hidden_tags_*`, `custom_order_*`), and custom GitHub extension repositories—with Proof-of-Work account creation, Sync Key login/recovery, batched sync (`/api/sync/push`), and real-time SSE updates.
+- **Sync Key QR Code & Settings UI:** Added the **Sync List & History** card in Settings with **Create Account**, **Login into Existing Account**, **Logout**, reveal/copy Sync Key, and a scannable **QR code** for linking Android/Desktop devices.
+- **Missing Extensions Prompt & One-Click Batch Download:** When a synced device is missing extensions installed on another device, StrawVerse notifies the user and opens a unified modal to view and batch-download all missing Anime, Manga, and Movies extensions in one go.
+- **Smart Merge & Local Exclusion:** Skips local-only/custom download entries, preserves `is_completed = 1` across concurrent device updates, and enriches newly synced stub library/history rows with titles and covers from `mapping.db` or `AnimeMapper`.
+
+### Media Players (MPV, WebPlayer, Android)
+
+- **MPV Next-Episode Subtitle Fix:** Cleared `sub-files` before `loadfile ... replace`, updated `user-data/strawverse-subtitles` / `modernx-subtitles` / `slang`, and applied new episode subtitles on `file-loaded` so next-episode and server-switch subtitles load properly.
+- **MPV Sub/Dub Selection Fix:** Fixed `WatchHistory` `sub_dub` restoration overriding explicit `Sub` clicks back to `Dub`.
+- **Picture-in-Picture (PiP) & Media Controls:** Added Picture-in-Picture support, Android headset/MediaSession controls, PC `PgUp`/`PgDn` & media key bindings, subtitle delay/settings controls, and duplicate auto-play skip prevention.
+- **Protected Stream & Origin Checks:** Fixed protected stream verification and `scrapperFetch` origin checks.
 
 ### Universal Smart TV & DLNA / UPnP Casting
 
-- **On-the-Fly Subtitle Burning & Merging:** When a subtitle track is selected for TV casting, subtitles are automatically converted to clean SubRip (`.srt`) format and burned directly onto the video frames using FFmpeg, eliminating Smart TV freezes caused by unhandled external DLNA caption tracks (`sec:CaptionInfo`) or HLS subtitle media groups (`#EXT-X-MEDIA:TYPE=SUBTITLES`).
-- **NVIDIA NVENC Hardware Acceleration:** Leveraged `h264_nvenc` low-latency hardware encoding for subtitle burning when an NVIDIA GPU is present, generating video chunks at up to 8x realtime with <1.5s startup and near-zero CPU load, with automatic fallback to `libx264 -preset ultrafast`.
-- **Pre-Cast Quality & Subtitle Selection Modal:** Added interactive selection step before casting starts, enabling users to choose their desired server/resolution quality and specific subtitle track (or "None / Off" for direct pass-through with zero re-encoding).
-- **Direct Pass-Through Baseline:** When casting without subtitles, media streams directly through the lightweight proxy without re-encoding, preserving native video quality and 0% CPU overhead.
-- **Cast to Any Smart TV:** Added native support to cast streaming video directly to any TV connected to the same Wi-Fi / local network. Supports Samsung Tizen TVs, LG webOS TVs, Sony Bravia, Roku TVs, Hisense, Philips, Panasonic, Chromecast / Android TV, and all DLNA/UPnP MediaRenderer devices.
-- **Samsung Tizen DLNA Compatibility & Protocol Negotiation:** Resolved Samsung Smart TV `Illegal MIME-type (code 714)` errors by positioning `http-get:*:video/mp4:*` as the primary protocol descriptor in UPnP DIDL-Lite metadata, allowing native Tizen video engines to accept proxied HLS and direct video streams.
-- **Short Stream URI Architecture & UPnP Buffer Overflow Prevention:** Replaced giant 8KB query strings (previously caused by serializing 40+ subtitle definitions into URL parameters) with a compact `/api/cast/stream.mp4` endpoint, keeping UPnP `CurrentURI` under 45 characters and DIDL-Lite metadata under 1KB to eliminate microhttpd buffer overflow crashes.
-- **Live Subtitle Negotiation (`CaptionInfo.sec`):** Implemented native Samsung Tizen subtitle negotiation by returning the `CaptionInfo.sec` response header on `HEAD` and `GET` requests, enabling Smart TVs to automatically fetch converted WebVTT subtitles via `/api/cast/subtitle/active.vtt`.
-- **Advanced Subtitle Parsing & Deduplication:** Added ASS/SSA dialogue conversion to both WebVTT (`.vtt`) and SubRip (`.srt`), automatically deduplicating mirror CDN subtitles, filtering dialogue tracks from signs, and selecting user-preferred subtitle tracks for casting.
-- **SSDP Auto-Discovery Engine:** Implemented a multi-interface SSDP UDP multicast discovery engine that automatically discovers network TV devices across all active physical network interfaces.
-- **LAN Media Proxy & Anti-Scraper Header Bypass:** Resolved the limitation where Smart TVs reject CDN video streams due to missing `Referer`, `Origin`, or `User-Agent` headers. The integrated proxy (`/api/cast/stream` and `/api/cast/segment`) proxies chunks upstream with all provider headers, dynamically rewrites HLS playlists (`.m3u8`), and supports byte-range streaming for local files.
-- **Android Native Player Remote Controls:** Added a dedicated Cast button to `PlayerActivity`, a Wi-Fi device discovery picker, a full-screen cast overlay with dark-mode styling, play/pause controls, +/-10s seek buttons, and a disconnect button.
-- **Unified Web Player Casting:** Added a Cast button, device selection modal, active casting overlay, and full remote control synchronization to `WebPlayer.jsx`.
-- **Playback Synchronization & Audio Guarding:** Local video players automatically pause when casting begins to prevent dual audio/video playback, and sync playback states (play, pause, seek, stop) in real time via background polling.
-- **Capacitor LAN Binding:** Configured the internal Express server in the Android runtime to listen on `0.0.0.0:9545`, allowing TVs on the local subnet to pull proxied media streams directly from the mobile device.
+- **Cast to Any Smart TV (Toggleable in Settings):** Added DLNA/UPnP casting with SSDP multi-interface discovery, LAN media proxy (`/api/cast/stream`, `/api/cast/segment`), pre-cast quality/subtitle modal, and a **Cast to TV** toggle in General Settings (disabled by default).
+- **Modular FFmpeg & Multi-GPU Subtitle Burning:** Added on-the-fly `.srt` subtitle burning with NVIDIA NVENC (`h264_nvenc`) and multi-GPU hardware acceleration, plus direct pass-through when casting without subtitles.
+- **Samsung Tizen & HLS Fixes:** Fixed `Illegal MIME-type (code 714)` via `http-get:*:video/mp4:*`, shortened stream URIs, added `CaptionInfo.sec` WebVTT negotiation, ASS/SSA conversion, and child HLS playlist/key rewriting.
 
-# [12.1.0] - 2026-11-18
+### Library, Downloads, History & UI
 
-### Single-Movie & Series Library Handling
+- **Single-Movie & Series Handling:** Added standalone movie detection (preventing unnecessary `Season 1` folders), release-year/resolution filtering during episode extraction, unnumbered movie deletion/scanning, and a **Movies & Series Watch Time** stats card separated from Anime Watch Time.
+- **Download Quality & HLS Parsing Fixes:** Respected requested lower qualities with closest-resolution fallback, ignored `#EXT-X-I-FRAME-STREAM-INF` trick-play tags in master `.m3u8` parsing, rejected non-media HTML/JSON error payloads, and added relative `.m3u8` URI resolution.
+- **Provider Switching & External Folders:** Added full provider metadata migration (history, tags, custom order), allowed viewing/playing external Manga and Movies/Series folders without mapping, and scoped community provider labels (`@owner/name` stripped cleanly when unambiguous).
+- **Discover, Mapping & Stability Fixes:** Fixed `owocdn` 403s, serialized mapping sync, prevented Discover/bulk-meta from spamming scrapers, aggregated bulk mark-read notifications, prevented startup DB freezes, avoided double-printing Winston logs, and fixed Marketplace icon shrinking.
 
-- **Standalone Movie Detection:** Automatically detects whether an item under Movies & Series is a standalone movie or a multi-episode TV series, preventing unnecessary `Season 1` subfolders and saving single movies directly as `Title.mp4` (or `Title (Year) [Quality].mp4` under Plex/Jellyfin naming).
-- **Episode Number Extraction Fix:** Filters out 4-digit release years (`1900–2099`) and common video resolutions (`1080p`, `720p`, `4k`) so movie release years and resolutions are never falsely parsed as episode numbers (e.g. `Inception (2010)` being mistaken for episode 2010).
-- **Library File Deletion & Opening:** Standalone movie files without episode numbers in their filenames can now be seamlessly opened and deleted directly from the downloaded library.
-- **Downloaded Episode Scanning:** Unnumbered movie files in download folders are properly detected and marked as downloaded (`[1]`).
+### Builds & Platform
 
-### Downloader & Streaming Reliability
-
-- **Non-Media Error Payload Rejection:** Direct video downloads and stream verification now reject HTML error pages and JSON responses instead of saving them as corrupt `.mp4` video files.
-- **Stream Token Expiry vs. Blacklisting:** Recognizes HTTP 403/404/410 errors during active HLS segment downloads as token/session expirations rather than dead hosts, preventing the mirror from being blacklisted.
-- **Domain Concurrency Penalty Decay:** Domain concurrency failure records older than 30 minutes are ignored so temporary network throttles do not permanently restrict future downloads.
-- **Corrupt File Cleanup in Player:** Automatically deletes zero-byte or corrupt local files under 500 KB on playback attempts so the player streams fresh media.
-
-### Builds
-
-- **Linux Packages:** The desktop release now ships Linux AppImage and deb packages, including the previously missing Linux ffmpeg binary (downloaded alongside the Windows/macOS ones).
+- **Video Engine & FFmpeg Settings UI:** Added Video Engine & FFmpeg diagnostics/settings UI, numeric season folder support, Linux AppImage/deb packages with bundled FFmpeg, and Android Gradle patching (`cdvPluginPostBuildExtras`, Java 17).
 
 ### Special Thanks to Contributors
 
-- Special thanks to **@Buff-alo** for implementing single-movie download detection, movie file naming & library handling, and download stream validation!
+- Special thanks to **@Buff-alo** (Kwadwo Boakye) for single-movie detection & library handling, modular FFmpeg, multi-GPU casting, subtitle merging, provider switching, and Video Engine / FFmpeg settings UI!
+- Special thanks to **@cyber-winner** (Suraj Sarkar) for architecting Universal Smart TV DLNA/UPnP casting, LAN media proxying, subtitle burning, relative `.m3u8` URI resolution, and startup DB stability fixes!
+- Special thanks to **@charleswereangoye** (Charles Were) for fixing download quality selection & `#EXT-X-I-FRAME-STREAM-INF` parsing, MPV sub/dub selection, scoped community provider labels, and Marketplace icon layout!
 
 # [12.0.2] - 2026-11-16
 
