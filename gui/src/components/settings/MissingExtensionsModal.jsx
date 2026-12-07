@@ -90,7 +90,7 @@ export default function MissingExtensionsModal({
         justifyContent: "center",
         padding: 16,
       }}
-      onClick={() => !busy && onClose?.()}
+      onClick={() => onClose?.()}
     >
       <div
         className="glass-panel"
@@ -123,7 +123,6 @@ export default function MissingExtensionsModal({
           </div>
           <button
             type="button"
-            disabled={busy}
             onClick={onClose}
             style={{
               background: "transparent",

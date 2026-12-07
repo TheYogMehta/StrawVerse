@@ -1,5 +1,12 @@
 # Changelog
 
+# [12.1.2] - 2026-12-08
+
+### Fixes
+
+- **Movies Cloud Sync Query:** Omitted the non-existent `MalID` column when querying the `Movies` table in `backend/utils/cloudSync.js` (`applyRemoteLibrary`), resolving `no such column: MalID` errors.
+- **Missing Extensions UI:** Fixed the missing-extensions prompt positioning on Android/mobile so it no longer overlaps the header, re-checked missing extensions on `cloud-sync-update` events, and allowed closing `MissingExtensionsModal` while downloads are running.
+
 # [12.1.1] - 2026-12-07
 
 ### Fixes & Improvements

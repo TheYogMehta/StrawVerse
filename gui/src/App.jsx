@@ -314,18 +314,22 @@ export default function App() {
         });
     }
 
-    // Check for missing synced extensions on startup
-    const missingTimer = setTimeout(() => {
+    // Check for missing synced extensions on startup & after sync updates
+    const checkMissingExtensions = () => {
       fetch("/api/cloud-sync/missing-extensions")
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
-          if (data?.extensions?.length > 0) {
+          if (Array.isArray(data?.extensions)) {
             setMissingExtensions(data.extensions);
-            setMissingBannerDismissed(false);
+            if (data.extensions.length > 0) {
+              setMissingBannerDismissed(false);
+            }
           }
         })
         .catch(() => {});
-    }, 3000);
+    };
+
+    const missingTimer = setTimeout(checkMissingExtensions, 3000);
 
     // Listen to MAL connection events from main thread
     if (window.sharedStateAPI && window.sharedStateAPI.on) {
@@ -334,6 +338,9 @@ export default function App() {
           setMissingExtensions(data.extensions);
           setMissingBannerDismissed(false);
         }
+      });
+      window.sharedStateAPI.on("cloud-sync-update", () => {
+        checkMissingExtensions();
       });
       window.sharedStateAPI.on("mal", (data) => {
         setMalLoggedIn(data?.LoggedIn || false);
@@ -670,9 +677,11 @@ export default function App() {
               const isMovieItem =
                 current.params.type === "Movies" ||
                 (typeof animeId === "string" &&
-                  (animeId.startsWith("tv:") || animeId.startsWith("movie:"))) ||
+                  (animeId.startsWith("tv:") ||
+                    animeId.startsWith("movie:"))) ||
                 (typeof epIdOrNum === "string" &&
-                  (epIdOrNum.startsWith("tv:") || epIdOrNum.startsWith("movie:")));
+                  (epIdOrNum.startsWith("tv:") ||
+                    epIdOrNum.startsWith("movie:")));
               const detectedType = isMovieItem
                 ? "Movies"
                 : current.params.type || contentType;
@@ -967,43 +976,67 @@ export default function App() {
       )}
       {missingExtensions.length > 0 && !missingBannerDismissed && (
         <div
-          className="toast-container"
-          style={{ bottom: toasts.length > 0 ? 90 : 20, zIndex: 9500 }}
+          style={{
+            position: "fixed",
+            right: 16,
+            bottom: 84,
+            zIndex: 9500,
+            maxWidth: "calc(100vw - 32px)",
+            background: "var(--bg-secondary, #18181b)",
+            border: "1px solid var(--border, rgba(255,255,255,0.12))",
+            borderRadius: 12,
+            padding: "12px 14px",
+            boxShadow: "0 10px 30px rgba(0,0,0,0.45)",
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+          }}
         >
-          <div className="toast-item" style={{ gap: 12 }}>
-            <div className="toast-content">
-              <div className="toast-title">Missing Synced Extensions</div>
-              <div className="toast-body">
-                {missingExtensions.length} extension
-                {missingExtensions.length === 1 ? "" : "s"} missing from your
-                device
-              </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 700, fontSize: 13, color: "#fff" }}>
+              Missing Synced Extensions
             </div>
-            <button
-              type="button"
-              onClick={() => setShowMissingExtsModal(true)}
-              style={{
-                background: "var(--accent, #2563eb)",
-                color: "#fff",
-                border: "none",
-                borderRadius: 6,
-                padding: "6px 12px",
-                fontWeight: 600,
-                fontSize: 12,
-                cursor: "pointer",
-                whiteSpace: "nowrap",
-              }}
-            >
-              View
-            </button>
-            <button
-              className="toast-close-btn"
-              onClick={() => setMissingBannerDismissed(true)}
-              aria-label="Dismiss missing extensions notice"
-            >
-              &times;
-            </button>
+            <div style={{ fontSize: 12, color: "var(--text-muted, #a1a1aa)" }}>
+              {missingExtensions.length} extension
+              {missingExtensions.length === 1 ? "" : "s"} missing from your
+              device
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setShowMissingExtsModal(true)}
+            style={{
+              background: "var(--accent, #2563eb)",
+              color: "#fff",
+              border: "none",
+              borderRadius: 8,
+              padding: "7px 14px",
+              fontWeight: 600,
+              fontSize: 12,
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+            }}
+          >
+            View
+          </button>
+          <button
+            type="button"
+            onClick={() => setMissingBannerDismissed(true)}
+            aria-label="Dismiss missing extensions notice"
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "var(--text-muted, #a1a1aa)",
+              fontSize: 18,
+              lineHeight: 1,
+              cursor: "pointer",
+              padding: "2px 6px",
+              flexShrink: 0,
+            }}
+          >
+            &times;
+          </button>
         </div>
       )}
       {showMissingExtsModal && missingExtensions.length > 0 && (
