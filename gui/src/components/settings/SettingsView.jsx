@@ -25,6 +25,7 @@ import {
   isReservedTag,
   MAL_STATUSES,
   getMalStatusLabel,
+  formatProviderLabel,
 } from "../../utils/common";
 import SettingsRow from "./SettingsRow";
 import CloudSyncCard from "./CloudSyncCard";
@@ -2291,7 +2292,10 @@ export default function SettingsView({
                         { value: "", label: "None selected" },
                         ...(settings?.providers?.Anime || []).map((name) => ({
                           value: name,
-                          label: name,
+                          label: formatProviderLabel(
+                            name,
+                            settings?.providers?.Anime,
+                          ),
                           icon: getProviderIcon(name, "Anime"),
                         })),
                       ]}
@@ -2485,7 +2489,10 @@ export default function SettingsView({
                         { value: "", label: "None selected" },
                         ...(settings?.providers?.Manga || []).map((name) => ({
                           value: name,
-                          label: name,
+                          label: formatProviderLabel(
+                            name,
+                            settings?.providers?.Manga,
+                          ),
                           icon: getProviderIcon(name, "Manga"),
                         })),
                       ]}
@@ -2709,7 +2716,10 @@ export default function SettingsView({
                         { value: "", label: "None selected" },
                         ...(settings?.providers?.Movies || []).map((name) => ({
                           value: name,
-                          label: name,
+                          label: formatProviderLabel(
+                            name,
+                            settings?.providers?.Movies,
+                          ),
                           icon: getProviderIcon(name, "Movies"),
                         })),
                       ]}

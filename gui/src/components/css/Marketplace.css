@@ -72,6 +72,7 @@
 .market-logo-wrapper {
   width: 42px;
   height: 42px;
+  flex-shrink: 0;
   border-radius: 8px;
   background-color: var(--bg-tertiary);
   display: flex;

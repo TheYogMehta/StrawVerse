@@ -818,7 +818,7 @@ async function playInMpv(window, options) {
       if (
         activeRec &&
         activeRec.sub_dub &&
-        (!options.subdub || options.subdub === "sub")
+        !options.subdub
       ) {
         subdub = activeRec.sub_dub;
         logger.info(
