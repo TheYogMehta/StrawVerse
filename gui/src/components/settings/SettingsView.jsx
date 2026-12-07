@@ -165,6 +165,7 @@ export default function SettingsView({
   const [imageCacheSizeLimit, setImageCacheSizeLimit] = useState(5);
   const [developerMode, setDeveloperMode] = useState(false);
   const [enableCast, setEnableCast] = useState(false);
+  const [enableDiscordRPC, setEnableDiscordRPC] = useState(false);
   const [downloadNotification, setDownloadNotification] = useState(true);
   const [animeDownloadLocation, setAnimeDownloadLocation] = useState("");
   const [mangaDownloadLocation, setMangaDownloadLocation] = useState("");
@@ -874,6 +875,7 @@ export default function SettingsView({
         setImageCacheSizeLimit(s.imageCacheSizeLimit || 5);
         setDeveloperMode(s.developerMode);
         setEnableCast(Boolean(s.enableCast));
+        setEnableDiscordRPC(Boolean(s.enableDiscordRPC));
         setDownloadNotification(
           s.downloadNotification !== undefined ? s.downloadNotification : true,
         );
@@ -1146,6 +1148,8 @@ export default function SettingsView({
       dirty.developerMode = developerMode;
     if (enableCast !== Boolean(settings.enableCast))
       dirty.enableCast = enableCast;
+    if (enableDiscordRPC !== Boolean(settings.enableDiscordRPC))
+      dirty.enableDiscordRPC = enableDiscordRPC;
     if (
       downloadNotification !==
       (settings.downloadNotification !== undefined
@@ -1336,6 +1340,7 @@ export default function SettingsView({
           : "") ||
       developerMode !== settings.developerMode ||
       enableCast !== Boolean(settings.enableCast) ||
+      enableDiscordRPC !== Boolean(settings.enableDiscordRPC) ||
       downloadNotification !==
         (settings.downloadNotification !== undefined
           ? settings.downloadNotification
@@ -1403,6 +1408,7 @@ export default function SettingsView({
     playerSpeed,
     developerMode,
     enableCast,
+    enableDiscordRPC,
     downloadNotification,
     animeDownloadLocation,
     mangaDownloadLocation,
@@ -1651,6 +1657,22 @@ export default function SettingsView({
                     minWidth={200}
                   />
                 </SettingsRow>
+                {!isMobileApp && (
+                  <SettingsRow
+                    label="Discord Rich Presence"
+                    desc="Show your current StrawVerse watching/reading activity on Discord."
+                  >
+                    <Dropdown
+                      value={String(enableDiscordRPC)}
+                      onChange={(val) => setEnableDiscordRPC(val === "true")}
+                      options={[
+                        { value: "true", label: "Enabled" },
+                        { value: "false", label: "Disabled" },
+                      ]}
+                      minWidth={200}
+                    />
+                  </SettingsRow>
+                )}
                 <SettingsRow
                   label="Pagination Controls"
                   desc="Toggle between numbered pages or infinite scroll loading."
