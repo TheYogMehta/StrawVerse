@@ -371,7 +371,10 @@ async function settingfetch() {
     const parsedRemux = parseInt(config?.remuxConcurrency, 10);
     const clampedRemux = isAndroid
       ? 1
-      : Math.min(Math.max(Number.isFinite(parsedRemux) ? parsedRemux : 1, 1), 2);
+      : Math.min(
+          Math.max(Number.isFinite(parsedRemux) ? parsedRemux : 1, 1),
+          2,
+        );
     if (config?.remuxConcurrency !== clampedRemux) {
       config.remuxConcurrency = clampedRemux;
       changes = true;
@@ -639,6 +642,13 @@ function ensureNomediaFile(dir) {
       fs.writeFileSync(nomedia, "");
     }
   } catch (_) {}
+}
+
+function getScraperRoot() {
+  return path.join(
+    userDataPath,
+    process.env.NODEJS_MOBILE_DATA_DIR ? "scrapper" : "scrapers",
+  );
 }
 
 // Check Folder Exists
@@ -1330,7 +1340,10 @@ function cleanupLegacyRootScrapers() {
       for (const owner of animeOwners) {
         const animeOwnerDir = path.join(ScraperAnime, owner);
         const moviesOwnerDir = path.join(ScraperMovies, owner);
-        if (fs.existsSync(animeOwnerDir) && fs.statSync(animeOwnerDir).isDirectory()) {
+        if (
+          fs.existsSync(animeOwnerDir) &&
+          fs.statSync(animeOwnerDir).isDirectory()
+        ) {
           const files = fs.readdirSync(animeOwnerDir);
           for (const file of files) {
             if (file.endsWith(".js")) {
@@ -2288,6 +2301,7 @@ module.exports = {
   providerFetch,
   loadAllScrapers,
   HandleExtensions,
+  getScraperRoot,
   patchModulePaths,
   disableWhatsNew,
   isLanguagePreferred,

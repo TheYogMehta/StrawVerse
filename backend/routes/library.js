@@ -202,6 +202,12 @@ router.post("/api/local/tags/reorder", async (req, res) => {
     }
 
     await setKeyValue("Settings", `tag_order_${type}`, tags);
+    try {
+      require("../utils/cloudSync").queueListSync(
+        `tag_order_${type}`,
+        JSON.stringify(tags),
+      );
+    } catch (_) {}
     return res.json({
       error: false,
       message: "Tag order saved successfully",
@@ -235,6 +241,12 @@ router.post("/api/local/tags/toggle-visibility", async (req, res) => {
     }
 
     await setKeyValue("Settings", `hidden_tags_${type}`, hiddenTags);
+    try {
+      require("../utils/cloudSync").queueListSync(
+        `hidden_tags_${type}`,
+        JSON.stringify(hiddenTags),
+      );
+    } catch (_) {}
     return res.json({
       error: false,
       message: `Tag "${trimmed}" ${hidden ? "hidden" : "unhidden"} successfully`,
@@ -601,6 +613,22 @@ router.post("/api/local/tags/add", async (req, res) => {
       logger.error(`Error invalidating cache for ${type} ${id}: ${e.message}`);
     }
 
+    try {
+      const updatedRec = await global.db
+        .prepare(`SELECT * FROM ${type} WHERE id = ?`)
+        .get(id);
+      if (updatedRec) {
+        require("../utils/cloudSync").queueLibrarySync({
+          mediaType: type,
+          provider: updatedRec.provider || "local",
+          id: updatedRec.id,
+          malid: updatedRec.MalID ? parseInt(updatedRec.MalID, 10) : null,
+          status: "saved",
+          tags: updatedRec.CustomTag || "",
+        });
+      }
+    } catch (_) {}
+
     return res.json({
       error: false,
       message: "Successfully updated library item",
@@ -642,6 +670,14 @@ router.post("/api/local/tags/remove", async (req, res) => {
       !(dbRecord && dbRecord?.MalID && dbRecord?.MalID !== "")
     ) {
       await MetadataRemove(type, id);
+      try {
+        require("../utils/cloudSync").queueLibrarySync({
+          mediaType: type,
+          provider: dbRecord?.provider || "local",
+          id,
+          deleted: true,
+        });
+      } catch (_) {}
     }
 
     return res.json({ error: false, message: "Deleted successfully" });
@@ -1760,6 +1796,7 @@ router.get("/api/history/stats", async (req, res) => {
       distinctManga: readStats?.distinct_manga || 0,
       distinctMovies:
         distinctMovies || movieStats?.distinct_movies_watched || 0,
+      distinctMoviesWatched: movieStats?.distinct_movies_watched || 0,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });

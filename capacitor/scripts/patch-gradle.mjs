@@ -41,6 +41,25 @@ if (fs.existsSync(capacitorBuildGradle)) {
     );
     console.log("[patch-gradle] Created placeholder cordova.variables.gradle");
   }
+  const cordovaBuildGradle = path.join(cordovaPluginsDir, "build.gradle");
+  if (fs.existsSync(cordovaBuildGradle)) {
+    let cb = fs.readFileSync(cordovaBuildGradle, "utf8");
+    let changed = false;
+    if (!cb.includes("cdvPluginPostBuildExtras =")) {
+      cb = cb.replace("ext {", "ext {\n    cdvPluginPostBuildExtras = []");
+      changed = true;
+    }
+    if (cb.includes("VERSION_21")) {
+      cb = cb.replaceAll("VERSION_21", "VERSION_17");
+      changed = true;
+    }
+    if (changed) {
+      fs.writeFileSync(cordovaBuildGradle, cb, "utf8");
+      console.log(
+        "[patch-gradle] Patched capacitor-cordova-android-plugins/build.gradle",
+      );
+    }
+  }
   fs.writeFileSync(capacitorBuildGradle, content, "utf8");
 }
 

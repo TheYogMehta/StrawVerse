@@ -10,6 +10,9 @@ const DownloadsTracker = lazy(() => import("./components/DownloadsTracker"));
 const LogsView = lazy(() => import("./components/LogsView"));
 const SettingsView = lazy(() => import("./components/settings/SettingsView"));
 const Marketplace = lazy(() => import("./components/Marketplace"));
+const MissingExtensionsModal = lazy(
+  () => import("./components/settings/MissingExtensionsModal"),
+);
 
 const ViewLoading = () => (
   <div
@@ -71,6 +74,10 @@ export default function App() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 300);
   };
+
+  const [missingExtensions, setMissingExtensions] = useState([]);
+  const [missingBannerDismissed, setMissingBannerDismissed] = useState(false);
+  const [showMissingExtsModal, setShowMissingExtsModal] = useState(false);
 
   const current = history[history.length - 1] || {
     view: "home",
@@ -307,8 +314,27 @@ export default function App() {
         });
     }
 
+    // Check for missing synced extensions on startup
+    const missingTimer = setTimeout(() => {
+      fetch("/api/cloud-sync/missing-extensions")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.extensions?.length > 0) {
+            setMissingExtensions(data.extensions);
+            setMissingBannerDismissed(false);
+          }
+        })
+        .catch(() => {});
+    }, 3000);
+
     // Listen to MAL connection events from main thread
     if (window.sharedStateAPI && window.sharedStateAPI.on) {
+      window.sharedStateAPI.on("cloud-sync-missing-extensions", (data) => {
+        if (Array.isArray(data?.extensions) && data.extensions.length > 0) {
+          setMissingExtensions(data.extensions);
+          setMissingBannerDismissed(false);
+        }
+      });
       window.sharedStateAPI.on("mal", (data) => {
         setMalLoggedIn(data?.LoggedIn || false);
       });
@@ -938,6 +964,56 @@ export default function App() {
             </div>
           ))}
         </div>
+      )}
+      {missingExtensions.length > 0 && !missingBannerDismissed && (
+        <div
+          className="toast-container"
+          style={{ bottom: toasts.length > 0 ? 90 : 20, zIndex: 9500 }}
+        >
+          <div className="toast-item" style={{ gap: 12 }}>
+            <div className="toast-content">
+              <div className="toast-title">Missing Synced Extensions</div>
+              <div className="toast-body">
+                {missingExtensions.length} extension
+                {missingExtensions.length === 1 ? "" : "s"} missing from your
+                device
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowMissingExtsModal(true)}
+              style={{
+                background: "var(--accent, #2563eb)",
+                color: "#fff",
+                border: "none",
+                borderRadius: 6,
+                padding: "6px 12px",
+                fontWeight: 600,
+                fontSize: 12,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              View
+            </button>
+            <button
+              className="toast-close-btn"
+              onClick={() => setMissingBannerDismissed(true)}
+              aria-label="Dismiss missing extensions notice"
+            >
+              &times;
+            </button>
+          </div>
+        </div>
+      )}
+      {showMissingExtsModal && missingExtensions.length > 0 && (
+        <Suspense fallback={null}>
+          <MissingExtensionsModal
+            extensions={missingExtensions}
+            onClose={() => setShowMissingExtsModal(false)}
+            onUpdated={(rem) => setMissingExtensions(rem)}
+          />
+        </Suspense>
       )}
     </div>
   );

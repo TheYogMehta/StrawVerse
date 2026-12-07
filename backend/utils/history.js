@@ -409,6 +409,23 @@ async function updateHistory({
     }
   }
 
+  try {
+    const { queueWatchedSync } = require("./cloudSync");
+    queueWatchedSync({
+      mediaType: type,
+      provider: provider || "local",
+      id: mediaId,
+      malid: malid || null,
+      episode: parsedNum,
+      season: parsedSeason,
+      progress: curVal,
+      duration: totVal,
+      subDub: langSubDub || "sub",
+      isCompleted: isComp === 1,
+      hidden: false,
+    });
+  } catch (_) {}
+
   if (process.versions?.electron && !skipRpc) {
     try {
       const { UpdateDiscordRPC } = require("./discord");

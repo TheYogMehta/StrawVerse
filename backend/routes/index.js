@@ -13,6 +13,7 @@ const downloadsRouter = require("./downloads");
 const mediaRouter = require("./media");
 const libraryRouter = require("./library");
 const castRouter = require("./cast");
+const syncRouter = require("./sync");
 
 const router = express.Router();
 
@@ -23,6 +24,7 @@ router.use(downloadsRouter);
 router.use(mediaRouter);
 router.use(libraryRouter);
 router.use(castRouter);
+router.use(syncRouter);
 
 // Android only APK update router
 if (isAndroid) {

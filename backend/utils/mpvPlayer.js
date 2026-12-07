@@ -531,9 +531,7 @@ async function playInMpv(window, options) {
     !isSingleMovie && mediaType === "Movies" && season > 1
       ? `, Season ${season}`
       : "";
-  const epLogPart = isSingleMovie
-    ? "Movie"
-    : `Ep ${episode}${seasonLogPart}`;
+  const epLogPart = isSingleMovie ? "Movie" : `Ep ${episode}${seasonLogPart}`;
   logger.info(
     `[MPV] Launch request #${currentRequestId} for ${isSingleMovie ? "movie" : mediaType === "Movies" ? "series" : "anime"} "${title}" (${epLogPart}), provider=${provider}, subdub=${subdub}`,
   );
@@ -1286,6 +1284,7 @@ async function playInMpv(window, options) {
     }
   }
 
+  let slangValue = "";
   if (preferredSubLangs.length > 0 && options.subsEnabled !== false) {
     const slangCodes = preferredSubLangs.flatMap((p) => {
       const pLow = (p || "").toLowerCase().trim();
@@ -1302,8 +1301,14 @@ async function playInMpv(window, options) {
       if (pLow === "hindi") return ["hi", "hin", "hindi"];
       return [pLow];
     });
-    args.push(`--slang=${Array.from(new Set(slangCodes)).join(",")}`);
+    slangValue = Array.from(new Set(slangCodes)).join(",");
+    args.push(`--slang=${slangValue}`);
   }
+
+  let preparedSubs = [];
+  let subsStr = "";
+  let selectedSubIndex = -1;
+  let targetSid = "auto";
 
   if (
     activeSubtitles &&
@@ -1321,11 +1326,9 @@ async function playInMpv(window, options) {
 
     logger.info(`[MPV] Processing ${validSubs.length} subtitle tracks for MPV`);
 
-    const preparedSubs = await prepareSubtitles(validSubs, activeReferer);
+    preparedSubs = await prepareSubtitles(validSubs, activeReferer);
 
-    const subsStr = preparedSubs
-      .map((ps) => `${ps.lang}|${ps.path}`)
-      .join("##");
+    subsStr = preparedSubs.map((ps) => `${ps.lang}|${ps.path}`).join("##");
 
     if (subsStr) {
       scriptOpts.push(`modernx-subtitles=${subsStr}`);
@@ -1338,13 +1341,13 @@ async function playInMpv(window, options) {
     });
 
     if (validSubs.length > 0 && options.subsEnabled !== false) {
-      let selectedIndex = 0;
+      selectedSubIndex = 0;
       if (
         options.selectedSubIndex !== undefined &&
         options.selectedSubIndex >= 0 &&
         options.selectedSubIndex < validSubs.length
       ) {
-        selectedIndex = options.selectedSubIndex;
+        selectedSubIndex = options.selectedSubIndex;
       } else {
         const matchedIndex = validSubs.findIndex((sub) =>
           isLanguagePreferred(
@@ -1353,22 +1356,23 @@ async function playInMpv(window, options) {
           ),
         );
         if (matchedIndex !== -1) {
-          selectedIndex = matchedIndex;
+          selectedSubIndex = matchedIndex;
         }
       }
-      args.push(`--sid=${selectedIndex + 1}`);
+      targetSid = String(selectedSubIndex + 1);
     } else if (options.subsEnabled === false) {
-      args.push("--sid=no");
+      targetSid = "no";
     } else {
-      args.push("--sid=auto");
+      targetSid = "auto";
     }
   } else {
     if (options.subsEnabled === false || preferredSubLangs.length === 0) {
-      args.push("--sid=no");
+      targetSid = "no";
     } else {
-      args.push("--sid=auto");
+      targetSid = "auto";
     }
   }
+  args.push(`--sid=${targetSid}`);
 
   scriptOpts.push(`modernx-subdub=${subdub || "sub"}`);
 
@@ -1433,6 +1437,12 @@ async function playInMpv(window, options) {
       global.activeMpvSession.isSingleMovie = isSingleMovie;
       global.activeMpvSession.hasTriggeredAutoNext = false;
       global.activeMpvSession.options = options;
+      global.activeMpvSession.pendingSubtitles = {
+        tracks: preparedSubs,
+        selectedIndex: selectedSubIndex,
+        sid: targetSid,
+        applyOnLoad: true,
+      };
     }
 
     const client = global.activeMpvClient;
@@ -1496,11 +1506,7 @@ async function playInMpv(window, options) {
       );
       client.write(
         JSON.stringify({
-          command: [
-            "set_property",
-            "title",
-            windowTitle,
-          ],
+          command: ["set_property", "title", windowTitle],
         }) + "\n",
       );
       client.write(
@@ -1639,6 +1645,18 @@ async function playInMpv(window, options) {
           );
         }
       });
+      if (!subsStr) {
+        client.write(
+          JSON.stringify({
+            command: [
+              "change-list",
+              "script-opts",
+              "append",
+              "modernx-subtitles=",
+            ],
+          }) + "\n",
+        );
+      }
       if (sourcesStr) {
         client.write(
           JSON.stringify({
@@ -1651,32 +1669,20 @@ async function playInMpv(window, options) {
         );
       }
 
-      client.write(JSON.stringify({ command: ["sub-remove"] }) + "\n");
-      if (Array.isArray(activeSubtitles)) {
-        const preparedSubs = await prepareSubtitles(
-          activeSubtitles,
-          activeReferer,
-        );
-        preparedSubs.forEach((ps) => {
-          client.write(
-            JSON.stringify({ command: ["sub-add", ps.path] }) + "\n",
-          );
-        });
-        const subsStr = preparedSubs
-          .map((ps) => `${ps.lang}|${ps.path}`)
-          .join("##");
-        if (subsStr) {
-          client.write(
-            JSON.stringify({
-              command: [
-                "set_property",
-                "user-data/strawverse-subtitles",
-                subsStr,
-              ],
-            }) + "\n",
-          );
-        }
-      }
+      client.write(
+        JSON.stringify({
+          command: ["set_property", "slang", slangValue],
+        }) + "\n",
+      );
+      client.write(
+        JSON.stringify({
+          command: [
+            "set_property",
+            "user-data/strawverse-subtitles",
+            subsStr || "",
+          ],
+        }) + "\n",
+      );
 
       // Signal GUI to show loading overlay while MPV switches streams;
       // mpv-started will be sent automatically when file-loaded fires.
@@ -1717,6 +1723,9 @@ async function playInMpv(window, options) {
         );
       }
 
+      client.write(
+        JSON.stringify({ command: ["set_property", "sub-files", []] }) + "\n",
+      );
       client.write(
         JSON.stringify({ command: ["loadfile", playUrl, "replace"] }) + "\n",
       );
@@ -1780,6 +1789,12 @@ async function playInMpv(window, options) {
     autoPlayNextEpisode,
     hasTriggeredAutoNext: false,
     options,
+    pendingSubtitles: {
+      tracks: preparedSubs,
+      selectedIndex: selectedSubIndex,
+      sid: targetSid,
+      applyOnLoad: false,
+    },
   };
 
   if (global.activePlayRequestId !== currentRequestId) {
@@ -2160,8 +2175,47 @@ async function playInMpv(window, options) {
         const msg = JSON.parse(dataStr);
         if (msg.event === "file-loaded") {
           hasTriggeredAutoNext = false;
-          if (global.activeMpvSession) {
-            global.activeMpvSession.hasTriggeredAutoNext = false;
+          const sess = global.activeMpvSession;
+          if (sess) {
+            sess.hasTriggeredAutoNext = false;
+            if (sess.pendingSubtitles && sess.pendingSubtitles.applyOnLoad) {
+              const { tracks, selectedIndex, sid } = sess.pendingSubtitles;
+              sess.pendingSubtitles.applyOnLoad = false;
+              try {
+                if (client && !client.destroyed) {
+                  if (Array.isArray(tracks) && tracks.length > 0) {
+                    tracks.forEach((ps, idx) => {
+                      const flag =
+                        selectedIndex >= 0 && idx === selectedIndex
+                          ? "select"
+                          : "auto";
+                      const cmd = ["sub-add", ps.path, flag];
+                      if (ps.lang) {
+                        cmd.push(ps.lang);
+                      }
+                      client.write(JSON.stringify({ command: cmd }) + "\n");
+                    });
+                    if (selectedIndex < 0 && sid === "no") {
+                      client.write(
+                        JSON.stringify({
+                          command: ["set_property", "sid", "no"],
+                        }) + "\n",
+                      );
+                    }
+                  } else if (sid) {
+                    client.write(
+                      JSON.stringify({
+                        command: ["set_property", "sid", sid],
+                      }) + "\n",
+                    );
+                  }
+                }
+              } catch (e) {
+                logger.warn(
+                  `[MPV IPC] Failed to apply subtitles on file-loaded: ${e.message}`,
+                );
+              }
+            }
           }
           sendStarted();
           if (pendingSeekOnLoad !== null && pendingSeekOnLoad > 0) {
@@ -2429,6 +2483,14 @@ async function playInMpv(window, options) {
                               "user-data/strawverse-active-server",
                               serverName,
                             ],
+                          }) + "\n",
+                        );
+                        if (global.activeMpvSession?.pendingSubtitles) {
+                          global.activeMpvSession.pendingSubtitles.applyOnLoad = true;
+                        }
+                        client.write(
+                          JSON.stringify({
+                            command: ["set_property", "sub-files", []],
                           }) + "\n",
                         );
                         client.write(

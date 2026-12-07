@@ -27,6 +27,7 @@ import {
   getMalStatusLabel,
 } from "../../utils/common";
 import SettingsRow from "./SettingsRow";
+import CloudSyncCard from "./CloudSyncCard";
 import Dropdown from "../common/Dropdown";
 import "../css/SettingsView.css";
 
@@ -477,9 +478,7 @@ export default function SettingsView({
       const res = await fetch("/api/system/ffmpeg/recheck", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          pathToCheck ? { customPath: pathToCheck } : {},
-        ),
+        body: JSON.stringify(pathToCheck ? { customPath: pathToCheck } : {}),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
@@ -506,7 +505,10 @@ export default function SettingsView({
     const ok = await handleRecheckFfmpeg(trimmed);
     if (ok) {
       setFfmpegCustomPath(trimmed);
-      swalSuccess("FFmpeg Verified", "Custom FFmpeg binary path verified and saved.");
+      swalSuccess(
+        "FFmpeg Verified",
+        "Custom FFmpeg binary path verified and saved.",
+      );
     }
   };
 
@@ -1778,6 +1780,8 @@ export default function SettingsView({
                   </div>
                 )}
               </div>
+              {/* Instant Cross-Device Cloud Sync */}
+              <CloudSyncCard />
               {/* Catalog Layout & Appearance */}
               <div className="settings-section glass-panel">
                 <h2 className="settings-section-title">
@@ -2778,7 +2782,8 @@ export default function SettingsView({
                       },
                       {
                         value: "title_s01e01",
-                        label: "Plex / Jellyfin (Title.mp4 / Title - S01E01.mp4)",
+                        label:
+                          "Plex / Jellyfin (Title.mp4 / Title - S01E01.mp4)",
                       },
                       {
                         value: "title_ep",
@@ -3353,7 +3358,10 @@ export default function SettingsView({
                         marginBottom: "16px",
                       }}
                     >
-                      <h2 className="settings-section-title" style={{ margin: 0 }}>
+                      <h2
+                        className="settings-section-title"
+                        style={{ margin: 0 }}
+                      >
                         Video Engine &amp; FFmpeg
                       </h2>
                       <button
@@ -3368,7 +3376,9 @@ export default function SettingsView({
                         ) : (
                           <RefreshCw size={14} />
                         )}
-                        <span>{ffmpegDiagLoading ? "Checking..." : "Recheck"}</span>
+                        <span>
+                          {ffmpegDiagLoading ? "Checking..." : "Recheck"}
+                        </span>
                       </button>
                     </div>
 
@@ -3378,7 +3388,8 @@ export default function SettingsView({
                         ffmpegDiagnostics
                           ? ffmpegDiagnostics.available
                             ? `FFmpeg ${ffmpegDiagnostics.version || "detected"} (${ffmpegDiagnostics.source}) · Active Cast Encoder: ${ffmpegDiagnostics.encoders?.active || "software"} · Path: ${ffmpegDiagnostics.path || "auto"}`
-                            : ffmpegDiagnostics.error || "FFmpeg binary unavailable"
+                            : ffmpegDiagnostics.error ||
+                              "FFmpeg binary unavailable"
                           : ffmpegDiagLoading
                             ? "Probing FFmpeg binary and hardware encoders..."
                             : "Diagnostics unavailable"
@@ -3393,7 +3404,9 @@ export default function SettingsView({
                           background: ffmpegDiagnostics?.available
                             ? "rgba(34, 197, 94, 0.16)"
                             : "rgba(239, 68, 68, 0.16)",
-                          color: ffmpegDiagnostics?.available ? "#4ade80" : "#f87171",
+                          color: ffmpegDiagnostics?.available
+                            ? "#4ade80"
+                            : "#f87171",
                         }}
                       >
                         {ffmpegDiagnostics?.available
@@ -3411,7 +3424,10 @@ export default function SettingsView({
                         onChange={setDownloadContainer}
                         options={[
                           { value: "mp4", label: "MP4 (.mp4) — Default" },
-                          { value: "mkv", label: "Matroska (.mkv) — Native Subs" },
+                          {
+                            value: "mkv",
+                            label: "Matroska (.mkv) — Native Subs",
+                          },
                         ]}
                         minWidth={220}
                       />
@@ -3514,7 +3530,9 @@ export default function SettingsView({
                             )}
                           </div>
                           {ffmpegDiagError && (
-                            <span style={{ color: "#f87171", fontSize: "12px" }}>
+                            <span
+                              style={{ color: "#f87171", fontSize: "12px" }}
+                            >
                               {ffmpegDiagError}
                             </span>
                           )}
@@ -3539,19 +3557,34 @@ export default function SettingsView({
                   <div className="settings-stats-grid">
                     <div className="settings-stat-card glass-panel">
                       <span className="settings-stat-card-title">
-                        Total Watch Time
+                        Anime Watch Time
                       </span>
                       <h3 className="settings-stat-card-val">
-                        {stats?.watchHours || 0}{" "}
+                        {stats?.animeWatchHours ?? stats?.watchHours ?? 0}{" "}
                         <span className="settings-stat-unit">hrs</span>
                       </h3>
                       <p className="settings-stat-card-sub">
-                        {stats?.completedEpisodes || 0} episodes / movies
-                        watched ({stats?.distinctAnime || 0} Anime
-                        {stats?.distinctMovies
-                          ? `, ${stats.distinctMovies} Movies & Series`
-                          : ""}
-                        )
+                        {stats?.completedAnimeEpisodes ??
+                          stats?.completedEpisodes ??
+                          0}{" "}
+                        episodes watched ({stats?.distinctAnime || 0} Anime)
+                      </p>
+                    </div>
+                    <div className="settings-stat-card glass-panel">
+                      <span className="settings-stat-card-title">
+                        Movies & Series Watch Time
+                      </span>
+                      <h3 className="settings-stat-card-val">
+                        {stats?.movieWatchHours ?? 0}{" "}
+                        <span className="settings-stat-unit">hrs</span>
+                      </h3>
+                      <p className="settings-stat-card-sub">
+                        {stats?.completedMovieEpisodes ?? 0} episodes / movies
+                        watched (
+                        {stats?.distinctMoviesWatched ??
+                          stats?.distinctMovies ??
+                          0}{" "}
+                        Movies & Series)
                       </p>
                     </div>
                     <div className="settings-stat-card glass-panel">
