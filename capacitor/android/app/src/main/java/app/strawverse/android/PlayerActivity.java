@@ -53,6 +53,7 @@ import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.VideoSize;
 import java.util.Collections;
 import java.util.Comparator;
+import java.net.URLEncoder;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.ResolvingDataSource;
@@ -839,6 +840,10 @@ public class PlayerActivity extends Activity {
     }
 
     private View watchPromptBanner = null;
+
+    private int dpToPx(int dp) {
+        return Math.round(dp * getResources().getDisplayMetrics().density);
+    }
 
     private void checkAndShowWatchPrompt() {
         if (!"Anime".equals(mediaType) || animeId == null || animeId.isEmpty()) return;
