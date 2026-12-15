@@ -117,10 +117,23 @@ async function ensureMappingTablesExist() {
       );
       CREATE INDEX IF NOT EXISTS idx_anime_titles_norm ON anime_titles(normalized_title);
       CREATE INDEX IF NOT EXISTS idx_anime_titles_mal ON anime_titles(malid);
-      CREATE INDEX IF NOT EXISTS idx_anime_titles_anilist ON anime_titles(anilist_id);
-      CREATE INDEX IF NOT EXISTS idx_anime_titles_mangabaka ON anime_titles(mangabaka_id);
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_anime_titles_uniq ON anime_titles(media_type, title, COALESCE(malid, 0), COALESCE(anilist_id, 0), COALESCE(mangabaka_id, 0));
     `);
+
+    try {
+      const idxRows =
+        (await mappingQueryAll(
+          "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='anime_titles' AND name IN ('idx_anime_titles_uniq', 'idx_anime_titles_malid', 'idx_anime_titles_normalized', 'idx_anime_titles_anilist', 'idx_anime_titles_mangabaka')",
+        )) || [];
+      if (idxRows.length > 0) {
+        for (const r of idxRows) {
+          await mappingExec(`DROP INDEX IF EXISTS "${r.name}";`);
+        }
+        await mappingExec("VACUUM;");
+        logger.info(
+          `[mappingUpdater] Dropped ${idxRows.length} redundant anime_titles index(es) and vacuumed mapping.db.`,
+        );
+      }
+    } catch (_) {}
 
     // Migrate existing anime/manga tables to uid PK if needed so malid=NULL entries can sync
     try {
