@@ -78,6 +78,9 @@ export default function App() {
   const [missingExtensions, setMissingExtensions] = useState([]);
   const [missingBannerDismissed, setMissingBannerDismissed] = useState(false);
   const [showMissingExtsModal, setShowMissingExtsModal] = useState(false);
+  const [watchPrompt, setWatchPrompt] = useState(null);
+  const promptedWatchRef = useRef(new Set());
+  const watchPromptTimerRef = useRef(null);
 
   const current = history[history.length - 1] || {
     view: "home",
@@ -422,6 +425,61 @@ export default function App() {
         });
       });
     }
+
+    const onWatchPrompt = (ev) => {
+      const detail = ev?.detail || {};
+      const mType =
+        detail.type === "Manga"
+          ? "Manga"
+          : detail.type === "Anime"
+            ? "Anime"
+            : null;
+      const mId = detail.id ? String(detail.id) : "";
+      if (!mType || !mId) return;
+      const key = `${mType}:${mId}`;
+      if (promptedWatchRef.current.has(key)) return;
+      promptedWatchRef.current.add(key);
+
+      const malidParam = detail.malid
+        ? `&malid=${encodeURIComponent(String(detail.malid))}`
+        : "";
+      fetch(
+        `/api/library/prompt-watch-status?type=${encodeURIComponent(mType)}&id=${encodeURIComponent(mId)}${malidParam}`,
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!data?.shouldPrompt) return;
+          if (watchPromptTimerRef.current) {
+            clearTimeout(watchPromptTimerRef.current);
+          }
+          setWatchPrompt({
+            type: mType,
+            id: mId,
+            title: detail.title || data.title || mType,
+            provider: detail.provider || "",
+            malid: data.malid || detail.malid || "",
+            anilistId: data.anilistId || detail.anilistId || "",
+            mangabakaId: data.mangabakaId || detail.mangabakaId || "",
+            trackersToAdd: Array.isArray(data.trackersToAdd)
+              ? data.trackersToAdd
+              : [],
+            targetTag:
+              data.targetTag || (mType === "Manga" ? "Reading" : "Watching"),
+          });
+          watchPromptTimerRef.current = setTimeout(() => {
+            setWatchPrompt(null);
+          }, 8000);
+        })
+        .catch(() => {});
+    };
+
+    window.addEventListener("strawverse-watch-prompt", onWatchPrompt);
+    return () => {
+      clearTimeout(missingTimer);
+      if (watchPromptTimerRef.current)
+        clearTimeout(watchPromptTimerRef.current);
+      window.removeEventListener("strawverse-watch-prompt", onWatchPrompt);
+    };
   }, []);
 
   useEffect(() => {
@@ -613,6 +671,9 @@ export default function App() {
               setHistory([
                 { view: "discover", params: { searchQuery: title } },
               ]);
+            }}
+            onOpenMedia={(mediaParams) => {
+              navigateTo("info", mediaParams);
             }}
             onIdChange={(oldId, newId) => {
               if (!oldId || !newId) return;
@@ -972,6 +1033,109 @@ export default function App() {
               </button>
             </div>
           ))}
+        </div>
+      )}
+      {watchPrompt && (
+        <div
+          style={{
+            position: "fixed",
+            right: 16,
+            bottom:
+              missingExtensions.length > 0 && !missingBannerDismissed
+                ? 156
+                : 84,
+            zIndex: 9600,
+            maxWidth: "min(380px, calc(100vw - 32px))",
+            background: "var(--bg-secondary, #18181b)",
+            border: "1px solid var(--border, rgba(255,255,255,0.14))",
+            borderRadius: 12,
+            padding: "12px 14px",
+            boxShadow: "0 12px 32px rgba(0,0,0,0.5)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+          }}
+        >
+          <div style={{ fontSize: 13, color: "#fff", lineHeight: 1.35 }}>
+            Add <strong>{watchPrompt.title}</strong> to{" "}
+            <strong>{watchPrompt.targetTag}</strong>
+            {Array.isArray(watchPrompt.trackersToAdd) &&
+            watchPrompt.trackersToAdd.length > 0 ? (
+              <>
+                {" "}
+                on{" "}
+                <strong>
+                  {watchPrompt.trackersToAdd
+                    .map((t) =>
+                      t === "mal"
+                        ? "MAL"
+                        : t === "anilist"
+                          ? "AniList"
+                          : t === "mangabaka"
+                            ? "MangaBaka"
+                            : t,
+                    )
+                    .join(", ")}
+                </strong>
+              </>
+            ) : (
+              " list"
+            )}
+            ?
+          </div>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => {
+                if (watchPromptTimerRef.current) {
+                  clearTimeout(watchPromptTimerRef.current);
+                }
+                setWatchPrompt(null);
+              }}
+              style={{
+                background: "rgba(255,255,255,0.08)",
+                color: "#fff",
+                border: "1px solid var(--border, rgba(255,255,255,0.12))",
+                borderRadius: 8,
+                padding: "6px 12px",
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              No
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const payload = watchPrompt;
+                if (watchPromptTimerRef.current) {
+                  clearTimeout(watchPromptTimerRef.current);
+                }
+                setWatchPrompt(null);
+                try {
+                  await fetch("/api/library/quick-add-watching", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload),
+                  });
+                  window.refreshCatalogHistory?.();
+                } catch (_) {}
+              }}
+              style={{
+                background: "var(--primary-accent, #8b5cf6)",
+                color: "#fff",
+                border: "none",
+                borderRadius: 8,
+                padding: "6px 14px",
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Yes
+            </button>
+          </div>
         </div>
       )}
       {missingExtensions.length > 0 && !missingBannerDismissed && (

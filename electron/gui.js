@@ -243,18 +243,83 @@ const { checkForMappingUpdates } = require(
 );
 
 // Express Server
+const crypto = require("crypto");
+const APP_ACCESS_TOKEN = crypto.randomBytes(24).toString("hex");
 const routes = require(path.join(backendDir, "routes", "index"));
 const appExpress = express();
-appExpress.set("trust proxy", true);
+appExpress.set("trust proxy", false);
+
+function isLoopbackIp(ip) {
+  const clean = String(ip || "").trim();
+  return (
+    clean === "127.0.0.1" || clean === "::1" || clean === "::ffff:127.0.0.1"
+  );
+}
+
+function isCastMediaPath(reqPath) {
+  const p = String(reqPath || "");
+  return (
+    p === "/api/cast/stream" ||
+    p === "/api/cast/stream.mp4" ||
+    p === "/api/cast/segment" ||
+    p === "/api/cast/subtitles.m3u8" ||
+    p === "/api/cast/subtitle" ||
+    p === "/api/cast/sub" ||
+    p.startsWith("/api/cast/burn/")
+  );
+}
+
+function isOAuthCallbackPath(reqPath) {
+  const p = String(reqPath || "");
+  return (
+    p === "/mal/callback" ||
+    p === "/anilist/callback" ||
+    p === "/api/anilist/token-callback" ||
+    p === "/mangabaka/callback"
+  );
+}
+
+function isStreamMediaPath(reqPath) {
+  const p = String(reqPath || "");
+  return p.startsWith("/api/stream/");
+}
+
 appExpress.use((req, res, next) => {
-  res.header("Access-Control-Allow-Origin", "*");
+  const remoteIp = req.socket?.remoteAddress || req.ip;
+  if (!isCastMediaPath(req.path)) {
+    if (isOAuthCallbackPath(req.path) || isStreamMediaPath(req.path)) {
+      if (!isLoopbackIp(remoteIp)) {
+        return res.status(403).json({
+          error:
+            "Access denied. StrawVerse is only accessible from the native app.",
+        });
+      }
+    } else {
+      const token = req.headers["x-strawverse-app-token"];
+      if (!isLoopbackIp(remoteIp) || token !== APP_ACCESS_TOKEN) {
+        return res.status(403).json({
+          error:
+            "Access denied. StrawVerse is only accessible from the native app.",
+        });
+      }
+    }
+  }
+
+  const origin = req.headers.origin;
+  if (
+    origin &&
+    (origin === `http://localhost:${global.PORT || 9545}` ||
+      origin === `http://127.0.0.1:${global.PORT || 9545}`)
+  ) {
+    res.header("Access-Control-Allow-Origin", origin);
+  }
   res.header(
     "Access-Control-Allow-Methods",
     "GET, POST, PUT, DELETE, OPTIONS, HEAD",
   );
   res.header(
     "Access-Control-Allow-Headers",
-    "Origin, X-Requested-With, Content-Type, Accept, Authorization, Range",
+    "Origin, X-Requested-With, Content-Type, Accept, Authorization, Range, X-StrawVerse-App-Token",
   );
   res.header(
     "Access-Control-Expose-Headers",
@@ -417,9 +482,11 @@ const createWindow = () => {
       try {
         const requestUrl = new URL(details.url);
         if (
-          requestUrl.hostname === "localhost" &&
+          (requestUrl.hostname === "localhost" ||
+            requestUrl.hostname === "127.0.0.1") &&
           requestUrl.port === String(global.PORT)
         ) {
+          details.requestHeaders["x-strawverse-app-token"] = APP_ACCESS_TOKEN;
           callback({ requestHeaders: details.requestHeaders });
           return;
         }
@@ -820,6 +887,16 @@ app.whenReady().then(async () => {
 
   await patchModulePaths();
   await SettingsLoad();
+  try {
+    const { AniListLoadSession } = require(
+      path.join(backendDir, "utils", "anilist"),
+    );
+    const { MangaBakaLoadSession } = require(
+      path.join(backendDir, "utils", "mangabaka"),
+    );
+    AniListLoadSession().catch(() => {});
+    MangaBakaLoadSession().catch(() => {});
+  } catch (_) {}
   runStartupCleanup();
   createWindow();
   await loadQueue();
@@ -1274,6 +1351,62 @@ function handleCustomProtocolUrl(urlStr) {
       }
       return;
     }
+    if (url.hostname === "anilist") {
+      const hashParams = new URLSearchParams(
+        String(url.hash || "").replace(/^#/, ""),
+      );
+      const token =
+        hashParams.get("access_token") ||
+        url.searchParams.get("access_token") ||
+        url.searchParams.get("token");
+      if (token) {
+        fetch(`http://localhost:${global.PORT}/api/anilist/token-callback`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ access_token: token }),
+        })
+          .then((res) => {
+            logger.info(`[Protocol] AniList callback status: ${res.status}`);
+          })
+          .catch((err) => {
+            logger.error(`[Protocol] AniList callback failed: ${err.message}`);
+          });
+        if (global.win) {
+          if (global.win.isMinimized()) global.win.restore();
+          global.win.focus();
+        }
+      }
+      return;
+    }
+
+    if (url.hostname === "mangabaka") {
+      const code = url.searchParams.get("code");
+      if (code) {
+        const now = Date.now();
+        for (const [c, timestamp] of processedProtocolCodes.entries()) {
+          if (now - timestamp > 30000) processedProtocolCodes.delete(c);
+        }
+        if (processedProtocolCodes.has(`mb:${code}`)) return;
+        processedProtocolCodes.set(`mb:${code}`, now);
+
+        const cbUrl = `http://localhost:${global.PORT}/mangabaka/callback?code=${encodeURIComponent(code)}`;
+        fetch(cbUrl)
+          .then((res) => {
+            logger.info(`[Protocol] MangaBaka callback status: ${res.status}`);
+          })
+          .catch((err) => {
+            logger.error(
+              `[Protocol] MangaBaka callback failed: ${err.message}`,
+            );
+          });
+        if (global.win) {
+          if (global.win.isMinimized()) global.win.restore();
+          global.win.focus();
+        }
+      }
+      return;
+    }
+
     const code = url.searchParams.get("code");
     logger.info("[Protocol] Parsed code: " + code);
     if (code) {

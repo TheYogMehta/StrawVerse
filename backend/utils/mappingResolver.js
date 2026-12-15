@@ -83,7 +83,9 @@ async function getMappingProviders(
           }
         }
         if (global.Movies_providers) {
-          for (const [key, scraper] of Object.entries(global.Movies_providers)) {
+          for (const [key, scraper] of Object.entries(
+            global.Movies_providers,
+          )) {
             const cleanKey = key.toLowerCase().replace(/[^a-z0-9]/g, "");
             const cleanName = (scraper?.name || "")
               .toLowerCase()
@@ -611,10 +613,360 @@ async function getBestProviderForMalId(
   return null;
 }
 
+async function getBestProvidersForMalIds(
+  malids = [],
+  mediaType,
+  preferredProvider = null,
+) {
+  const result = new Map();
+  if (!Array.isArray(malids) || malids.length === 0 || !global.mappingDb) {
+    return result;
+  }
+  const uniqueIds = [
+    ...new Set(
+      malids.map((id) => Number(id)).filter((id) => !isNaN(id) && id > 0),
+    ),
+  ];
+  if (uniqueIds.length === 0) return result;
+
+  try {
+    const providers = await getMappingProviders(mediaType, {
+      installedOnly: true,
+    });
+    if (providers.length === 0) return result;
+
+    const prefLower = (preferredProvider || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+
+    const orderedProviders = [...providers];
+    if (prefLower) {
+      orderedProviders.sort((a, b) => {
+        const matchScore = (p) => {
+          const tbl = (p.table_name || "")
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "");
+          const shortTbl = (p.table_name || "")
+            .toLowerCase()
+            .split("/")
+            .pop()
+            .replace(/[^a-z0-9]/g, "");
+          if (tbl === prefLower || shortTbl === prefLower) return 2;
+          if (tbl.includes(prefLower) || prefLower.includes(tbl)) return 1;
+          return 0;
+        };
+        return matchScore(b) - matchScore(a);
+      });
+    }
+
+    for (const p of orderedProviders) {
+      const remaining = uniqueIds.filter((id) => !result.has(id));
+      if (remaining.length === 0) break;
+      const placeholders = remaining.map(() => "?").join(",");
+      const selectCol =
+        p.table_name === "pahe" ? "malid, id, uuid" : "malid, id";
+      try {
+        const rows =
+          (await mappingQueryAll(
+            `SELECT ${selectCol} FROM "${p.table_name}" WHERE malid IN (${placeholders})`,
+            remaining,
+          )) || [];
+        for (const row of rows) {
+          const mId = Number(row.malid);
+          if (result.has(mId)) continue;
+          const resolvedId =
+            p.table_name === "pahe" ? row.id || row.uuid : row.id;
+          if (resolvedId) {
+            result.set(mId, {
+              id: String(resolvedId),
+              provider: p.table_name,
+            });
+          }
+        }
+      } catch (_) {}
+    }
+  } catch (err) {
+    logger.error(
+      `[mappingResolver] Error batch-finding best providers: ${err.message}`,
+    );
+  }
+
+  return result;
+}
+
+async function getBestProvidersForUids(
+  uids = [],
+  mediaType,
+  preferredProvider = null,
+) {
+  const result = new Map();
+  if (!Array.isArray(uids) || uids.length === 0 || !global.mappingDb) {
+    return result;
+  }
+  const uniqueUids = [
+    ...new Set(uids.map((u) => String(u || "").trim()).filter(Boolean)),
+  ];
+  if (uniqueUids.length === 0) return result;
+
+  try {
+    const providers = await getMappingProviders(mediaType, {
+      installedOnly: true,
+    });
+    if (providers.length === 0) return result;
+
+    const prefLower = (preferredProvider || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, "");
+
+    const orderedProviders = [...providers];
+    if (prefLower) {
+      orderedProviders.sort((a, b) => {
+        const matchScore = (p) => {
+          const tbl = (p.table_name || "")
+            .toLowerCase()
+            .replace(/[^a-z0-9]/g, "");
+          const shortTbl = (p.table_name || "")
+            .toLowerCase()
+            .split("/")
+            .pop()
+            .replace(/[^a-z0-9]/g, "");
+          if (tbl === prefLower || shortTbl === prefLower) return 2;
+          if (tbl.includes(prefLower) || prefLower.includes(tbl)) return 1;
+          return 0;
+        };
+        return matchScore(b) - matchScore(a);
+      });
+    }
+
+    for (const p of orderedProviders) {
+      const remaining = uniqueUids.filter((u) => !result.has(u));
+      if (remaining.length === 0) break;
+      const placeholders = remaining.map(() => "?").join(",");
+      const selectCol = p.table_name === "pahe" ? "uid, id, uuid" : "uid, id";
+      try {
+        const rows =
+          (await mappingQueryAll(
+            `SELECT ${selectCol} FROM "${p.table_name}" WHERE uid IN (${placeholders})`,
+            remaining,
+          )) || [];
+        for (const row of rows) {
+          const uKey = String(row.uid || "").trim();
+          if (!uKey || result.has(uKey)) continue;
+          const resolvedId =
+            p.table_name === "pahe" ? row.id || row.uuid : row.id;
+          if (resolvedId) {
+            result.set(uKey, {
+              id: String(resolvedId),
+              provider: p.table_name,
+            });
+          }
+        }
+      } catch (_) {}
+    }
+  } catch (err) {
+    logger.error(
+      `[mappingResolver] Error batch-finding best providers by uid: ${err.message}`,
+    );
+  }
+
+  return result;
+}
+
+/**
+ * Search local mapping.db metadata (anime / manga tables) for a given tracker.
+ * Avoids unnecessary external API calls when metadata is already downloaded locally.
+ */
+async function searchLocalMetadata({
+  query,
+  mediaType = "anime",
+  tracker = "mal",
+  limit = 15,
+} = {}) {
+  const cleanQuery = String(query || "").trim();
+  if (!cleanQuery || !global.mappingDb) return [];
+
+  const normTracker = String(tracker || "mal").toLowerCase();
+  const isManga =
+    normTracker === "mangabaka" ||
+    String(mediaType || "anime").toLowerCase() === "manga";
+  const table = isManga ? "manga" : "anime";
+
+  const idCol =
+    normTracker === "anilist"
+      ? "anilist_id"
+      : normTracker === "mangabaka"
+        ? "mangabaka_id"
+        : "malid";
+
+  const cols = isManga
+    ? "malid, anilist_id, mangabaka_id, title, type, chapters, status, image_url"
+    : "malid, anilist_id, title, type, episodes, status, year, image_url";
+
+  const maxLimit = Math.max(1, Math.min(50, parseInt(limit, 10) || 15));
+  const fetchLimit = maxLimit * 3; // Fetch extra before deduplicating by tracker ID
+
+  const mapRows = (rows) => {
+    const seen = new Set();
+    const out = [];
+    for (const r of rows || []) {
+      const trackerId = r[idCol];
+      if (!trackerId || seen.has(trackerId)) continue;
+      seen.add(trackerId);
+      out.push({
+        id: trackerId,
+        malid: r.malid || null,
+        anilistId: r.anilist_id || null,
+        mangabakaId: r.mangabaka_id || null,
+        title: r.title || "",
+        image: r.image_url || null,
+        totalEpisodes: r.episodes || 0,
+        totalChapters: r.chapters || 0,
+        status: r.status || null,
+        format: r.type || null,
+        year: r.year || null,
+      });
+      if (out.length >= maxLimit) break;
+    }
+    return out;
+  };
+
+  try {
+    // 1. Direct numeric ID or substring title match
+    const lower = cleanQuery.toLowerCase();
+    const isNumeric = /^\d+$/.test(cleanQuery);
+    let rows = [];
+
+    if (isNumeric) {
+      rows =
+        (await mappingQueryAll(
+          `SELECT ${cols} FROM ${table}
+           WHERE ${idCol} = ?
+              OR (${idCol} IS NOT NULL AND LOWER(title) LIKE ?)
+           ORDER BY (${idCol} = ?) DESC, malid IS NOT NULL DESC, popularity DESC, score DESC
+           LIMIT ?`,
+          [
+            parseInt(cleanQuery, 10),
+            `%${lower}%`,
+            parseInt(cleanQuery, 10),
+            fetchLimit,
+          ],
+        )) || [];
+    } else {
+      rows =
+        (await mappingQueryAll(
+          `SELECT ${cols} FROM ${table}
+           WHERE ${idCol} IS NOT NULL AND LOWER(title) LIKE ?
+           ORDER BY
+             CASE
+               WHEN LOWER(title) = ? THEN 0
+               WHEN LOWER(title) LIKE ? THEN 1
+               ELSE 2
+             END,
+             malid IS NOT NULL DESC,
+             popularity DESC,
+             score DESC
+           LIMIT ?`,
+          [`%${lower}%`, lower, `${lower}%`, fetchLimit],
+        )) || [];
+    }
+
+    // 2. Search anime_titles (all languages & synonyms) using indexed prefix lookup
+    //    without an OR-join across 1.8M+ rows (which blocks the main thread).
+    if (!isNumeric && rows.length < fetchLimit) {
+      try {
+        const hasTitlesTable = await mappingQueryOne(
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='anime_titles'",
+        );
+        if (hasTitlesTable) {
+          const mediaLabel = isManga ? "Manga" : "Anime";
+          const normQuery = lower.replace(/[^a-z0-9]/g, "");
+          if (normQuery.length >= 2) {
+            const titleMatches =
+              (await mappingQueryAll(
+                `SELECT malid, anilist_id, mangabaka_id
+                 FROM anime_titles
+                 WHERE normalized_title GLOB ?
+                   AND (media_type = ? OR media_type IS NULL)
+                 LIMIT ?`,
+                [`${normQuery}*`, mediaLabel, fetchLimit * 3],
+              )) || [];
+
+            const malIds = [];
+            const aniIds = [];
+            const mbIds = [];
+            for (const tm of titleMatches) {
+              if (tm.malid) malIds.push(tm.malid);
+              if (tm.anilist_id) aniIds.push(tm.anilist_id);
+              if (isManga && tm.mangabaka_id) mbIds.push(tm.mangabaka_id);
+            }
+
+            const fetchByIds = async (col, ids) => {
+              const uniq = [...new Set(ids)].slice(0, fetchLimit * 2);
+              if (uniq.length === 0) return [];
+              const placeholders = uniq.map(() => "?").join(",");
+              return (
+                (await mappingQueryAll(
+                  `SELECT ${cols} FROM ${table}
+                   WHERE ${idCol} IS NOT NULL AND ${col} IN (${placeholders})
+                   ORDER BY malid IS NOT NULL DESC, popularity DESC, score DESC
+                   LIMIT ?`,
+                  [...uniq, fetchLimit],
+                )) || []
+              );
+            };
+
+            const [byMal, byAni, byMb] = await Promise.all([
+              fetchByIds("malid", malIds),
+              fetchByIds("anilist_id", aniIds),
+              isManga ? fetchByIds("mangabaka_id", mbIds) : Promise.resolve([]),
+            ]);
+            rows = [...rows, ...byMal, ...byAni, ...byMb];
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 3. Relaxed apostrophe-insensitive / token match if exact substring found nothing
+    if (rows.length === 0 && !isNumeric) {
+      const stripped = lower.replace(/['’`]/g, "");
+      const tokens = stripped
+        .replace(/[^\p{L}\p{N}\s]/gu, " ")
+        .split(/\s+/)
+        .filter((w) => w.length >= 2)
+        .slice(0, 6);
+
+      if (tokens.length > 0) {
+        const tokenConds = tokens
+          .map(() => "LOWER(REPLACE(REPLACE(title, '''', ''), '’', '')) LIKE ?")
+          .join(" AND ");
+        const tokenParams = tokens.map((t) => `%${t}%`);
+        rows =
+          (await mappingQueryAll(
+            `SELECT ${cols} FROM ${table}
+             WHERE ${idCol} IS NOT NULL AND ${tokenConds}
+             ORDER BY malid IS NOT NULL DESC, popularity DESC, score DESC
+             LIMIT ?`,
+            [...tokenParams, fetchLimit],
+          )) || [];
+      }
+    }
+
+    return mapRows(rows);
+  } catch (err) {
+    logger.error(
+      `[mappingResolver] Error searching local ${table} (${normTracker}): ${err.message}`,
+    );
+    return [];
+  }
+}
+
 module.exports = {
   getMappingProviders,
   resolveMalIdFromMapping,
   getLinkedProvidersForMalId,
   getBestProviderForMalId,
+  getBestProvidersForMalIds,
+  getBestProvidersForUids,
   invalidateMappingMetadataCache,
+  searchLocalMetadata,
 };

@@ -3291,6 +3291,10 @@ function render()
         end
     end
 
+    if update_watch_prompt_mouse_area then
+        update_watch_prompt_mouse_area()
+    end
+
     if osc_param.areas['window-controls-title'] then
         for _,cords in ipairs(osc_param.areas['window-controls-title']) do
             if (mouse_hit_coords(cords.x1, cords.y1, cords.x2, cords.y2)) then
@@ -4347,6 +4351,175 @@ local function toggle_strawverse_pip()
 end
 
 mp.register_script_message("strawverse-toggle-pip", toggle_strawverse_pip)
+
+-- StrawVerse in-player Watch Prompt (MAL / AniList tracker add)
+local watch_prompt_overlay = mp.create_osd_overlay("ass-events")
+local watch_prompt_text = ""
+local watch_prompt_timer = nil
+local watch_prompt_boxes = nil
+
+function update_watch_prompt_mouse_area()
+    if watch_prompt_text ~= "" and watch_prompt_boxes then
+        set_virt_mouse_area(
+            watch_prompt_boxes.no_x1,
+            watch_prompt_boxes.btn_y1,
+            watch_prompt_boxes.yes_x2,
+            watch_prompt_boxes.btn_y2,
+            "strawverse_watch_prompt"
+        )
+        mp.enable_key_bindings("strawverse_watch_prompt")
+    else
+        pcall(mp.disable_key_bindings, "strawverse_watch_prompt")
+        pcall(set_virt_mouse_area, 0, 0, 0, 0, "strawverse_watch_prompt")
+    end
+end
+
+local function hide_watch_prompt()
+    watch_prompt_text = ""
+    watch_prompt_boxes = nil
+    if watch_prompt_timer then
+        watch_prompt_timer:kill()
+        watch_prompt_timer = nil
+    end
+    watch_prompt_overlay:remove()
+    pcall(mp.remove_key_binding, "strawverse-watch-yes")
+    pcall(mp.remove_key_binding, "strawverse-watch-yes-cap")
+    pcall(mp.remove_key_binding, "strawverse-watch-no")
+    pcall(mp.remove_key_binding, "strawverse-watch-no-cap")
+    update_watch_prompt_mouse_area()
+end
+
+local function respond_watch_prompt(accepted)
+    hide_watch_prompt()
+    mp.set_property("user-data/strawverse-action", accepted and "watch-prompt-yes" or "watch-prompt-no")
+end
+
+local function esc_ass(s)
+    return tostring(s or ""):gsub("\\", "\\\\"):gsub("{", "\\{"):gsub("}", "\\}")
+end
+
+local function wrap_prompt_text(str, max_len)
+    local words = {}
+    for w in tostring(str or ""):gmatch("%S+") do
+        table.insert(words, w)
+    end
+    local lines = {}
+    local cur = ""
+    for _, w in ipairs(words) do
+        if cur == "" then
+            cur = w
+        elseif #cur + 1 + #w <= max_len then
+            cur = cur .. " " .. w
+        else
+            table.insert(lines, cur)
+            cur = w
+        end
+    end
+    if cur ~= "" then table.insert(lines, cur) end
+    if #lines > 2 then
+        lines = { lines[1], lines[2]:sub(1, max_len - 3) .. "..." }
+    end
+    return table.concat(lines, "\\N"), math.max(1, #lines)
+end
+
+local function render_watch_prompt()
+    if watch_prompt_text == "" then
+        hide_watch_prompt()
+        return
+    end
+    local w = (osc_param and osc_param.playresx and osc_param.playresx > 0) and osc_param.playresx or 1280
+    local h = (osc_param and osc_param.playresy and osc_param.playresy > 0) and osc_param.playresy or 720
+    watch_prompt_overlay.res_x = w
+    watch_prompt_overlay.res_y = h
+
+    local wrapped_text, line_count = wrap_prompt_text(esc_ass(watch_prompt_text), 46)
+    local box_w = math.min(420, w - 40)
+    local box_h = line_count > 1 and 112 or 92
+    local x2 = w - 24
+    local x1 = x2 - box_w
+    local y1 = 56
+    local y2 = y1 + box_h
+
+    local yes_x2 = x2 - 14
+    local yes_x1 = yes_x2 - 86
+    local no_x2 = yes_x1 - 10
+    local no_x1 = no_x2 - 82
+    local btn_y2 = y2 - 12
+    local btn_y1 = btn_y2 - 30
+
+    watch_prompt_boxes = {
+        no_x1 = no_x1,
+        no_x2 = no_x2,
+        yes_x1 = yes_x1,
+        yes_x2 = yes_x2,
+        btn_y1 = btn_y1,
+        btn_y2 = btn_y2,
+    }
+
+    local ass = {}
+    table.insert(ass, string.format(
+        "{\\an7\\pos(0,0)\\bord1\\shad0\\1c&H1B1818&\\3c&H3F3F46&\\1a&H18&\\p1}m %d %d l %d %d %d %d %d %d{\\p0}",
+        x1, y1, x2, y1, x2, y2, x1, y2
+    ))
+    table.insert(ass, string.format(
+        "{\\an7\\pos(%d,%d)\\fs16\\b1\\bord0\\shad0\\1c&HFFFFFF&}%s",
+        x1 + 14, y1 + 12, wrapped_text
+    ))
+    table.insert(ass, string.format(
+        "{\\an7\\pos(0,0)\\bord0\\shad0\\1c&H333030&\\p1}m %d %d l %d %d %d %d %d %d{\\p0}",
+        no_x1, btn_y1, no_x2, btn_y1, no_x2, btn_y2, no_x1, btn_y2
+    ))
+    table.insert(ass, string.format(
+        "{\\an5\\pos(%d,%d)\\fs14\\b1\\bord0\\shad0\\1c&HFFFFFF&}No [N]",
+        math.floor((no_x1 + no_x2) / 2), math.floor((btn_y1 + btn_y2) / 2)
+    ))
+    table.insert(ass, string.format(
+        "{\\an7\\pos(0,0)\\bord0\\shad0\\1c&HF65C8B&\\p1}m %d %d l %d %d %d %d %d %d{\\p0}",
+        yes_x1, btn_y1, yes_x2, btn_y1, yes_x2, btn_y2, yes_x1, btn_y2
+    ))
+    table.insert(ass, string.format(
+        "{\\an5\\pos(%d,%d)\\fs14\\b1\\bord0\\shad0\\1c&HFFFFFF&}Yes [Y]",
+        math.floor((yes_x1 + yes_x2) / 2), math.floor((btn_y1 + btn_y2) / 2)
+    ))
+
+    watch_prompt_overlay.data = table.concat(ass, "\n")
+    watch_prompt_overlay:update()
+
+    mp.add_forced_key_binding("y", "strawverse-watch-yes", function() respond_watch_prompt(true) end)
+    mp.add_forced_key_binding("Y", "strawverse-watch-yes-cap", function() respond_watch_prompt(true) end)
+    mp.add_forced_key_binding("n", "strawverse-watch-no", function() respond_watch_prompt(false) end)
+    mp.add_forced_key_binding("N", "strawverse-watch-no-cap", function() respond_watch_prompt(false) end)
+    mp.set_key_bindings({
+        {"mbtn_left", function()
+            if not watch_prompt_boxes then return end
+            local mx, my = get_virt_mouse_pos()
+            if not mx or not my then return end
+            local b = watch_prompt_boxes
+            if my >= b.btn_y1 and my <= b.btn_y2 then
+                if mx >= b.yes_x1 and mx <= b.yes_x2 then
+                    respond_watch_prompt(true)
+                elseif mx >= b.no_x1 and mx <= b.no_x2 then
+                    respond_watch_prompt(false)
+                end
+            end
+        end, function() end}
+    }, "strawverse_watch_prompt", "force")
+    update_watch_prompt_mouse_area()
+end
+
+mp.observe_property("user-data/strawverse-watch-prompt", "string", function(_, val)
+    local clean = tostring(val or ""):gsub('^"(.*)"$', '%1'):gsub('\\"', '"')
+    if clean ~= "" then
+        watch_prompt_text = clean
+        if watch_prompt_timer then watch_prompt_timer:kill() end
+        watch_prompt_timer = mp.add_timeout(25, function()
+            respond_watch_prompt(false)
+        end)
+        render_watch_prompt()
+    else
+        hide_watch_prompt()
+    end
+end)
 
 set_virt_mouse_area(0, 0, 0, 0, 'input')
 set_virt_mouse_area(0, 0, 0, 0, 'window-controls')

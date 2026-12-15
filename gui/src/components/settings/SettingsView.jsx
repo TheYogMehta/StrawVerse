@@ -16,6 +16,7 @@ import {
   Check,
   FolderOpen,
   RotateCcw,
+  X,
 } from "lucide-react";
 import { swalSuccess, swalError, swalConfirm } from "../../utils/swal";
 import { isMobileApp } from "../../utils/nativeBridge";
@@ -29,6 +30,7 @@ import {
 } from "../../utils/common";
 import SettingsRow from "./SettingsRow";
 import CloudSyncCard from "./CloudSyncCard";
+import TrackerSyncCards from "./TrackerSyncCards";
 import Dropdown from "../common/Dropdown";
 import "../css/SettingsView.css";
 
@@ -646,6 +648,76 @@ export default function SettingsView({
   const [creatingTag, setCreatingTag] = useState(false);
   const [draggedTagIndex, setDraggedTagIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
+  const [folderSources, setFolderSources] = useState([]);
+
+  const fetchFolderSources = async () => {
+    try {
+      const res = await fetch("/api/library/folder-sources");
+      if (res.ok) {
+        const data = await res.json();
+        setFolderSources(Array.isArray(data.sources) ? data.sources : []);
+      }
+    } catch (_) {}
+  };
+
+  const handleAddTagFolder = async (tagName) => {
+    let chosenPath = "";
+    if (window.sharedStateAPI?.selectDirectory && !isMobileApp()) {
+      try {
+        const result = await window.sharedStateAPI.selectDirectory("");
+        if (!result?.success || !result.path) return;
+        chosenPath = result.path;
+      } catch (e) {
+        swalError("Browse Failed", e.message);
+        return;
+      }
+    } else {
+      const { value } = await Swal.fire({
+        title: `Add Folder for "${tagName}"`,
+        input: "text",
+        inputPlaceholder: "/path/to/media/folder",
+        showCancelButton: true,
+        confirmButtonText: "Add Folder",
+      });
+      if (!value || !value.trim()) return;
+      chosenPath = value.trim();
+    }
+
+    try {
+      const res = await fetch("/api/library/folder-sources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          path: chosenPath.trim(),
+          mediaType: tagType,
+          tag: tagName,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to add folder");
+      setFolderSources(Array.isArray(data.sources) ? data.sources : []);
+      swalSuccess(
+        "Folder Added",
+        `Items in this folder will appear under "${tagName}".`,
+      );
+    } catch (e) {
+      swalError("Add Folder Failed", e.message);
+    }
+  };
+
+  const handleRemoveTagFolder = async (sourceId) => {
+    try {
+      const res = await fetch(
+        `/api/library/folder-sources/${encodeURIComponent(sourceId)}`,
+        { method: "DELETE" },
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to remove folder");
+      setFolderSources(Array.isArray(data.sources) ? data.sources : []);
+    } catch (e) {
+      swalError("Remove Failed", e.message);
+    }
+  };
 
   const fetchTags = async (type = tagType) => {
     setTagsLoading(true);
@@ -669,6 +741,7 @@ export default function SettingsView({
   useEffect(() => {
     if (activeTab === "tags") {
       fetchTags(tagType);
+      fetchFolderSources();
     }
   }, [activeTab, tagType]);
 
@@ -1392,7 +1465,9 @@ export default function SettingsView({
   }, [
     animeProvider,
     quality,
+    minDownloadSpeed,
     mangaProvider,
+    moviesProvider,
     autoLoadNextChapter,
     pagination,
     malStatus,
@@ -1406,15 +1481,21 @@ export default function SettingsView({
     subBorderSize,
     subBgColor,
     playerSpeed,
+    downloadContainer,
+    remuxConcurrency,
+    castHwEncoder,
+    ffmpegCustomPath,
     developerMode,
     enableCast,
     enableDiscordRPC,
     downloadNotification,
     animeDownloadLocation,
     mangaDownloadLocation,
+    moviesDownloadLocation,
     mangaAutoScrollSpeed,
     animeNamingScheme,
     mangaNamingScheme,
+    moviesNamingScheme,
     jellyfinCompatibility,
     externalLogEnabled,
     maxLogFiles,
@@ -1657,7 +1738,7 @@ export default function SettingsView({
                     minWidth={200}
                   />
                 </SettingsRow>
-                {!isMobileApp && (
+                {!isMobileApp() && (
                   <SettingsRow
                     label="Discord Rich Presence"
                     desc="Show your current StrawVerse watching/reading activity on Discord."
@@ -1688,121 +1769,12 @@ export default function SettingsView({
                   />
                 </SettingsRow>
               </div>
-              {/* MyAnimeList Connection */}
-              <div className="settings-section glass-panel">
-                <h2 className="settings-section-title">
-                  MyAnimeList Integration
-                </h2>
-
-                {malLoggedIn ? (
-                  <>
-                    <div className="settings-row-item">
-                      <div className="settings-row-info">
-                        <div className="settings-row-label">
-                          Connection Status
-                        </div>
-                        <div className="settings-row-hint">
-                          Syncs watch/read status automatically to your MAL
-                          profile.
-                        </div>
-                      </div>
-                      <div className="settings-row-control">
-                        <div className="u-style-78">
-                          <CheckCircle size={18} />
-                          <span>Connected</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="settings-row-item">
-                      <div className="settings-row-info">
-                        <div className="settings-row-label">
-                          Auto-update Status
-                        </div>
-                        <div className="settings-row-hint">
-                          Default status applied to media when starting or
-                          completing.
-                        </div>
-                      </div>
-                      <div className="settings-row-control">
-                        <Dropdown
-                          value={malStatus}
-                          onChange={setMalStatus}
-                          options={MAL_STATUSES.Anime.map((s) => ({
-                            value: s,
-                            label: getMalStatusLabel(s),
-                          }))}
-                          minWidth={200}
-                        />
-                      </div>
-                    </div>
-                    <div className="settings-row-item">
-                      <div className="settings-row-info">
-                        <div className="settings-row-label">
-                          Account Options
-                        </div>
-                        <div className="settings-row-hint">
-                          Disconnect and remove MyAnimeList credentials from
-                          StrawVerse.
-                        </div>
-                      </div>
-                      <div className="settings-row-control">
-                        <button
-                          type="button"
-                          onClick={handleMalLogout}
-                          className="settings-logout-btn u-style-11"
-                        >
-                          <LogOut size={16} />
-                          <span>Disconnect Account</span>
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <div className="settings-row-item">
-                    <div className="settings-row-info">
-                      <div className="settings-row-label">
-                        MyAnimeList Progress Sync
-                      </div>
-                      <div className="settings-row-hint">
-                        Connect your account to synchronize your watch and read
-                        progress automatically.
-                      </div>
-                    </div>
-                    <div className="settings-row-control">
-                      {url ? (
-                        <a
-                          href={url}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            if (
-                              window.Capacitor &&
-                              window.Capacitor.Plugins &&
-                              window.Capacitor.Plugins.CloudflareBypass
-                            ) {
-                              window.Capacitor.Plugins.CloudflareBypass.openSystemBrowser(
-                                { url },
-                              ).catch(() => {
-                                window.open(url, "_blank");
-                              });
-                            } else {
-                              window.open(url, "_blank");
-                            }
-                          }}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="settings-connect-link u-style-81"
-                        >
-                          <LinkIcon size={16} />
-                          <span>Authenticate Account</span>
-                        </a>
-                      ) : (
-                        <span className="u-style-82">OAuth URL Error</span>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
+              {/* Unified Tracker Integrations (MAL, AniList, MangaBaka) */}
+              <TrackerSyncCards
+                malLoggedIn={malLoggedIn}
+                malAuthUrl={url}
+                onMalLogout={handleMalLogout}
+              />
               {/* Instant Cross-Device Cloud Sync */}
               <CloudSyncCard />
               {/* Catalog Layout & Appearance */}
@@ -3881,6 +3853,12 @@ export default function SettingsView({
                     const isHidden =
                       typeof tagObj === "object" ? !!tagObj.hidden : false;
                     const isReserved = isReservedTag(tagName, tagType);
+                    const tagFolders = folderSources.filter(
+                      (s) =>
+                        s.mediaType === tagType &&
+                        String(s.tag || "").toLowerCase() ===
+                          tagName.toLowerCase(),
+                    );
 
                     return (
                       <div
@@ -3895,8 +3873,12 @@ export default function SettingsView({
                         } ${dragOverIndex === index ? "drag-over" : ""} ${
                           isHidden ? "tag-hidden-card" : ""
                         }`}
+                        style={{ flexWrap: "wrap", rowGap: "8px" }}
                       >
-                        <div className="tag-item-left">
+                        <div
+                          className="tag-item-left"
+                          style={{ flexWrap: "wrap" }}
+                        >
                           <span
                             className="tag-drag-handle"
                             title="Drag to reorder"
@@ -3916,9 +3898,77 @@ export default function SettingsView({
                               Hidden
                             </span>
                           )}
+                          {tagFolders.map((src) => (
+                            <span
+                              key={src.id}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "6px",
+                                padding: "2px 8px",
+                                borderRadius: "6px",
+                                fontSize: "0.75rem",
+                                background: "rgba(255,255,255,0.06)",
+                                border: "1px solid rgba(255,255,255,0.12)",
+                                color: "var(--text-muted)",
+                                maxWidth: "360px",
+                              }}
+                              title={src.path}
+                            >
+                              <FolderOpen size={12} style={{ flexShrink: 0 }} />
+                              <span
+                                style={{
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {src.path}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRemoveTagFolder(src.id);
+                                }}
+                                style={{
+                                  background: "none",
+                                  border: "none",
+                                  color: "inherit",
+                                  cursor: "pointer",
+                                  padding: 0,
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                }}
+                                title="Remove folder"
+                              >
+                                <X size={12} />
+                              </button>
+                            </span>
+                          ))}
                         </div>
 
                         <div className="tag-item-actions">
+                          {!isReserved && (
+                            <button
+                              type="button"
+                              onClick={() => handleAddTagFolder(tagName)}
+                              className="tag-action-btn"
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "5px",
+                                width: "auto",
+                                padding: "0 10px",
+                                fontSize: "0.76rem",
+                                fontWeight: 600,
+                              }}
+                              title={`Add local folder to "${tagName}"`}
+                            >
+                              <FolderOpen size={14} />
+                              <span>+ Folder</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() =>

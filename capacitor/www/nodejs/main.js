@@ -77,11 +77,17 @@ os.homedir = () => "/data/data/app.strawverse.android/files";
 
 process.on("uncaughtException", (err) => {
   if (err && (err.code === "EIO" || err.code === "EPIPE")) return;
-  console.error("[android-node fatal] UncaughtException:", err?.stack || err?.message || err);
+  console.error(
+    "[android-node fatal] UncaughtException:",
+    err?.stack || err?.message || err,
+  );
 });
 
 process.on("unhandledRejection", (reason) => {
-  console.error("[android-node fatal] UnhandledRejection:", reason?.stack || reason?.message || reason);
+  console.error(
+    "[android-node fatal] UnhandledRejection:",
+    reason?.stack || reason?.message || reason,
+  );
 });
 const cheerio = require("cheerio");
 const axios = require("axios");
@@ -382,7 +388,8 @@ async function boot() {
     const nativeAxiosAdapter = async (config) => {
       if (
         !config.url ||
-        (!config.url.startsWith("http://") && !config.url.startsWith("https://"))
+        (!config.url.startsWith("http://") &&
+          !config.url.startsWith("https://"))
       ) {
         return defaultAdapter(config);
       }
@@ -502,7 +509,9 @@ async function boot() {
       (error) => Promise.reject(error),
     );
 
-    const { isBypassableUrl } = require("../../../backend/utils/extensionRegistry");
+    const {
+      isBypassableUrl,
+    } = require("../../../backend/utils/extensionRegistry");
 
     const isCloudflareChallenge = (res) => {
       if (!res) return false;
@@ -698,14 +707,79 @@ async function boot() {
   const express = require("express");
   const appExpress = express();
 
-  appExpress.use((_req, res, next) => {
-    res.header("Access-Control-Allow-Origin", "*");
+  const isLoopbackIp = (ip) => {
+    const clean = String(ip || "").trim();
+    return (
+      clean === "127.0.0.1" || clean === "::1" || clean === "::ffff:127.0.0.1"
+    );
+  };
+
+  const isCastMediaPath = (reqPath) => {
+    const p = String(reqPath || "");
+    return (
+      p === "/api/cast/stream" ||
+      p === "/api/cast/stream.mp4" ||
+      p === "/api/cast/segment" ||
+      p === "/api/cast/subtitles.m3u8" ||
+      p === "/api/cast/subtitle" ||
+      p === "/api/cast/sub" ||
+      p.startsWith("/api/cast/burn/")
+    );
+  };
+
+  const isOAuthCallbackPath = (reqPath) => {
+    const p = String(reqPath || "");
+    return (
+      p === "/mal/callback" ||
+      p === "/anilist/callback" ||
+      p === "/api/anilist/token-callback" ||
+      p === "/mangabaka/callback"
+    );
+  };
+
+  appExpress.use((req, res, next) => {
+    const remoteIp = req.socket?.remoteAddress || req.ip;
+    if (!isCastMediaPath(req.path)) {
+      if (!isLoopbackIp(remoteIp)) {
+        return res.status(403).json({
+          error:
+            "Access denied. StrawVerse is only accessible from the native app.",
+        });
+      }
+      if (!isOAuthCallbackPath(req.path)) {
+        const origin = req.headers.origin;
+        if (
+          origin &&
+          origin !== "http://localhost" &&
+          origin !== "http://127.0.0.1"
+        ) {
+          return res.status(403).json({
+            error:
+              "Access denied. StrawVerse is only accessible from the native app.",
+          });
+        }
+        if (req.path === "/" || req.path === "/index.html") {
+          return res.status(403).json({
+            error:
+              "Access denied. StrawVerse is only accessible from the native app.",
+          });
+        }
+      }
+    }
+
+    const origin = req.headers.origin;
+    if (origin === "http://localhost" || origin === "http://127.0.0.1") {
+      res.header("Access-Control-Allow-Origin", origin);
+    }
     res.header(
       "Access-Control-Allow-Methods",
       "GET,POST,PUT,DELETE,PATCH,OPTIONS",
     );
-    res.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
-    if (_req.method === "OPTIONS") return res.sendStatus(204);
+    res.header(
+      "Access-Control-Allow-Headers",
+      "Origin, X-Requested-With, Content-Type, Accept, Authorization, Range",
+    );
+    if (req.method === "OPTIONS") return res.sendStatus(204);
     next();
   });
 
@@ -1432,10 +1506,7 @@ async function boot() {
       }
 
       let url = null;
-      if (
-        !Array.isArray(keys) &&
-        (!setting.mal_on_off || setting.mal_on_off === null)
-      ) {
+      if (!Array.isArray(keys) && !global.MalLoggedIn) {
         url = await MalCreateUrl();
       }
 
@@ -1546,6 +1617,15 @@ async function boot() {
     logger.info(`[android] Express listening on port ${PORT} (0.0.0.0)`);
     if (channel) channel.send("server-ready", { port: PORT });
   });
+
+  try {
+    const { AniListLoadSession } = require("../../../backend/utils/anilist");
+    const {
+      MangaBakaLoadSession,
+    } = require("../../../backend/utils/mangabaka");
+    AniListLoadSession().catch(() => {});
+    MangaBakaLoadSession().catch(() => {});
+  } catch (_) {}
 
   try {
     const { loadQueue } = require("../../../backend/utils/queue");

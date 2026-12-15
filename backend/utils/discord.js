@@ -57,11 +57,30 @@ async function StartDiscordRPC() {
   rpcClient = new RPC.Client({ transport: "ipc" });
   RPC.register(DISCORD_CLIENT_ID);
 
+  rpcClient.on("disconnected", () => {
+    rpcConnected = false;
+    rpcClient = null;
+  });
+  rpcClient.on("error", (err) => {
+    rpcConnected = false;
+    logger.warn(`[DiscordRPC] Client error: ${err?.message || err}`);
+  });
+  if (rpcClient.transport && typeof rpcClient.transport.on === "function") {
+    rpcClient.transport.on("error", (err) => {
+      rpcConnected = false;
+      logger.warn(`[DiscordRPC] Transport error: ${err?.message || err}`);
+    });
+    rpcClient.transport.on("close", () => {
+      rpcConnected = false;
+      rpcClient = null;
+    });
+  }
+
   return new Promise(async (resolve, reject) => {
     rpcClient.once("ready", () => {
       rpcConnected = true;
       logger.info("[DiscordRPC] Discord Rich Presence connected successfully.");
-      UpdateDiscordRPC();
+      UpdateDiscordRPC().catch(() => {});
       resolve(true);
     });
 
@@ -69,6 +88,7 @@ async function StartDiscordRPC() {
       await rpcClient.login({ clientId: DISCORD_CLIENT_ID });
     } catch (err) {
       rpcConnected = false;
+      rpcClient = null;
       logger.error("[DiscordRPC] Failed to login to Discord: " + err.message);
       reject(
         new Error("Failed to login to Discord Rich Presence: " + err.message),

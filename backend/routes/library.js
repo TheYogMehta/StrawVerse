@@ -33,6 +33,8 @@ const {
 } = require("../utils/constants");
 const { updateHistory } = require("../utils/history");
 const { autoTrackMAL } = require("../utils/mal");
+const { autoTrackAniList } = require("../utils/anilist");
+const { autoTrackMangaBaka } = require("../utils/mangabaka");
 const {
   getKeyValue,
   setKeyValue,
@@ -1223,7 +1225,12 @@ router.post("/api/history/mark-read", async (req, res) => {
 
       if ((type === "Anime" || type === "Manga") && maxNum !== null) {
         try {
-          synced = await autoTrackMAL(type, mediaId, maxNum);
+          const [malOk, alOk, mbOk] = await Promise.all([
+            autoTrackMAL(type, mediaId, maxNum).catch(() => false),
+            autoTrackAniList(type, mediaId, maxNum).catch(() => false),
+            autoTrackMangaBaka(type, mediaId, maxNum).catch(() => false),
+          ]);
+          synced = Boolean(malOk || alOk || mbOk);
         } catch (_) {}
       }
 
@@ -1816,6 +1823,10 @@ async function resolveHistoryCoverImage(
   const urlsToCheck = [rawMalImg, rawScraperImg].filter(Boolean);
   for (const url of urlsToCheck) {
     try {
+      if (ImageCacheManager.getLibraryImagePath(url)) {
+        localSrc = `/api/image?url=${encodeURIComponent(url)}`;
+        break;
+      }
       const cached = queryOne("SELECT filename FROM ImageCache WHERE url = ?", [
         url,
       ]);
@@ -2072,6 +2083,150 @@ router.get("/api/history/list", async (req, res) => {
     }
 
     res.json(combined);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ==================== Quick Add to Watching / Reading Prompt ====================
+
+router.get("/api/library/prompt-watch-status", async (req, res) => {
+  try {
+    const { checkWatchPrompt } = require("../utils/watchPrompt");
+    const result = await checkWatchPrompt({
+      type: req.query?.type || "Anime",
+      id: req.query?.id,
+      malid: req.query?.malid,
+      anilistId: req.query?.anilistId,
+      mangabakaId: req.query?.mangabakaId,
+    });
+    res.json(result);
+  } catch (err) {
+    res.json({ shouldPrompt: false });
+  }
+});
+
+router.post("/api/library/quick-add-watching", async (req, res) => {
+  try {
+    const { acceptWatchPrompt } = require("../utils/watchPrompt");
+    const result = await acceptWatchPrompt(req.body || {});
+    res.json(result);
+  } catch (err) {
+    const status = err.message === "id is required" ? 400 : 500;
+    res.status(status).json({ error: err.message });
+  }
+});
+
+// ==================== Custom Library Folder Sources (Jellyfin-style) ====================
+
+router.get("/api/library/folder-sources", async (req, res) => {
+  try {
+    const raw = await getKeyValue("Settings", "library_folder_sources");
+    let sources = [];
+    if (raw) {
+      const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (Array.isArray(parsed)) sources = parsed;
+    }
+    res.json({ sources });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/api/library/folder-sources", async (req, res) => {
+  try {
+    const folderPath = String(req.body?.path || "").trim();
+    const rawType = String(req.body?.mediaType || "Anime").trim();
+    const mediaType =
+      rawType === "Movies" ? "Movies" : rawType === "Manga" ? "Manga" : "Anime";
+    const tag = String(req.body?.tag || "").trim();
+
+    if (!folderPath) {
+      return res.status(400).json({ error: "Folder path is required" });
+    }
+    if (!tag) {
+      return res.status(400).json({ error: "Custom tag is required" });
+    }
+    if (!fs.existsSync(folderPath)) {
+      return res
+        .status(400)
+        .json({ error: "Folder path does not exist on disk" });
+    }
+
+    const raw = await getKeyValue("Settings", "library_folder_sources");
+    let sources = [];
+    if (raw) {
+      try {
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (Array.isArray(parsed)) sources = parsed;
+      } catch (_) {}
+    }
+
+    const dup = sources.some(
+      (s) =>
+        path.resolve(s.path) === path.resolve(folderPath) &&
+        s.mediaType === mediaType &&
+        String(s.tag || "").toLowerCase() === tag.toLowerCase(),
+    );
+    if (dup) {
+      return res
+        .status(409)
+        .json({ error: "This location and tag mapping already exists" });
+    }
+
+    const newSource = {
+      id: `src_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      path: path.resolve(folderPath),
+      mediaType,
+      tag,
+    };
+    sources.push(newSource);
+    await setKeyValue(
+      "Settings",
+      "library_folder_sources",
+      JSON.stringify(sources),
+    );
+
+    // Ensure the tag exists in custom_tags_<mediaType> so it shows up in the UI tabs
+    const tagsKey = `custom_tags_${mediaType}`;
+    try {
+      const rawTags = await getKeyValue("Settings", tagsKey);
+      let tagList = [];
+      if (rawTags) {
+        const parsedTags =
+          typeof rawTags === "string" ? JSON.parse(rawTags) : rawTags;
+        if (Array.isArray(parsedTags)) tagList = parsedTags;
+      }
+      if (!tagList.some((t) => String(t).toLowerCase() === tag.toLowerCase())) {
+        tagList.push(tag);
+        await setKeyValue("Settings", tagsKey, JSON.stringify(tagList));
+      }
+    } catch (_) {}
+
+    res.json({ ok: true, source: newSource, sources });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete("/api/library/folder-sources/:id", async (req, res) => {
+  try {
+    const targetId = String(req.params.id || "").trim();
+    const raw = await getKeyValue("Settings", "library_folder_sources");
+    let sources = [];
+    if (raw) {
+      try {
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (Array.isArray(parsed)) sources = parsed;
+      } catch (_) {}
+    }
+    const next = sources.filter((s) => s.id !== targetId);
+    await setKeyValue(
+      "Settings",
+      "library_folder_sources",
+      JSON.stringify(next),
+    );
+    res.json({ ok: true, sources: next });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

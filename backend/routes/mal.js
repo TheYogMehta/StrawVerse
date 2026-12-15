@@ -11,6 +11,10 @@ const {
 const { run } = require("../utils/db");
 const { resolveMalIdFromMapping } = require("../utils/mappingResolver");
 const { getOSName, isValidMalStatus } = require("../utils/constants");
+const {
+  enqueueReportPost,
+  enqueueReportDelete,
+} = require("../utils/reportQueue");
 
 const router = express.Router();
 
@@ -48,7 +52,9 @@ router.post("/api/mal/update", async (req, res) => {
   try {
     let { malid, episodes, status, type } = req.body;
     if (type === "Movies") {
-      return res.status(400).json({ error: "Movies do not support MyAnimeList tracking" });
+      return res
+        .status(400)
+        .json({ error: "Movies do not support MyAnimeList tracking" });
     }
     const isAnime = !type || type.toLowerCase() === "anime";
 
@@ -82,7 +88,9 @@ router.post("/api/mal/remove", async (req, res) => {
   try {
     const { malid, type } = req.body;
     if (type === "Movies") {
-      return res.status(400).json({ error: "Movies do not support MyAnimeList tracking" });
+      return res
+        .status(400)
+        .json({ error: "Movies do not support MyAnimeList tracking" });
     }
     if (!malid) throw new Error("MAL ID is missing");
     const isAnime = !type || type.toLowerCase() === "anime";
@@ -133,7 +141,9 @@ router.post("/api/mal/link", async (req, res) => {
   try {
     let { type, id, MalID, provider, title } = req.body;
     if (type === "Movies") {
-      return res.status(400).json({ error: "Movies do not support MyAnimeList linking" });
+      return res
+        .status(400)
+        .json({ error: "Movies do not support MyAnimeList linking" });
     }
     if (!type || !id) {
       throw new Error("Missing type or id");
@@ -143,6 +153,18 @@ router.post("/api/mal/link", async (req, res) => {
 
     let targetMalID = MalID ? parseInt(MalID, 10) : null;
     let resolvedProvider = provider || null;
+
+    if (!resolvedProvider && global.db) {
+      try {
+        const tbl = type === "Anime" ? "Anime" : "Manga";
+        const provRow = await global.db
+          .prepare(`SELECT provider FROM ${tbl} WHERE id = ? LIMIT 1`)
+          .get(id);
+        if (provRow?.provider) {
+          resolvedProvider = provRow.provider;
+        }
+      } catch (_) {}
+    }
 
     if (resolvedProvider) {
       if (!targetMalID) {
@@ -254,31 +276,35 @@ router.post("/api/mal/link", async (req, res) => {
         status: metadata.status || null,
       };
 
-      if (targetMalID && cleanProv) {
+      if (
+        targetMalID &&
+        cleanProv &&
+        cleanProv !== "local" &&
+        cleanProv !== "local source"
+      ) {
         if (MalID) {
-          axios
-            .post(
-              "https://strawverse.theyogmehta.online/mapping",
-              {
-                malid: targetMalID,
-                provider: cleanProv,
-                id: id,
-                title: providerTitle,
-                image: cleanMeta.image,
-                type: cleanMeta.type,
-                episodes: finalEpisodes,
-                chapters: finalChapters,
-                metadata: cleanMeta,
+          enqueueReportPost(
+            "https://strawverse.theyogmehta.online/mapping",
+            {
+              malid: targetMalID,
+              provider: cleanProv,
+              id: id,
+              title: providerTitle,
+              image: cleanMeta.image,
+              type: cleanMeta.type,
+              episodes: finalEpisodes,
+              chapters: finalChapters,
+              metadata: cleanMeta,
+            },
+            {
+              headers: {
+                os: osName,
               },
-              {
-                headers: {
-                  os: osName,
-                },
-              },
-            )
-            .then(() =>
+            },
+          )
+            .then((r) =>
               logger.info(
-                `[Mapper] Successfully reported custom mapping link for MAL ID ${targetMalID}`,
+                `[Mapper] Reported custom mapping link for MAL ID ${targetMalID} (server: ${r?.data?.status || "ok"})`,
               ),
             )
             .catch((err) =>
@@ -287,17 +313,16 @@ router.post("/api/mal/link", async (req, res) => {
               ),
             );
         } else {
-          axios
-            .delete("https://strawverse.theyogmehta.online/mapping", {
-              headers: {
-                os: osName,
-              },
-              data: {
-                malid: targetMalID,
-                provider: cleanProv,
-                title: providerTitle,
-              },
-            })
+          enqueueReportDelete("https://strawverse.theyogmehta.online/mapping", {
+            headers: {
+              os: osName,
+            },
+            data: {
+              malid: targetMalID,
+              provider: cleanProv,
+              title: providerTitle,
+            },
+          })
             .then(() =>
               logger.info(
                 `[Mapper] Successfully reported custom mapping unlink for MAL ID ${targetMalID}`,
@@ -388,6 +413,32 @@ router.post("/api/mal/link", async (req, res) => {
                 )
                 .run(id, targetMalID || 0);
             }
+
+            try {
+              const itemName = cleanMeta.title || providerTitle || String(id);
+              const mediaLabel = type === "Manga" ? "Manga" : "Anime";
+              const epCountStr =
+                finalEpisodes != null
+                  ? String(finalEpisodes)
+                  : finalChapters != null
+                    ? String(finalChapters)
+                    : null;
+              await global.mappingDb
+                .prepare(
+                  `INSERT OR REPLACE INTO unmapped_items (id, provider, media_type, name, image_url, type, episodes, status, last_fetched)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+                )
+                .run(
+                  String(id),
+                  cleanProv,
+                  mediaLabel,
+                  itemName,
+                  cleanMeta.image || null,
+                  cleanMeta.type || null,
+                  epCountStr,
+                  cleanMeta.status || null,
+                );
+            } catch (_) {}
           }
         } catch (mErr) {
           logger.error(`Error updating mappingDb on link: ${mErr.message}`);

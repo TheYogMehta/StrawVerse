@@ -31,13 +31,21 @@ const {
   getSourceById,
   FindMapping,
 } = require("../utils/Metadata");
-const { getKeyValue, queryOne, queryAll, run } = require("../utils/db");
+const {
+  getKeyValue,
+  setKeyValue,
+  queryOne,
+  queryAll,
+  run,
+} = require("../utils/db");
 const ImageCacheManager = require("../utils/ImageCacheManager");
 const { getHeaders } = require("../utils/proxyHeaders");
 const {
   resolveMalIdFromMapping,
   getLinkedProvidersForMalId,
   getBestProviderForMalId,
+  getBestProvidersForMalIds,
+  getBestProvidersForUids,
 } = require("../utils/mappingResolver");
 const {
   sanitizeFolderName,
@@ -555,7 +563,7 @@ async function enrichResultsWithWatchProgress(results, AnimeManga) {
           const lcPlaceholders = lcIds.map(() => "?").join(",");
           const epRows = await global.mappingDb
             .prepare(
-              `SELECT livechart_id, episode, date FROM next_episodes WHERE livechart_id IN (${lcPlaceholders}) AND date >= ? ORDER BY date ASC`,
+              `SELECT livechart_id, episode, date FROM next_episodes WHERE livechart_id IN (${lcPlaceholders}) AND CAST(date AS REAL) >= ? ORDER BY CAST(date AS REAL) ASC`,
             )
             .all(...lcIds, localYesterdayStart);
 
@@ -945,8 +953,70 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
   const isAnime = AnimeManga === "Anime";
   const table = isAnime ? "anime" : "manga";
 
-  let conditions = ["has_mapping = 1"];
+  let conditions = [];
+  if (filters?.mapped === "no") {
+    conditions.push("has_mapping = 0");
+  } else if (filters?.mapped === "yes") {
+    conditions.push("has_mapping = 1");
+  } else if (!String(filters?.catalogSource || "").startsWith("mapped:")) {
+    conditions.push("has_mapping = 1");
+  } else {
+    conditions.push("1 = 1");
+  }
   let params = [];
+
+  const catalogSource = String(filters?.catalogSource || "mal");
+  let tableColNames = [];
+  try {
+    if (global.mappingDb) {
+      tableColNames = global.mappingDb
+        .prepare(`PRAGMA table_info(${table})`)
+        .all()
+        .map((c) => c.name);
+    }
+  } catch (_) {}
+
+  if (catalogSource === "mal") {
+    conditions.push("malid IS NOT NULL");
+  } else if (catalogSource === "on:anilist") {
+    if (tableColNames.includes("anilist_id")) {
+      conditions.push("anilist_id IS NOT NULL");
+    } else {
+      conditions.push(
+        `EXISTS (SELECT 1 FROM anilist_map am WHERE am.media_type = ? AND am.malid = ${table}.malid)`,
+      );
+      params.push(isAnime ? "Anime" : "Manga");
+    }
+  } else if (catalogSource === "on:mangabaka") {
+    if (isAnime) {
+      conditions.push("1 = 0");
+    } else if (tableColNames.includes("mangabaka_id")) {
+      conditions.push("mangabaka_id IS NOT NULL");
+    } else {
+      conditions.push(
+        `EXISTS (SELECT 1 FROM mangabaka_map mb WHERE mb.malid = ${table}.malid)`,
+      );
+    }
+  } else if (catalogSource.startsWith("mapped:")) {
+    const extTable = catalogSource.slice(7).replace(/[^a-z0-9_]/gi, "");
+    let tableExists = false;
+    if (extTable && global.mappingDb) {
+      try {
+        tableExists = !!global.mappingDb
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?",
+          )
+          .get(extTable);
+      } catch (_) {}
+    }
+    if (tableExists) {
+      conditions.push(
+        `EXISTS (SELECT 1 FROM "${extTable}" p WHERE p.malid = ${table}.malid)`,
+      );
+    } else {
+      conditions.push("1 = 0");
+    }
+  }
 
   if (isAnime) {
     conditions.push(
@@ -1069,9 +1139,26 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
   }
 
   const whereClause = conditions.join(" AND ");
-  const orderClause = isAnime
-    ? "ORDER BY (CASE WHEN year IS NULL THEN 0 ELSE year END) DESC, (CASE season WHEN 'FALL' THEN 4 WHEN 'SUMMER' THEN 3 WHEN 'SPRING' THEN 2 WHEN 'WINTER' THEN 1 ELSE 0 END) DESC, malid DESC"
-    : "ORDER BY malid DESC";
+  const sortKey = String(filters?.sort || "").toLowerCase();
+  let orderClause;
+  if (sortKey === "score" || sortKey === "top_rated" || sortKey === "rating") {
+    orderClause =
+      "ORDER BY COALESCE(score, 0) DESC, COALESCE(popularity, 0) DESC, malid DESC";
+  } else if (
+    sortKey === "popularity" ||
+    sortKey === "most_popular" ||
+    sortKey === "most-viewed" ||
+    sortKey === "most-followed"
+  ) {
+    orderClause =
+      "ORDER BY COALESCE(popularity, 0) DESC, COALESCE(score, 0) DESC, malid DESC";
+  } else if (sortKey === "title-az" || sortKey === "name-az") {
+    orderClause = "ORDER BY title COLLATE NOCASE ASC";
+  } else {
+    orderClause = isAnime
+      ? "ORDER BY (CASE WHEN year IS NULL THEN 0 ELSE year END) DESC, (CASE season WHEN 'FALL' THEN 4 WHEN 'SUMMER' THEN 3 WHEN 'SPRING' THEN 2 WHEN 'WINTER' THEN 1 ELSE 0 END) DESC, malid DESC"
+      : "ORDER BY malid DESC";
+  }
 
   return { table, whereClause, orderClause, params };
 }
@@ -1095,10 +1182,14 @@ function buildUniqueProviderWhere(
   ];
   let params = [provider, `@%/${provider}`, `%/${provider}`, AnimeManga];
 
-  // Exclude any items that are already mapped in the provider's mapping table
+  // Exclude any items that are already mapped in the provider's mapping table (by ID/UUID or canonical title)
+  const metaTable = AnimeManga === "Manga" ? "manga" : "anime";
   if (provider === "pahe") {
     conditions.push(
-      "id NOT IN (SELECT id FROM pahe WHERE malid IS NOT NULL UNION SELECT uuid FROM pahe WHERE malid IS NOT NULL)",
+      `NOT EXISTS (SELECT 1 FROM pahe p WHERE p.malid IS NOT NULL AND (p.id = unmapped_items.id OR p.uuid = unmapped_items.id))`,
+    );
+    conditions.push(
+      `LOWER(TRIM(unmapped_items.name)) NOT IN (SELECT LOWER(TRIM(a.title)) FROM pahe p JOIN anime a ON a.malid = p.malid WHERE p.malid IS NOT NULL AND a.title IS NOT NULL)`,
     );
   } else if (global.mappingDb) {
     try {
@@ -1106,8 +1197,25 @@ function buildUniqueProviderWhere(
         .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?")
         .get(provider);
       if (tableCheck) {
+        const pCols = new Set(
+          (
+            global.mappingDb
+              .prepare(`PRAGMA table_info("${provider}")`)
+              .all() || []
+          ).map((c) => c.name),
+        );
+        const mappedConds = ["p.malid IS NOT NULL"];
+        if (pCols.has("uid")) mappedConds.push("p.uid IS NOT NULL");
+        if (pCols.has("anilist_id"))
+          mappedConds.push("p.anilist_id IS NOT NULL");
+        if (pCols.has("mangabaka_id"))
+          mappedConds.push("p.mangabaka_id IS NOT NULL");
+        const isMappedSql = `(${mappedConds.join(" OR ")})`;
         conditions.push(
-          `id NOT IN (SELECT id FROM "${provider}" WHERE malid IS NOT NULL)`,
+          `NOT EXISTS (SELECT 1 FROM "${provider}" p WHERE ${isMappedSql} AND p.id = unmapped_items.id)`,
+        );
+        conditions.push(
+          `LOWER(TRIM(unmapped_items.name)) NOT IN (SELECT LOWER(TRIM(m.title)) FROM "${provider}" p JOIN ${metaTable} m ON m.malid = p.malid WHERE p.malid IS NOT NULL AND m.title IS NOT NULL)`,
         );
       }
     } catch (_) {}
@@ -1167,7 +1275,7 @@ async function getLocalCatalogList(AnimeManga, filters = {}, keyword = "") {
       currentPage: page,
       hasNextPage: false,
       results: [],
-      site: "mal",
+      site: filters?.catalogSource || "mal",
       lastFetched: null,
     };
   }
@@ -1202,7 +1310,7 @@ async function getLocalCatalogList(AnimeManga, filters = {}, keyword = "") {
         const now = Math.floor(Date.now() / 1000);
         const epRows = await global.mappingDb
           .prepare(
-            `SELECT livechart_id, episode, date FROM next_episodes WHERE livechart_id IN (${placeholders}) AND date > ?`,
+            `SELECT livechart_id, episode, date FROM next_episodes WHERE livechart_id IN (${placeholders}) AND CAST(date AS REAL) > ?`,
           )
           .all(...lcIds, now);
         epRows?.forEach((ep) => {
@@ -1224,67 +1332,88 @@ async function getLocalCatalogList(AnimeManga, filters = {}, keyword = "") {
       : setting?.Mangaprovider || "weebcentral"
   ).toLowerCase();
 
-  const results = await Promise.all(
-    (pageRows || []).map(async (r) => {
-      let nextEpisodeIn = null;
-      if (r.livechart_id && nextEpMap.has(r.livechart_id)) {
-        const nextEp = nextEpMap.get(r.livechart_id);
-        const now = Math.floor(Date.now() / 1000);
-        const diff = nextEp.date - now;
-        const days = Math.ceil(diff / (24 * 3600));
-        const hours = Math.ceil(diff / 3600);
-        if (days > 0) {
-          nextEpisodeIn = `Ep ${nextEp.episode}: ${days} day${days > 1 ? "s" : ""}`;
-        } else if (hours > 0) {
-          nextEpisodeIn = `Ep ${nextEp.episode}: ${hours} hr${hours > 1 ? "s" : ""}`;
-        } else {
-          nextEpisodeIn = `Ep ${nextEp.episode}: soon`;
-        }
-      }
-
-      let resolvedProvider = null;
-      let resolvedId = null;
-
-      try {
-        const best = await getBestProviderForMalId(
-          r.malid,
-          AnimeManga,
-          preferred,
-        );
-        if (best) {
-          resolvedProvider = best.provider;
-          resolvedId = best.id;
-        }
-      } catch (_) {}
-
-      return {
-        id: resolvedId ? String(resolvedId) : String(r.malid),
-        malid: Number(r.malid),
-        MalID: Number(r.malid),
-        title: r.title,
-        image: r.image_url,
-        type: r.type,
-        episodes: r.episodes,
-        chapters: r.chapters,
-        volumes: r.volumes,
-        status: r.status,
-        season: r.season,
-        year: r.year,
-        genres: r.genres,
-        aired: r.year ? `${r.season ? r.season + " " : ""}${r.year}` : null,
-        nextEpisodeIn,
-        provider: resolvedProvider || preferred,
-        isMapped: !!resolvedProvider,
-      };
-    }),
+  const bestProviderMap = await getBestProvidersForMalIds(
+    (pageRows || []).map((r) => r.malid),
+    AnimeManga,
+    preferred,
   );
+  const bestUidProviderMap = await getBestProvidersForUids(
+    (pageRows || []).filter((r) => !r.malid && r.uid).map((r) => r.uid),
+    AnimeManga,
+    preferred,
+  );
+
+  const results = (pageRows || []).map((r) => {
+    let nextEpisodeIn = null;
+    if (r.livechart_id && nextEpMap.has(r.livechart_id)) {
+      const nextEp = nextEpMap.get(r.livechart_id);
+      const now = Math.floor(Date.now() / 1000);
+      const diff = nextEp.date - now;
+      const days = Math.ceil(diff / (24 * 3600));
+      const hours = Math.ceil(diff / 3600);
+      if (days > 0) {
+        nextEpisodeIn = `Ep ${nextEp.episode}: ${days} day${days > 1 ? "s" : ""}`;
+      } else if (hours > 0) {
+        nextEpisodeIn = `Ep ${nextEp.episode}: ${hours} hr${hours > 1 ? "s" : ""}`;
+      } else {
+        nextEpisodeIn = `Ep ${nextEp.episode}: soon`;
+      }
+    }
+
+    const numericMalId = r.malid ? Number(r.malid) : null;
+    const numericAlId = r.anilist_id ? Number(r.anilist_id) : null;
+    const numericMbId = r.mangabaka_id ? Number(r.mangabaka_id) : null;
+    const best =
+      (numericMalId ? bestProviderMap.get(numericMalId) : null) ||
+      (r.uid ? bestUidProviderMap.get(String(r.uid)) : null) ||
+      null;
+    const resolvedProvider = best ? best.provider : null;
+    const resolvedId = best ? best.id : null;
+
+    let fallbackId = numericMalId ? String(numericMalId) : String(r.uid || "");
+    let fallbackProvider = preferred;
+    if (!resolvedId && !numericMalId) {
+      if (
+        numericMbId &&
+        (filters?.catalogSource === "on:mangabaka" || !numericAlId)
+      ) {
+        fallbackId = String(numericMbId);
+        fallbackProvider = "mangabaka";
+      } else if (numericAlId) {
+        fallbackId = String(numericAlId);
+        fallbackProvider = "anilist";
+      }
+    }
+
+    return {
+      id: resolvedId ? String(resolvedId) : fallbackId,
+      malid: numericMalId,
+      MalID: numericMalId,
+      anilistId: numericAlId,
+      mangabakaId: numericMbId,
+      title: r.title,
+      image: r.image_url,
+      type: r.type,
+      episodes: r.episodes,
+      chapters: r.chapters,
+      volumes: r.volumes,
+      status: r.status,
+      season: r.season,
+      year: r.year,
+      genres: r.genres,
+      aired: r.year ? `${r.season ? r.season + " " : ""}${r.year}` : null,
+      nextEpisodeIn,
+      provider: resolvedProvider || fallbackProvider,
+      isMapped: !!resolvedProvider,
+    };
+  });
 
   let lastFetched = null;
   if (global.mappingDb) {
     try {
       const syncRow = await global.mappingDb
         .prepare(
-          "SELECT last_run FROM sync_history WHERE task_name = 'mapping_db_version' OR task_name = 'updateMALSeasons' ORDER BY last_run DESC LIMIT 1",
+          "SELECT last_run FROM sync_history WHERE task_name = 'updateMALSeasons' ORDER BY last_run DESC LIMIT 1",
         )
         .get();
       lastFetched = syncRow?.last_run || null;
@@ -1295,7 +1424,7 @@ async function getLocalCatalogList(AnimeManga, filters = {}, keyword = "") {
     currentPage: page,
     hasNextPage,
     results,
-    site: "mal",
+    site: filters?.catalogSource || "mal",
     lastFetched,
     malLoggedIn: !!global.MalLoggedIn,
   };
@@ -1311,6 +1440,140 @@ async function getUniqueProviderList(
   const page = Math.max(1, parseInt(filters?.page || 1, 10));
   const limit = 24;
   const offset = (page - 1) * limit;
+
+  if (rawProvider === "unique:anilist" || rawProvider === "unique_anilist") {
+    try {
+      const mediaType = AnimeManga === "Manga" ? "MANGA" : "ANIME";
+      const variables = {
+        page,
+        perPage: limit,
+        type: mediaType,
+      };
+      if (keyword && keyword.trim()) {
+        variables.search = keyword.trim();
+        variables.sort = ["SEARCH_MATCH"];
+      } else {
+        variables.sort = ["TRENDING_DESC", "POPULARITY_DESC"];
+      }
+      if (filters?.genre && filters.genre !== "all") {
+        variables.genre = filters.genre;
+      }
+      const gqlRes = await axios.post(
+        "https://graphql.anilist.co",
+        {
+          query: `query ($page: Int, $perPage: Int, $type: MediaType, $search: String, $genre: String, $sort: [MediaSort]) {
+            Page(page: $page, perPage: $perPage) {
+              pageInfo { hasNextPage }
+              media(type: $type, search: $search, genre: $genre, sort: $sort) {
+                id
+                idMal
+                title { english romaji native }
+                coverImage { large medium }
+                episodes
+                chapters
+                status
+                format
+                genres
+              }
+            }
+          }`,
+          variables,
+        },
+        { timeout: 12000 },
+      );
+      const pageData = gqlRes.data?.data?.Page;
+      const results = (pageData?.media || []).map((m) => ({
+        id: String(m.id),
+        malid: m.idMal || null,
+        anilistId: m.id,
+        title:
+          m.title?.english ||
+          m.title?.romaji ||
+          m.title?.native ||
+          `AniList ${m.id}`,
+        image: m.coverImage?.large || m.coverImage?.medium || null,
+        totalEpisodes: m.episodes || null,
+        totalChapters: m.chapters || null,
+        status: m.status || null,
+        type: m.format || AnimeManga,
+        genres: Array.isArray(m.genres) ? m.genres.join(", ") : "",
+        provider: "anilist",
+      }));
+      return {
+        currentPage: page,
+        hasNextPage: Boolean(pageData?.pageInfo?.hasNextPage),
+        results,
+        site: "AniList",
+        lastFetched: null,
+      };
+    } catch (err) {
+      logger.error(`[AniList Catalog] Error: ${err.message}`);
+      return {
+        currentPage: page,
+        hasNextPage: false,
+        results: [],
+        site: "AniList",
+        lastFetched: null,
+      };
+    }
+  }
+
+  if (
+    rawProvider === "unique:mangabaka" ||
+    rawProvider === "unique_mangabaka"
+  ) {
+    if (AnimeManga !== "Manga") {
+      return {
+        currentPage: page,
+        hasNextPage: false,
+        results: [],
+        site: "MangaBaka",
+        lastFetched: null,
+      };
+    }
+    try {
+      const mbRes = await axios.get(
+        "https://api.mangabaka.org/v1/series/search",
+        {
+          params: {
+            q: keyword && keyword.trim() ? keyword.trim() : "a",
+            page,
+            limit,
+          },
+          timeout: 12000,
+        },
+      );
+      const rows = Array.isArray(mbRes.data?.data) ? mbRes.data.data : [];
+      const results = rows.map((m) => ({
+        id: String(m.id),
+        malid: m.source?.my_anime_list?.id || null,
+        anilistId: m.source?.anilist?.id || null,
+        mangabakaId: m.id,
+        title: m.title || m.romanized_title || `MangaBaka ${m.id}`,
+        image: m.cover?.raw?.url || null,
+        totalChapters: m.total_chapters || null,
+        status: m.status || null,
+        type: m.type || "Manga",
+        provider: "mangabaka",
+      }));
+      return {
+        currentPage: page,
+        hasNextPage: Boolean(mbRes.data?.pagination?.next),
+        results,
+        site: "MangaBaka",
+        lastFetched: null,
+      };
+    } catch (err) {
+      logger.error(`[MangaBaka Catalog] Error: ${err.message}`);
+      return {
+        currentPage: page,
+        hasNextPage: false,
+        results: [],
+        site: "MangaBaka",
+        lastFetched: null,
+      };
+    }
+  }
 
   if (!global.mappingDb) {
     return {
@@ -1344,7 +1607,7 @@ async function getUniqueProviderList(
   try {
     rows = await global.mappingDb
       .prepare(
-        `SELECT * FROM unmapped_items WHERE ${whereClause} ORDER BY name ASC LIMIT ? OFFSET ?`,
+        `SELECT * FROM unmapped_items WHERE ${whereClause} GROUP BY LOWER(TRIM(name)) ORDER BY name ASC LIMIT ? OFFSET ?`,
       )
       .all(...params, limit + 1, offset);
   } catch (err) {
@@ -1534,6 +1797,26 @@ router.get("/api/providers/metadata", async (_, res) => {
       }
     }
 
+    const hasMappedResults = (cleanName) => {
+      if (!global.mappingDb) return false;
+      try {
+        const tbl = global.mappingDb
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?",
+          )
+          .get(cleanName);
+        if (!tbl) return false;
+        const row = global.mappingDb
+          .prepare(
+            `SELECT 1 FROM "${cleanName}" WHERE malid IS NOT NULL LIMIT 1`,
+          )
+          .get();
+        return !!row;
+      } catch (_) {
+        return false;
+      }
+    };
+
     const hasUnmappedResults = (cleanName, mediaType) => {
       if (!global.mappingDb) return false;
       try {
@@ -1552,28 +1835,36 @@ router.get("/api/providers/metadata", async (_, res) => {
       }
     };
 
-    // 2. Only include installed Anime extensions that have unmapped results
+    // 2. Include installed Anime extensions that have mapped or unmapped results in mapping.db
     for (const [cleanName, info] of installedAnime.entries()) {
       if (cleanName === "anineko") continue;
-      if (hasUnmappedResults(cleanName, "Anime")) {
+      const has_mapped = hasMappedResults(cleanName);
+      const has_unmapped = hasUnmappedResults(cleanName, "Anime");
+      if (has_mapped || has_unmapped) {
         providerMap.set(`Anime:${cleanName}`, {
           table_name: cleanName,
           media_type: "Anime",
           primary_key_field: "id",
           display_name: info.displayName,
+          has_mapped,
+          has_unmapped,
           last_fetched: null,
         });
       }
     }
 
-    // 3. Only include installed Manga extensions that have unmapped results
+    // 3. Include installed Manga extensions that have mapped or unmapped results in mapping.db
     for (const [cleanName, info] of installedManga.entries()) {
-      if (hasUnmappedResults(cleanName, "Manga")) {
+      const has_mapped = hasMappedResults(cleanName);
+      const has_unmapped = hasUnmappedResults(cleanName, "Manga");
+      if (has_mapped || has_unmapped) {
         providerMap.set(`Manga:${cleanName}`, {
           table_name: cleanName,
           media_type: "Manga",
           primary_key_field: "id",
           display_name: info.displayName,
+          has_mapped,
+          has_unmapped,
           last_fetched: null,
         });
       }
@@ -1648,15 +1939,69 @@ router.post(
             filters,
             searchKeyword,
           );
-        } else if (provider === "mal") {
-          data = await getLocalCatalogList("Anime", filters, searchKeyword);
+        } else if (provider.startsWith("ext:")) {
+          const extName = provider.slice(4);
+          if (filters?.mapped === "no") {
+            data = await getUniqueProviderList(
+              "Anime",
+              `unique:${extName}`,
+              filters,
+              searchKeyword,
+            );
+          } else if (filters?.mapped === "yes") {
+            data = await getLocalCatalogList(
+              "Anime",
+              { ...filters, catalogSource: `mapped:${extName}` },
+              searchKeyword,
+            );
+          } else {
+            const mappedData = await getLocalCatalogList(
+              "Anime",
+              { ...filters, catalogSource: `mapped:${extName}` },
+              searchKeyword,
+            );
+            const unmappedData = await getUniqueProviderList(
+              "Anime",
+              `unique:${extName}`,
+              filters,
+              searchKeyword,
+            );
+            data = {
+              currentPage: mappedData.currentPage,
+              hasNextPage: Boolean(
+                mappedData.hasNextPage || unmappedData.hasNextPage,
+              ),
+              results: [
+                ...(mappedData.results || []),
+                ...(unmappedData.results || []),
+              ],
+              site: provider,
+              lastFetched:
+                mappedData.lastFetched || unmappedData.lastFetched || null,
+              malLoggedIn: mappedData.malLoggedIn,
+            };
+          }
+        } else if (
+          provider === "mal" ||
+          provider.startsWith("on:") ||
+          provider.startsWith("mapped:")
+        ) {
+          data = await getLocalCatalogList(
+            "Anime",
+            { ...filters, catalogSource: provider },
+            searchKeyword,
+          );
         } else if (provider === "search") {
           if (global.mappingDb) {
             data = await getLocalCatalogList("Anime", filters, searchKeyword);
           } else {
             const pObj = await getProviderOrThrow("Anime");
             data = await animesearch(pObj, searchKeyword, filters);
-            data = { ...data, site: config?.Animeprovider };
+            data = {
+              ...data,
+              site: config?.Animeprovider,
+              providerFilters: pObj?.provider?.filters || null,
+            };
           }
         } else {
           const activeProvName =
@@ -1682,7 +2027,11 @@ router.post(
               }
             }
           }
-          data = { ...data, site: siteName };
+          data = {
+            ...data,
+            site: siteName,
+            providerFilters: pObj?.provider?.filters || null,
+          };
         }
       } else if (AnimeManga === "Manga") {
         if (provider === "local") {
@@ -1704,8 +2053,58 @@ router.post(
             filters,
             searchKeyword,
           );
-        } else if (provider === "mal") {
-          data = await getLocalCatalogList("Manga", filters, searchKeyword);
+        } else if (provider.startsWith("ext:")) {
+          const extName = provider.slice(4);
+          if (filters?.mapped === "no") {
+            data = await getUniqueProviderList(
+              "Manga",
+              `unique:${extName}`,
+              filters,
+              searchKeyword,
+            );
+          } else if (filters?.mapped === "yes") {
+            data = await getLocalCatalogList(
+              "Manga",
+              { ...filters, catalogSource: `mapped:${extName}` },
+              searchKeyword,
+            );
+          } else {
+            const mappedData = await getLocalCatalogList(
+              "Manga",
+              { ...filters, catalogSource: `mapped:${extName}` },
+              searchKeyword,
+            );
+            const unmappedData = await getUniqueProviderList(
+              "Manga",
+              `unique:${extName}`,
+              filters,
+              searchKeyword,
+            );
+            data = {
+              currentPage: mappedData.currentPage,
+              hasNextPage: Boolean(
+                mappedData.hasNextPage || unmappedData.hasNextPage,
+              ),
+              results: [
+                ...(mappedData.results || []),
+                ...(unmappedData.results || []),
+              ],
+              site: provider,
+              lastFetched:
+                mappedData.lastFetched || unmappedData.lastFetched || null,
+              malLoggedIn: mappedData.malLoggedIn,
+            };
+          }
+        } else if (
+          provider === "mal" ||
+          provider.startsWith("on:") ||
+          provider.startsWith("mapped:")
+        ) {
+          data = await getLocalCatalogList(
+            "Manga",
+            { ...filters, catalogSource: provider },
+            searchKeyword,
+          );
         } else if (provider === "search") {
           if (global.mappingDb) {
             data = await getLocalCatalogList("Manga", filters, searchKeyword);
@@ -1717,7 +2116,11 @@ router.post(
               filters?.page,
               filters,
             );
-            data = { ...data, site: config?.Mangaprovider };
+            data = {
+              ...data,
+              site: config?.Mangaprovider,
+              providerFilters: pObj?.provider?.filters || null,
+            };
           }
         } else {
           const activeProvName =
@@ -1748,7 +2151,11 @@ router.post(
               }
             }
           }
-          data = { ...data, site: siteName };
+          data = {
+            ...data,
+            site: siteName,
+            providerFilters: pObj?.provider?.filters || null,
+          };
         }
       } else if (AnimeManga === "Movies") {
         if (provider === "local") {
@@ -1922,6 +2329,98 @@ router.post(
   },
 );
 
+router.get("/api/discover-filters/:type", async (req, res) => {
+  try {
+    const type = req.params.type === "Manga" ? "Manga" : "Anime";
+    const config = await settingfetch();
+    const rawSite =
+      config?.[`${type}provider`] || (await reconcileActiveProvider(type));
+    const cleanSite = String(rawSite || "")
+      .toLowerCase()
+      .trim()
+      .split("/")
+      .pop();
+    if (!cleanSite) {
+      return res.json({ site: null, filters: {} });
+    }
+    const saved = await getKeyValue(
+      "Settings",
+      `discover_filters_${type}_${cleanSite}`,
+    );
+    res.json({
+      site: cleanSite,
+      filters: saved && typeof saved === "object" ? saved : {},
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message, filters: {} });
+  }
+});
+
+router.post("/api/discover-filters/:type", async (req, res) => {
+  try {
+    const type = req.params.type === "Manga" ? "Manga" : "Anime";
+    const config = await settingfetch();
+    const rawSite =
+      req.body?.site ||
+      config?.[`${type}provider`] ||
+      (await reconcileActiveProvider(type));
+    const cleanSite = String(rawSite || "")
+      .toLowerCase()
+      .trim()
+      .split("/")
+      .pop();
+    if (!cleanSite) {
+      return res.json({ success: false, filters: {} });
+    }
+    const filters =
+      req.body?.filters && typeof req.body.filters === "object"
+        ? req.body.filters
+        : {};
+    await setKeyValue(
+      "Settings",
+      `discover_filters_${type}_${cleanSite}`,
+      filters,
+    );
+    res.json({ success: true, site: cleanSite, filters });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get("/api/catalog-filters/:type", async (req, res) => {
+  try {
+    const type = req.params.type === "Manga" ? "Manga" : "Anime";
+    const saved = await getKeyValue("Settings", `catalog_filters_${type}`);
+    res.json({
+      source: saved?.source || "mal",
+      filters:
+        saved?.filters && typeof saved.filters === "object"
+          ? saved.filters
+          : {},
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message, source: "mal", filters: {} });
+  }
+});
+
+router.post("/api/catalog-filters/:type", async (req, res) => {
+  try {
+    const type = req.params.type === "Manga" ? "Manga" : "Anime";
+    const source = String(req.body?.source || "mal");
+    const filters =
+      req.body?.filters && typeof req.body.filters === "object"
+        ? req.body.filters
+        : {};
+    await setKeyValue("Settings", `catalog_filters_${type}`, {
+      source,
+      filters,
+    });
+    res.json({ success: true, source, filters });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.post(
   [
     "/api/count/:AnimeManga/:provider",
@@ -1960,7 +2459,49 @@ router.post(
 
     try {
       let count = 0;
-      if (provider.startsWith("unique:") || provider.startsWith("unique_")) {
+      if (
+        provider === "unique:anilist" ||
+        provider === "unique_anilist" ||
+        provider === "unique:mangabaka" ||
+        provider === "unique_mangabaka"
+      ) {
+        return res.json({ count: null });
+      } else if (provider.startsWith("ext:")) {
+        const extName = provider.slice(4);
+        let mappedCount = 0;
+        let unmappedCount = 0;
+        if (filters?.mapped !== "no") {
+          const { table, whereClause, params } = await buildLocalCatalogWhere(
+            AnimeManga,
+            { ...filters, catalogSource: `mapped:${extName}` },
+            searchKeyword,
+          );
+          const row = await global.mappingDb
+            .prepare(
+              `SELECT COUNT(*) as count FROM ${table} WHERE ${whereClause}`,
+            )
+            .get(...params);
+          mappedCount = row?.count || 0;
+        }
+        if (filters?.mapped !== "yes") {
+          const { whereClause, params } = buildUniqueProviderWhere(
+            AnimeManga,
+            `unique:${extName}`,
+            filters,
+            searchKeyword,
+          );
+          const row = await global.mappingDb
+            .prepare(
+              `SELECT COUNT(DISTINCT LOWER(TRIM(name))) as count FROM unmapped_items WHERE ${whereClause}`,
+            )
+            .get(...params);
+          unmappedCount = row?.count || 0;
+        }
+        count = mappedCount + unmappedCount;
+      } else if (
+        provider.startsWith("unique:") ||
+        provider.startsWith("unique_")
+      ) {
         const { whereClause, params } = buildUniqueProviderWhere(
           AnimeManga,
           provider,
@@ -1969,14 +2510,14 @@ router.post(
         );
         const row = await global.mappingDb
           .prepare(
-            `SELECT COUNT(*) as count FROM unmapped_items WHERE ${whereClause}`,
+            `SELECT COUNT(DISTINCT LOWER(TRIM(name))) as count FROM unmapped_items WHERE ${whereClause}`,
           )
           .get(...params);
         count = row?.count || 0;
       } else {
         const { table, whereClause, params } = await buildLocalCatalogWhere(
           AnimeManga,
-          filters,
+          { ...filters, catalogSource: provider },
           searchKeyword,
         );
         const row = await global.mappingDb
@@ -2016,9 +2557,9 @@ router.get("/api/schedule/weekly", async (_, res) => {
         SELECT ne.livechart_id, ne.episode, ne.date, ne.title, COALESCE(a.image_url, ne.image, '/images/image-404.png') AS image, ne.image AS scraper_image, a.malid
         FROM next_episodes ne
         LEFT JOIN anime a ON ne.livechart_id = a.livechart_id
-        WHERE ne.date >= ? AND ne.date <= ?
-        GROUP BY ne.livechart_id, DATE(ne.date, 'unixepoch')
-        ORDER BY ne.date ASC
+        WHERE CAST(ne.date AS REAL) >= ? AND CAST(ne.date AS REAL) <= ?
+        GROUP BY ne.livechart_id, DATE(CAST(ne.date AS REAL), 'unixepoch')
+        ORDER BY CAST(ne.date AS REAL) ASC
       `,
       )
       .all(yesterdayStart, limitEnd);
@@ -3362,8 +3903,8 @@ router.post(
                     .prepare(
                       `
                     SELECT episode, date FROM next_episodes 
-                    WHERE livechart_id = ? AND date <= ? 
-                    ORDER BY date DESC LIMIT 1
+                    WHERE livechart_id = ? AND CAST(date AS REAL) <= ? 
+                    ORDER BY CAST(date AS REAL) DESC LIMIT 1
                   `,
                     )
                     .get(livechartId, now);
@@ -3372,8 +3913,8 @@ router.post(
                     .prepare(
                       `
                     SELECT episode, date FROM next_episodes 
-                    WHERE livechart_id = ? AND date > ? 
-                    ORDER BY date ASC LIMIT 1
+                    WHERE livechart_id = ? AND CAST(date AS REAL) > ? 
+                    ORDER BY CAST(date AS REAL) ASC LIMIT 1
                   `,
                     )
                     .get(livechartId, now);
@@ -3428,45 +3969,47 @@ router.post(
                   : clean;
               const reportTitle = (data.title || data.name || "").trim();
 
-              if (reportTitle && reportTitle.toLowerCase() !== "unknown") {
-                global.mappingDb
+              const isLocalProv =
+                data.isLocal === true ||
+                clean === "local" ||
+                clean === "local source" ||
+                targetProvider === "local" ||
+                targetProvider === "local source" ||
+                String(id).includes("/Season ");
+
+              if (
+                !isLocalProv &&
+                targetProvider &&
+                reportTitle &&
+                reportTitle.toLowerCase() !== "unknown"
+              ) {
+                const existingUnmapped = global.mappingDb
                   .prepare(
-                    `INSERT OR REPLACE INTO unmapped_items (
-                      id, provider, media_type, name, image_url, type, episodes, status, season, year, last_fetched
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+                    "SELECT 1 FROM unmapped_items WHERE (provider = ? OR provider = ? OR provider LIKE ?) AND (id = ? OR LOWER(TRIM(name)) = LOWER(TRIM(?))) LIMIT 1",
                   )
-                  .run(
-                    String(id),
+                  .get(
                     targetProvider,
-                    AnimeManga,
+                    clean,
+                    `%/${clean}`,
+                    String(id),
                     reportTitle,
-                    data.image_url || data.image || null,
-                    data.type || (AnimeManga === "Anime" ? "TV" : "Manga"),
-                    cleanEpCount(data.episodes) ||
-                      cleanEpCount(data.chapters) ||
-                      (data.totalEpisodes
-                        ? String(data.totalEpisodes)
-                        : null) ||
-                      (data.totalChapters ? String(data.totalChapters) : null),
-                    data.status || "Unknown",
-                    data.season || null,
-                    data.year ? parseInt(data.year, 10) : null,
                   );
 
-                const axiosClient = global.axios || require("axios");
-                axiosClient
-                  .post(
-                    "https://strawverse.theyogmehta.online/api/unmapped/report",
-                    {
-                      id: String(id),
-                      provider: targetProvider,
-                      media_type: AnimeManga,
-                      name: reportTitle,
-                      image_url: data.image_url || data.image || null,
-                      type:
-                        data.type || (AnimeManga === "Anime" ? "TV" : "Manga"),
-                      episodes:
-                        cleanEpCount(data.episodes) ||
+                if (!existingUnmapped) {
+                  global.mappingDb
+                    .prepare(
+                      `INSERT OR REPLACE INTO unmapped_items (
+                        id, provider, media_type, name, image_url, type, episodes, status, season, year, last_fetched
+                      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+                    )
+                    .run(
+                      String(id),
+                      targetProvider,
+                      AnimeManga,
+                      reportTitle,
+                      data.image_url || data.image || null,
+                      data.type || (AnimeManga === "Anime" ? "TV" : "Manga"),
+                      cleanEpCount(data.episodes) ||
                         cleanEpCount(data.chapters) ||
                         (data.totalEpisodes
                           ? String(data.totalEpisodes)
@@ -3474,13 +4017,41 @@ router.post(
                         (data.totalChapters
                           ? String(data.totalChapters)
                           : null),
-                      status: data.status || "Unknown",
-                      season: data.season || null,
-                      year: data.year ? parseInt(data.year, 10) : null,
-                    },
-                    { timeout: 5000 },
-                  )
-                  .catch(() => {});
+                      data.status || "Unknown",
+                      data.season || null,
+                      data.year ? parseInt(data.year, 10) : null,
+                    );
+
+                  const axiosClient = global.axios || require("axios");
+                  axiosClient
+                    .post(
+                      "https://strawverse.theyogmehta.online/api/unmapped/report",
+                      {
+                        id: String(id),
+                        provider: targetProvider,
+                        media_type: AnimeManga,
+                        name: reportTitle,
+                        image_url: data.image_url || data.image || null,
+                        type:
+                          data.type ||
+                          (AnimeManga === "Anime" ? "TV" : "Manga"),
+                        episodes:
+                          cleanEpCount(data.episodes) ||
+                          cleanEpCount(data.chapters) ||
+                          (data.totalEpisodes
+                            ? String(data.totalEpisodes)
+                            : null) ||
+                          (data.totalChapters
+                            ? String(data.totalChapters)
+                            : null),
+                        status: data.status || "Unknown",
+                        season: data.season || null,
+                        year: data.year ? parseInt(data.year, 10) : null,
+                      },
+                      { timeout: 5000 },
+                    )
+                    .catch(() => {});
+                }
               }
             } catch (_) {}
           }
@@ -3520,6 +4091,66 @@ router.post(
           );
         }
       }
+
+      try {
+        let trackerRow = null;
+        if (AnimeManga === "Anime") {
+          trackerRow = await global.db
+            .prepare("SELECT AnilistID FROM Anime WHERE id = ? LIMIT 1")
+            .get(data.id || id);
+        } else if (AnimeManga === "Manga") {
+          trackerRow = await global.db
+            .prepare(
+              "SELECT AnilistID, MangaBakaID FROM Manga WHERE id = ? LIMIT 1",
+            )
+            .get(data.id || id);
+        }
+        if (trackerRow?.AnilistID) data.anilistId = trackerRow.AnilistID;
+        if (trackerRow?.MangaBakaID) data.mangabakaId = trackerRow.MangaBakaID;
+
+        if (data.malid && AnimeManga !== "Movies") {
+          if (!data.anilistId) {
+            try {
+              const alTable =
+                AnimeManga === "Manga" ? "AniListManga" : "AniListAnime";
+              const alLocal = await global.db
+                .prepare(`SELECT id FROM ${alTable} WHERE malid = ? LIMIT 1`)
+                .get(parseInt(data.malid, 10));
+              if (alLocal?.id) data.anilistId = String(alLocal.id);
+            } catch (_) {}
+          }
+          if (!data.anilistId && global.mappingDb) {
+            try {
+              const alMap = global.mappingDb
+                .prepare(
+                  "SELECT anilist_id FROM anilist_map WHERE media_type = ? AND malid = ? LIMIT 1",
+                )
+                .get(AnimeManga, parseInt(data.malid, 10));
+              if (alMap?.anilist_id) data.anilistId = String(alMap.anilist_id);
+            } catch (_) {}
+          }
+          if (AnimeManga === "Manga" && !data.mangabakaId) {
+            try {
+              const mbLocal = await global.db
+                .prepare("SELECT id FROM MangaBakaList WHERE malid = ? LIMIT 1")
+                .get(parseInt(data.malid, 10));
+              if (mbLocal?.id) data.mangabakaId = String(mbLocal.id);
+            } catch (_) {}
+          }
+          if (AnimeManga === "Manga" && !data.mangabakaId && global.mappingDb) {
+            try {
+              const mbMap = global.mappingDb
+                .prepare(
+                  "SELECT mangabaka_id FROM mangabaka_map WHERE malid = ? LIMIT 1",
+                )
+                .get(parseInt(data.malid, 10));
+              if (mbMap?.mangabaka_id) {
+                data.mangabakaId = String(mbMap.mangabaka_id);
+              }
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
 
       try {
         let tagRow = null;
@@ -4234,10 +4865,14 @@ async function getAllowedMediaBases() {
 
   try {
     const config = await settingfetch();
+    const extraSources = await require("../utils/Metadata")
+      .getLibraryFolderSources()
+      .catch(() => []);
     for (const loc of [
       config?.CustomDownloadLocationAnime,
       config?.CustomDownloadLocationManga,
       config?.CustomDownloadLocationMovies,
+      ...extraSources.map((s) => s.path),
     ]) {
       if (loc && typeof loc === "string") {
         allowedBases.add(path.resolve(loc));
@@ -4487,6 +5122,18 @@ router.get("/api/image", async (req, res) => {
     }
 
     try {
+      const libPath = ImageCacheManager.getLibraryImagePath(decodedUrl);
+      if (libPath) {
+        let contentType = "image/jpeg";
+        if (libPath.endsWith(".png")) contentType = "image/png";
+        else if (libPath.endsWith(".gif")) contentType = "image/gif";
+        else if (libPath.endsWith(".webp")) contentType = "image/webp";
+
+        res.setHeader("Content-Type", contentType);
+        res.setHeader("Cache-Control", "public, max-age=86400");
+        return res.sendFile(libPath, { dotfiles: "allow" });
+      }
+
       const cached = queryOne("SELECT filename FROM ImageCache WHERE url = ?", [
         decodedUrl,
       ]);
@@ -5002,7 +5649,7 @@ router.get(
           const resp = await global.axios.get(url, {
             headers: reqHeaders,
             responseType: "arraybuffer",
-            timeout: 10000,
+            timeout: 25000,
           });
           data = resp.data;
           headers = resp.headers;

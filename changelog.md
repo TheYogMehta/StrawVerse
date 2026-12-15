@@ -1,5 +1,30 @@
 # Changelog
 
+# [13.0.0] - 2026-12-15
+
+### Multi-Tracker Sync & Linking (MyAnimeList, AniList, MangaBaka)
+
+- **AniList & MangaBaka Support:** Connect your **AniList** and **MangaBaka** accounts alongside **MyAnimeList** to sync your watch/read progress, status, and library entries automatically.
+- **Sync All Trackers (`MAL ↔ AniList ↔ MangaBaka`):** Added one-click cross-syncing so all your connected trackers stay in sync with each other.
+- **In-Player Tracker Prompt:** When you start watching an anime that isn't in your connected tracker list yet, a prompt now appears directly inside the **Desktop MPV** and **Android** video players asking if you'd like to add it to **Watching** (with keyboard `Y`/`N` support on Desktop).
+- **Faster Tracker Search & Linking:** Searching to link a MAL, AniList, or MangaBaka title is now instant without freezing the app, and MangaBaka search now falls back online if a title isn't found locally.
+- **Android Login Fixes:** Fixed MyAnimeList OAuth login URL errors on Android after logging out or on expired sessions, and ensured AniList and MangaBaka logins redirect cleanly back into the app.
+
+### Anime Relations, Watch Order & Manga ↔ Anime Mapping
+
+- **Related Anime & Watch Order:** Info pages now show related anime (sequels, prequels, side stories) and recommended watch order with your watched progress highlighted.
+- **Manga ↔ Anime Adaptation Linking:** Link any manga to its anime adaptation (and vice versa) directly from the Info page so you can jump between reading and watching seamlessly.
+
+### Discover, Cloud Sync, Media Server & Fixes
+
+- **Discover & Filter Improvements:** Improved filtering and cleaner Discover UI—providers without custom filters no longer show an empty Filters button.
+- **Media Server Volumes (Jellyfin-style Libraries):** Add and manage multiple local storage folders/volumes for your Anime, Manga, and Movies & Series libraries in Settings.
+- **Cloud Sync (Watch Time & Extensions):** Watch time and installed extensions now sync across all your devices alongside your library and history.
+- **Persistent Library Covers:** Saved library cover images are now stored separately so they aren't lost when the temporary image cache clears.
+- **Mapping & Auto-Healing Improvements:** Faster mapping updates and automatic healing when AnimePahe rotates title URLs in Discover or on playback.
+- **App-Only Access Security:** Locked down the built-in server so it is only accessible from within the StrawVerse app itself (a dedicated standalone server release will arrive in a future update).
+- **Discord Rich Presence, Streaming & Extension Fixes:** Fixed Discord Rich Presence issues, restored Comix chapter/page loading, improved AnimePahe stream reliability on slow CDNs, and removed the legacy web video player.
+
 # [12.2.0] - 2026-12-08
 
 ### Performance & App Size Optimizations (Android & Desktop)

@@ -102,11 +102,19 @@ function createStubScrapperWindow(steps) {
 
 test("shouldRevealScrapperWindow waits for grace period and only reveals on active challenges", () => {
   assert.strictEqual(
-    shouldRevealScrapperWindow({ iteration: 0, isChallenge: false, isHttpBlocked: false }),
+    shouldRevealScrapperWindow({
+      iteration: 0,
+      isChallenge: false,
+      isHttpBlocked: false,
+    }),
     false,
   );
   assert.strictEqual(
-    shouldRevealScrapperWindow({ iteration: 0, isChallenge: true, isHttpBlocked: false }),
+    shouldRevealScrapperWindow({
+      iteration: 0,
+      isChallenge: true,
+      isHttpBlocked: false,
+    }),
     false,
   );
   assert.strictEqual(
@@ -151,7 +159,10 @@ test("cloudflarebypass(url, true) keeps ScrapperWindow hidden when destination l
     global.LastScrapperResponseCode = prevCode;
   });
 
-  await global.cloudflarebypass("https://embed.example-test.invalid/embed/movie/123", true);
+  await global.cloudflarebypass(
+    "https://embed.example-test.invalid/embed/movie/123",
+    true,
+  );
 
   assert.strictEqual(stub.counts.showCount, 0);
   assert.strictEqual(stub.counts.hideCount, 0);
@@ -170,7 +181,14 @@ test("cloudflarebypass(url, true) reveals ScrapperWindow once if challenge persi
     status: 200,
     title: "Player",
     html: `<html><body><div id="player">${"x".repeat(600)}</div></body></html>`,
-    cookies: [{ name: "cf_clearance", domain: ".example-challenge.invalid", value: "ok", path: "/" }],
+    cookies: [
+      {
+        name: "cf_clearance",
+        domain: ".example-challenge.invalid",
+        value: "ok",
+        path: "/",
+      },
+    ],
   };
   const stub = createStubScrapperWindow([
     challengeStep,
@@ -186,8 +204,63 @@ test("cloudflarebypass(url, true) reveals ScrapperWindow once if challenge persi
     global.LastScrapperResponseCode = prevCode;
   });
 
-  await global.cloudflarebypass("https://embed.example-challenge.invalid/embed/movie/456", true);
+  await global.cloudflarebypass(
+    "https://embed.example-challenge.invalid/embed/movie/456",
+    true,
+  );
 
   assert.strictEqual(stub.counts.showCount, 1);
   assert.strictEqual(stub.counts.hideCount, 1);
+});
+
+test("cloudflarebypass(url, true) hides window and returns without 3s settle delay on JSON responses", async (t) => {
+  const prevWin = global.ScrapperWindow;
+  const prevCode = global.LastScrapperResponseCode;
+  const challengeStep = {
+    status: 403,
+    title: "Just a moment...",
+    html: "<html><body>Checking your browser before accessing</body></html>",
+    cookies: [],
+  };
+  const jsonSolvedStep = {
+    status: 200,
+    // Chromium JSON viewer has no <title>, so BrowserWindow keeps the verification title
+    title: "StrawVerse - Verification",
+    html: `<html><head></head><body><pre>{"total":6582,"data":[{"id":1}]}</pre></body></html>`,
+    cookies: [
+      {
+        name: "cf_clearance",
+        domain: ".example-json.invalid",
+        value: "ok",
+        path: "/",
+      },
+    ],
+  };
+  const stub = createStubScrapperWindow([
+    challengeStep,
+    challengeStep,
+    challengeStep,
+    challengeStep,
+    jsonSolvedStep,
+  ]);
+  global.ScrapperWindow = stub;
+  t.after(() => {
+    global.ScrapperWindow = prevWin;
+    global.LastScrapperResponseCode = prevCode;
+  });
+
+  const start = Date.now();
+  await global.cloudflarebypass(
+    "https://example-json.invalid/api?m=airing&page=1",
+    true,
+  );
+  const elapsedMs = Date.now() - start;
+
+  assert.strictEqual(stub.counts.showCount, 1);
+  assert.strictEqual(stub.counts.hideCount, 1);
+  // 4 challenge iterations (~4000ms) + 0ms settle (must NOT hit the 3000ms settle timeout)
+  assert.ok(
+    elapsedMs < 5500,
+    `Expected <5500ms without 3s settle stall, got ${elapsedMs}ms`,
+  );
 });

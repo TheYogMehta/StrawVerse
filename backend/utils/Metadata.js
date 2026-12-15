@@ -111,7 +111,7 @@ async function MetadataAdd(type, valuesToAdd) {
           );
           if (match) {
             const buffer = Buffer.from(match[2], "base64");
-            await ImageCacheManager.cacheImage(Imageurl, buffer);
+            await ImageCacheManager.saveLibraryImage(Imageurl, buffer);
           }
         } catch (e) {
           logger.error(`Failed to cache data URI in MetadataAdd: ${e.message}`);
@@ -126,7 +126,7 @@ async function MetadataAdd(type, valuesToAdd) {
             responseType: "arraybuffer",
           });
 
-          await ImageCacheManager.cacheImage(
+          await ImageCacheManager.saveLibraryImage(
             Imageurl,
             Buffer.from(response.data),
           );
@@ -147,7 +147,7 @@ async function MetadataAdd(type, valuesToAdd) {
               const fallbackResponse = await global.axios.get(fallbackUrl, {
                 responseType: "arraybuffer",
               });
-              await ImageCacheManager.cacheImage(
+              await ImageCacheManager.saveLibraryImage(
                 fallbackUrl,
                 Buffer.from(fallbackResponse.data),
               );
@@ -284,8 +284,8 @@ async function MetadataRemove(type, id) {
           [imageUrl],
         )?.count) || 0;
       if (countAnime + countManga + countMovies <= 1) {
-        ImageCacheManager.removeCachedImage(imageUrl).catch((err) => {
-          logger.error(`Error in removeCachedImage: ${err.message}`);
+        ImageCacheManager.removeLibraryImage(imageUrl).catch((err) => {
+          logger.error(`Error in removeLibraryImage: ${err.message}`);
         });
       }
     }
@@ -397,6 +397,48 @@ function matchSeasonYearHelper(airedStr, season, year) {
 }
 
 // Get All Metadata
+async function getLibraryFolderSources(mediaType = null) {
+  try {
+    const raw = await getKeyValue("Settings", "library_folder_sources");
+    if (!raw) return [];
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!Array.isArray(parsed)) return [];
+    if (!mediaType) return parsed;
+    const norm = String(mediaType).toLowerCase();
+    return parsed.filter(
+      (s) => s && s.path && String(s.mediaType || "").toLowerCase() === norm,
+    );
+  } catch (_) {
+    return [];
+  }
+}
+
+async function resolveFolderInBases(type, candidateNames, primaryDir) {
+  const bases = [primaryDir];
+  const extraSources = await getLibraryFolderSources(type);
+  for (const s of extraSources) {
+    if (s.path && !bases.includes(s.path)) bases.push(s.path);
+  }
+
+  for (const base of bases) {
+    if (!base) continue;
+    for (const cand of candidateNames) {
+      if (!cand) continue;
+      const pathsToTry = [
+        path.join(base, type, cand),
+        ...(type === "Movies" ? [path.join(base, "MoviesSeries", cand)] : []),
+        path.join(base, cand),
+      ];
+      for (const p of pathsToTry) {
+        if (fs.existsSync(p)) {
+          return p;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 async function getAllMetadata(
   type,
   baseDir,
@@ -581,10 +623,90 @@ async function getAllMetadata(
       }
     });
 
+    const sourceFolderSet = new Set();
+    if (
+      tag &&
+      tag !== "All" &&
+      tag !== "" &&
+      tag.toLowerCase() !== "downloads"
+    ) {
+      const targetTagLower = tag.toLowerCase().trim();
+      const extraSources = await getLibraryFolderSources(type);
+      const matchingSources = extraSources.filter(
+        (s) => s.tag && String(s.tag).toLowerCase().trim() === targetTagLower,
+      );
+
+      for (const src of matchingSources) {
+        const srcCandidates = [];
+        const addSrcDir = (d) => {
+          if (d && fs.existsSync(d)) {
+            const resolved = path.resolve(d);
+            if (!srcCandidates.includes(resolved)) srcCandidates.push(resolved);
+          }
+        };
+        if (type === "Movies") {
+          addSrcDir(path.join(src.path, "MoviesSeries"));
+          addSrcDir(path.join(src.path, "Movies"));
+        } else {
+          addSrcDir(path.join(src.path, type));
+        }
+        addSrcDir(src.path);
+
+        for (const cDir of srcCandidates) {
+          try {
+            const entries = await fs.promises.readdir(cDir, {
+              withFileTypes: true,
+            });
+            for (const dir of entries) {
+              if (
+                dir.isDirectory() &&
+                dir.name !== type &&
+                dir.name !== "Anime" &&
+                dir.name !== "Manga" &&
+                dir.name !== "Movies" &&
+                dir.name !== "MoviesSeries" &&
+                !dir.name.startsWith(".")
+              ) {
+                const subDirPath = path.join(cDir, dir.name);
+                if (hasLocalMediaFiles(subDirPath, type, true)) {
+                  sourceFolderSet.add(dir.name);
+                  const alreadyInList = storedMetadata.some(
+                    (m) => m.folder_name === dir.name || m.id === dir.name,
+                  );
+                  if (!alreadyInList) {
+                    const dbRow = await queryOne(
+                      `SELECT * FROM ${type} WHERE folder_name = ? OR id = ? LIMIT 1`,
+                      [dir.name, dir.name],
+                    ).catch(() => null);
+                    if (dbRow) {
+                      storedMetadata.push({
+                        ...dbRow,
+                        image: dbRow.image_url || null,
+                      });
+                    } else {
+                      storedMetadata.push({
+                        title: formatFallbackTitle(dir.name),
+                        folder_name: dir.name,
+                        id: dir.name,
+                        type: type,
+                        provider: "local source",
+                        CustomTag: tag,
+                      });
+                    }
+                  }
+                }
+              }
+            }
+          } catch (_) {}
+        }
+      }
+    }
+
     // Filter out pure backend links (no local folders and no custom tags)
     storedMetadata = storedMetadata.filter((entry) => {
       const folderExists = entry.folder_name
-        ? folderSet.has(entry.folder_name)
+        ? folderSet.has(entry.folder_name) ||
+          sourceFolderSet.has(entry.folder_name)
         : false;
       const hasTags =
         entry.CustomTag && entry.CustomTag !== "" && entry.CustomTag !== "[]";
@@ -1377,22 +1499,13 @@ async function getSourceById(type, baseDir, id, number, subdub, season = null) {
   }
 
   try {
-    let folderPath = path.join(baseDir, type, folder_name);
-    if (type === "Movies" && !fs.existsSync(folderPath)) {
-      if (fs.existsSync(path.join(baseDir, "MoviesSeries", folder_name))) {
-        folderPath = path.join(baseDir, "MoviesSeries", folder_name);
-      } else {
-        const sanitized = sanitizeFolderName(folder_name);
-        if (fs.existsSync(path.join(baseDir, "MoviesSeries", sanitized))) {
-          folderPath = path.join(baseDir, "MoviesSeries", sanitized);
-        }
-      }
-    }
-    if (
-      !fs.existsSync(folderPath) &&
-      fs.existsSync(path.join(baseDir, folder_name))
-    ) {
-      folderPath = path.join(baseDir, folder_name);
+    let folderPath = await resolveFolderInBases(
+      type,
+      [folder_name, sanitizeFolderName(folder_name)],
+      baseDir,
+    );
+    if (!folderPath) {
+      folderPath = path.join(baseDir, type, folder_name);
     }
     let finalPath = "";
     let fileFound = false;
@@ -1790,31 +1903,17 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
         }
         if (Downloads.length === 0 && AnimeMangaid) {
           const sanitized = sanitizeFolderName(AnimeMangaid);
-          const candidateDirs = [
-            { path: path.join(dir, type, AnimeMangaid), folder: AnimeMangaid },
-            { path: path.join(dir, type, sanitized), folder: sanitized },
-            ...(type === "Movies"
-              ? [
-                  {
-                    path: path.join(dir, "MoviesSeries", AnimeMangaid),
-                    folder: AnimeMangaid,
-                  },
-                  {
-                    path: path.join(dir, "MoviesSeries", sanitized),
-                    folder: sanitized,
-                  },
-                ]
-              : []),
-            { path: path.join(dir, AnimeMangaid), folder: AnimeMangaid },
-            { path: path.join(dir, sanitized), folder: sanitized },
-          ];
-          const matchedDir = candidateDirs.find((c) => fs.existsSync(c.path));
-          if (matchedDir) {
+          const matchedPath = await resolveFolderInBases(
+            type,
+            [AnimeMangaid, sanitized],
+            dir,
+          );
+          if (matchedPath) {
             Downloads = [
               {
                 id: AnimeMangaid,
                 title: AnimeMangaid,
-                folder_name: matchedDir.folder,
+                folder_name: path.basename(matchedPath),
                 provider: "local source",
               },
             ];
@@ -1860,23 +1959,11 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
                 ? [cleanSeriesName, folderName]
                 : [folderName];
 
-            let folderPath = null;
-            for (const cand of candidateNames) {
-              const pathsToTry = [
-                path.join(dir, type, cand),
-                ...(type === "Movies"
-                  ? [path.join(dir, "MoviesSeries", cand)]
-                  : []),
-                path.join(dir, cand),
-              ];
-              for (const p of pathsToTry) {
-                if (fs.existsSync(p)) {
-                  folderPath = p;
-                  break;
-                }
-              }
-              if (folderPath) break;
-            }
+            let folderPath = await resolveFolderInBases(
+              type,
+              candidateNames,
+              dir,
+            );
             if (!folderPath) {
               folderPath = path.join(dir, type, folderName);
             }
@@ -2088,12 +2175,13 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
 
           const uniqueChapters = new Set();
           for (const dRecord of downloadsList) {
-            let folderPath = path.join(dir, type, dRecord.folder_name);
-            if (
-              !fs.existsSync(folderPath) &&
-              fs.existsSync(path.join(dir, dRecord.folder_name))
-            ) {
-              folderPath = path.join(dir, dRecord.folder_name);
+            let folderPath = await resolveFolderInBases(
+              type,
+              [dRecord.folder_name, sanitizeFolderName(dRecord.folder_name)],
+              dir,
+            );
+            if (!folderPath) {
+              folderPath = path.join(dir, type, dRecord.folder_name);
             }
             if (fs.existsSync(folderPath)) {
               const filesAndFolders = await fs.promises.readdir(folderPath, {
@@ -2224,4 +2312,5 @@ module.exports = {
   formatFallbackTitle,
   getMalIdFromMapping,
   matchSeasonYearHelper,
+  getLibraryFolderSources,
 };

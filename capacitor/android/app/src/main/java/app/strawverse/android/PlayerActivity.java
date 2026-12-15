@@ -166,6 +166,8 @@ public class PlayerActivity extends Activity {
         }
     }
 
+    private long playStartMs = 0L;
+    private double accumulatedPlaySecs = 0.0;
     private List<ParsedCue> customCuesList = null;
     private final Handler customCueHandler = new Handler(Looper.getMainLooper());
     private final Runnable customCueRunnable = new Runnable() {
@@ -829,10 +831,192 @@ public class PlayerActivity extends Activity {
 
         // Fetch settings and history progress in background
         fetchHistoryAndSettings();
+        checkAndShowWatchPrompt();
 
         // Start background fetch to retrieve sources
         showLoading("Loading stream...");
         fetchSourcesNatively(animeId, currentEpisodeId, episodeNumber, downloaded, subdub, provider);
+    }
+
+    private View watchPromptBanner = null;
+
+    private void checkAndShowWatchPrompt() {
+        if (!"Anime".equals(mediaType) || animeId == null || animeId.isEmpty()) return;
+        new Thread(() -> {
+            try {
+                String urlStr = "http://127.0.0.1:9545/api/library/prompt-watch-status?type=Anime&id="
+                        + URLEncoder.encode(animeId, "UTF-8")
+                        + (malid != null && !malid.isEmpty() ? "&malid=" + URLEncoder.encode(malid, "UTF-8") : "");
+                HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(5000);
+                if (conn.getResponseCode() != 200) {
+                    conn.disconnect();
+                    return;
+                }
+                BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+                conn.disconnect();
+
+                JSONObject data = new JSONObject(sb.toString());
+                if (!data.optBoolean("shouldPrompt", false)) return;
+
+                final String promptTitle = !animeTitle.isEmpty() ? animeTitle : data.optString("title", "this anime");
+                final String effMalId = data.optString("malid", malid != null ? malid : "");
+                final String effAnilistId = data.optString("anilistId", "");
+                final org.json.JSONArray trackersArr = data.optJSONArray("trackersToAdd");
+                StringBuilder trackerLabel = new StringBuilder();
+                if (trackersArr != null) {
+                    for (int i = 0; i < trackersArr.length(); i++) {
+                        String t = trackersArr.optString(i, "");
+                        String pretty = "mal".equals(t) ? "MAL" : "anilist".equals(t) ? "AniList" : "mangabaka".equals(t) ? "MangaBaka" : t;
+                        if (!pretty.isEmpty()) {
+                            if (trackerLabel.length() > 0) trackerLabel.append(", ");
+                            trackerLabel.append(pretty);
+                        }
+                    }
+                }
+                final String msg = trackerLabel.length() > 0
+                        ? "Add " + promptTitle + " to Watching on " + trackerLabel + "?"
+                        : "Add " + promptTitle + " to Watching?";
+
+                runOnUiThread(() -> showWatchPromptBanner(msg, promptTitle, effMalId, effAnilistId, trackersArr));
+            } catch (Exception ignored) {}
+        }, "watch-prompt-check").start();
+    }
+
+    private void showWatchPromptBanner(
+            String msg,
+            String promptTitle,
+            String effMalId,
+            String effAnilistId,
+            org.json.JSONArray trackersArr
+    ) {
+        if (rootLayout == null || isFinishing()) return;
+        if (watchPromptBanner != null) {
+            rootLayout.removeView(watchPromptBanner);
+            watchPromptBanner = null;
+        }
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xE618181B);
+        bg.setCornerRadius(dpToPx(12));
+        bg.setStroke(dpToPx(1), 0x33FFFFFF);
+        card.setBackground(bg);
+        int pad = dpToPx(12);
+        card.setPadding(pad, pad, pad, pad);
+
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                dpToPx(320),
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END
+        );
+        cardLp.setMargins(dpToPx(16), dpToPx(56), dpToPx(16), dpToPx(16));
+        card.setLayoutParams(cardLp);
+
+        TextView tv = new TextView(this);
+        tv.setText(msg);
+        tv.setTextColor(0xFFFFFFFF);
+        tv.setTextSize(13);
+        card.addView(tv);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.END);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+        rowLp.topMargin = dpToPx(10);
+        btnRow.setLayoutParams(rowLp);
+
+        android.widget.Button noBtn = new android.widget.Button(this);
+        noBtn.setText("No");
+        noBtn.setAllCaps(false);
+        noBtn.setTextColor(0xFFFFFFFF);
+        noBtn.setTextSize(12);
+        android.graphics.drawable.GradientDrawable noBg = new android.graphics.drawable.GradientDrawable();
+        noBg.setColor(0x22FFFFFF);
+        noBg.setCornerRadius(dpToPx(8));
+        noBtn.setBackground(noBg);
+        LinearLayout.LayoutParams noLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dpToPx(34)
+        );
+        noLp.rightMargin = dpToPx(8);
+        noBtn.setLayoutParams(noLp);
+        noBtn.setOnClickListener(v -> {
+            if (watchPromptBanner != null) {
+                rootLayout.removeView(watchPromptBanner);
+                watchPromptBanner = null;
+            }
+        });
+
+        android.widget.Button yesBtn = new android.widget.Button(this);
+        yesBtn.setText("Yes");
+        yesBtn.setAllCaps(false);
+        yesBtn.setTextColor(0xFFFFFFFF);
+        yesBtn.setTextSize(12);
+        android.graphics.drawable.GradientDrawable yesBg = new android.graphics.drawable.GradientDrawable();
+        yesBg.setColor(0xFF8B5CF6);
+        yesBg.setCornerRadius(dpToPx(8));
+        yesBtn.setBackground(yesBg);
+        LinearLayout.LayoutParams yesLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dpToPx(34)
+        );
+        yesBtn.setLayoutParams(yesLp);
+        yesBtn.setOnClickListener(v -> {
+            if (watchPromptBanner != null) {
+                rootLayout.removeView(watchPromptBanner);
+                watchPromptBanner = null;
+            }
+            new Thread(() -> {
+                try {
+                    JSONObject body = new JSONObject();
+                    body.put("type", "Anime");
+                    body.put("id", animeId);
+                    body.put("title", promptTitle);
+                    body.put("provider", provider != null ? provider : "");
+                    body.put("malid", effMalId);
+                    body.put("anilistId", effAnilistId);
+                    if (trackersArr != null) body.put("trackersToAdd", trackersArr);
+
+                    HttpURLConnection conn = (HttpURLConnection) new URL("http://127.0.0.1:9545/api/library/quick-add-watching").openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    conn.setDoOutput(true);
+                    conn.setConnectTimeout(3000);
+                    conn.setReadTimeout(10000);
+                    try (java.io.OutputStream os = conn.getOutputStream()) {
+                        os.write(body.toString().getBytes("UTF-8"));
+                    }
+                    int code = conn.getResponseCode();
+                    conn.disconnect();
+                    if (code >= 200 && code < 300) {
+                        runOnUiThread(() -> Toast.makeText(PlayerActivity.this, "Added to Watching!", Toast.LENGTH_SHORT).show());
+                    }
+                } catch (Exception ignored) {}
+            }, "watch-prompt-accept").start();
+        });
+
+        btnRow.addView(noBtn);
+        btnRow.addView(yesBtn);
+        card.addView(btnRow);
+
+        watchPromptBanner = card;
+        rootLayout.addView(card);
+        card.postDelayed(() -> {
+            if (watchPromptBanner == card && rootLayout != null) {
+                rootLayout.removeView(card);
+                watchPromptBanner = null;
+            }
+        }, 12000);
     }
 
     private void initSeekbarHighlightsOverlay() {
@@ -1592,6 +1776,22 @@ public class PlayerActivity extends Activity {
                 Log.w("PlayerActivity", "Failed to create MediaSession: " + e.getMessage());
             }
             player.addListener(new androidx.media3.common.Player.Listener() {
+                @Override
+                public void onIsPlayingChanged(boolean isPlaying) {
+                    long now = System.currentTimeMillis();
+                    if (isPlaying) {
+                        if (playStartMs == 0L) {
+                            playStartMs = now;
+                        }
+                    } else if (playStartMs > 0L) {
+                        double elapsed = (now - playStartMs) / 1000.0;
+                        if (elapsed > 0 && elapsed < 3600) {
+                            accumulatedPlaySecs += elapsed;
+                        }
+                        playStartMs = 0L;
+                    }
+                }
+
                 @Override
                 public void onPlaybackStateChanged(int playbackState) {
                     String stateString;
@@ -3232,6 +3432,17 @@ public class PlayerActivity extends Activity {
         final double currentSecs = currentPosition / 1000.0;
         final double durationSecs = duration / 1000.0;
 
+        long now = System.currentTimeMillis();
+        if (playStartMs > 0L) {
+            double elapsed = (now - playStartMs) / 1000.0;
+            if (elapsed > 0 && elapsed < 3600) {
+                accumulatedPlaySecs += elapsed;
+            }
+            playStartMs = player.isPlaying() ? now : 0L;
+        }
+        final double timeSpentSecs = accumulatedPlaySecs;
+        accumulatedPlaySecs = 0.0;
+
         Executors.newSingleThreadExecutor().execute(new Runnable() {
             @Override
             public void run() {
@@ -3251,7 +3462,7 @@ public class PlayerActivity extends Activity {
                     payload.put("number", episodeNumber);
                     payload.put("currentTime", currentSecs);
                     payload.put("duration", durationSecs);
-                    payload.put("timeSpent", 10);
+                    payload.put("timeSpent", timeSpentSecs);
                     payload.put("image", imageUrl);
                     payload.put("provider", provider);
                     if (malid != null && !malid.isEmpty()) {

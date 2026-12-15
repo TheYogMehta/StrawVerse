@@ -415,7 +415,9 @@ export default function CatalogGrid({
             <button
               onClick={() => handlePageChange(currentPage + 1)}
               disabled={
-                !data.hasNextPage && currentPage >= (data.totalPages || 999)
+                data.totalPages > 0
+                  ? !data.hasNextPage && currentPage >= data.totalPages
+                  : !data.hasNextPage
               }
               className="btn-page"
               title="Next Page"

@@ -3,7 +3,10 @@ const axios = require("axios");
 const { MalEpMap, MalMangaMap } = require("./Metadata");
 const verifyChallenge = require("./pkce");
 const { getKeyValue, setKeyValue, queryOne, run } = require("./db");
-const { resolveMalIdFromMapping } = require("./mappingResolver");
+const {
+  resolveMalIdFromMapping,
+  searchLocalMetadata,
+} = require("./mappingResolver");
 
 const MalAppID = "d0b22d129a541dac4d28207f77b15b5f";
 let MalAcount = null;
@@ -471,32 +474,21 @@ async function MalFetchList(type = "anime", page = 1, limit = 100) {
   }
 }
 
-// Search MAL
+// Search MAL (local mapping.db only)
 async function MalSearch(query, type = "anime", limit = 10) {
   try {
-    const headers = {};
-    if (MalAcount?.access_token) {
-      headers.Authorization = `Bearer ${MalAcount.access_token}`;
-    } else {
-      headers["X-MAL-CLIENT-ID"] = MalAppID;
-    }
-
-    const fields =
-      type === "anime"
-        ? "num_episodes,main_picture"
-        : "num_chapters,main_picture";
-    const { data } = await axios.get(
-      `https://api.myanimelist.net/v2/${type}?q=${encodeURIComponent(query)}&limit=${limit}&fields=${fields}`,
-      { headers },
-    );
-
-    return data.data.map((item) => ({
-      id: item.node.id,
-      title: item.node.title,
-      image:
-        item.node.main_picture?.medium || item.node.main_picture?.large || null,
-      totalEpisodes: item.node.num_episodes || 0,
-      totalChapters: item.node.num_chapters || 0,
+    const localResults = await searchLocalMetadata({
+      query,
+      mediaType: type,
+      tracker: "mal",
+      limit,
+    });
+    return localResults.map((item) => ({
+      id: item.id,
+      title: item.title,
+      image: item.image,
+      totalEpisodes: item.totalEpisodes,
+      totalChapters: item.totalChapters,
     }));
   } catch (err) {
     logger.error(`Error searching MAL for ${query}: ${err.message}`);

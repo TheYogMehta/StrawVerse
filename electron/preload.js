@@ -7,6 +7,11 @@ try {
 const ALLOWED_IPC_CHANNELS = new Set([
   "download-logger",
   "mal",
+  "anilist",
+  "mangabaka",
+  "cloud-sync-linked",
+  "cloud-sync-update",
+  "cloud-sync-missing-extensions",
   "shared-state-updated",
   "update-available",
   "update-downloaded",

@@ -369,10 +369,22 @@ async function applyRemoteWatched(rec) {
   try {
     if (mediaType === "Manga") {
       const existing = await queryOne(
-        "SELECT id, last_read, is_completed FROM ReadHistory WHERE manga_id = ? AND chapter_number = ?",
+        "SELECT id, last_read, is_completed, time_spent FROM ReadHistory WHERE manga_id = ? AND chapter_number = ?",
         [mediaId, epNum],
       );
-      if (existing && parseIsoMs(existing.last_read) >= remoteTs) return;
+      const mergedTimeSpent = Math.max(
+        Number(existing?.time_spent) || 0,
+        Number(rec.time_spent) || 0,
+      );
+      if (existing && parseIsoMs(existing.last_read) >= remoteTs) {
+        if (mergedTimeSpent > (Number(existing.time_spent) || 0)) {
+          await run("UPDATE ReadHistory SET time_spent = ? WHERE id = ?", [
+            mergedTimeSpent,
+            existing.id,
+          ]);
+        }
+        return;
+      }
 
       if (rec.deleted_at) {
         if (existing) {
@@ -387,11 +399,12 @@ async function applyRemoteWatched(rec) {
       if (existing) {
         await run(
           `UPDATE ReadHistory
-           SET current_page = ?, total_pages = ?, is_completed = ?, hidden = ?, last_read = ?
+           SET current_page = ?, total_pages = ?, time_spent = ?, is_completed = ?, hidden = ?, last_read = ?
            WHERE id = ?`,
           [
             rec.progress || 0,
             rec.duration || 0,
+            mergedTimeSpent,
             mergedCompleted,
             rec.hidden ? 1 : 0,
             remoteIso,
@@ -414,13 +427,14 @@ async function applyRemoteWatched(rec) {
         }
         await run(
           `INSERT INTO ReadHistory (manga_id, manga_title, chapter_number, current_page, total_pages, time_spent, is_completed, last_read, hidden)
-           VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             mediaId,
             resolvedTitle || mediaId,
             epNum,
             rec.progress || 0,
             rec.duration || 0,
+            mergedTimeSpent,
             mergedCompleted,
             remoteIso,
             rec.hidden ? 1 : 0,
@@ -438,15 +452,27 @@ async function applyRemoteWatched(rec) {
 
     const existing = isMovies
       ? await queryOne(
-          `SELECT id, last_watched, is_completed FROM ${histTable} WHERE ${idCol} = ? AND episode_number = ? AND (season = ? OR (? = 1 AND season IS NULL))`,
+          `SELECT id, last_watched, is_completed, time_spent FROM ${histTable} WHERE ${idCol} = ? AND episode_number = ? AND (season = ? OR (? = 1 AND season IS NULL))`,
           [mediaId, epNum, season, season],
         )
       : await queryOne(
-          `SELECT id, last_watched, is_completed FROM ${histTable} WHERE ${idCol} = ? AND episode_number = ?`,
+          `SELECT id, last_watched, is_completed, time_spent FROM ${histTable} WHERE ${idCol} = ? AND episode_number = ?`,
           [mediaId, epNum],
         );
 
-    if (existing && parseIsoMs(existing.last_watched) >= remoteTs) return;
+    const mergedTimeSpent = Math.max(
+      Number(existing?.time_spent) || 0,
+      Number(rec.time_spent) || 0,
+    );
+    if (existing && parseIsoMs(existing.last_watched) >= remoteTs) {
+      if (mergedTimeSpent > (Number(existing.time_spent) || 0)) {
+        await run(`UPDATE ${histTable} SET time_spent = ? WHERE id = ?`, [
+          mergedTimeSpent,
+          existing.id,
+        ]);
+      }
+      return;
+    }
 
     if (rec.deleted_at) {
       if (existing) {
@@ -461,11 +487,12 @@ async function applyRemoteWatched(rec) {
     if (existing) {
       await run(
         `UPDATE ${histTable}
-         SET current_time = ?, duration = ?, is_completed = ?, hidden = ?, sub_dub = ?, last_watched = ?
+         SET current_time = ?, duration = ?, time_spent = ?, is_completed = ?, hidden = ?, sub_dub = ?, last_watched = ?
          WHERE id = ?`,
         [
           rec.progress || 0,
           rec.duration || 0,
+          mergedTimeSpent,
           mergedCompleted,
           rec.hidden ? 1 : 0,
           rec.sub_dub || "sub",
@@ -491,7 +518,7 @@ async function applyRemoteWatched(rec) {
       if (isMovies) {
         await run(
           `INSERT INTO ${histTable} (${idCol}, ${titleCol}, episode_number, season, current_time, duration, time_spent, is_completed, last_watched, hidden, sub_dub)
-           VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             mediaId,
             resolvedTitle || mediaId,
@@ -499,6 +526,7 @@ async function applyRemoteWatched(rec) {
             season,
             rec.progress || 0,
             rec.duration || 0,
+            mergedTimeSpent,
             mergedCompleted,
             remoteIso,
             rec.hidden ? 1 : 0,
@@ -508,13 +536,14 @@ async function applyRemoteWatched(rec) {
       } else {
         await run(
           `INSERT INTO ${histTable} (${idCol}, ${titleCol}, episode_number, current_time, duration, time_spent, is_completed, last_watched, hidden, sub_dub)
-           VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             mediaId,
             resolvedTitle || mediaId,
             epNum,
             rec.progress || 0,
             rec.duration || 0,
+            mergedTimeSpent,
             mergedCompleted,
             remoteIso,
             rec.hidden ? 1 : 0,
@@ -697,15 +726,95 @@ async function applyRemoteRepo(rec) {
   }
 }
 
+function normalizeExtMediaType(mediaType) {
+  const norm = String(mediaType || "").toLowerCase();
+  if (norm === "movies" || norm === "movies-tvshows") return "Movies";
+  if (norm === "manga") return "Manga";
+  return "Anime";
+}
+
+function getExtFolderName(mediaType) {
+  const norm = normalizeExtMediaType(mediaType);
+  if (norm === "Movies") return "movies-tvshows";
+  if (norm === "Manga") return "Manga";
+  return "Anime";
+}
+
 function getExtDiskPath(mediaType, repoOwner, extName) {
   const { getScraperRoot } = require("./settings");
-  const folderName =
-    mediaType === "Movies"
-      ? "Movies"
-      : mediaType === "Manga"
-        ? "Manga"
-        : "Anime";
-  return path.join(getScraperRoot(), folderName, repoOwner, `${extName}.js`);
+  return path.join(
+    getScraperRoot(),
+    getExtFolderName(mediaType),
+    repoOwner,
+    `${extName}.js`,
+  );
+}
+
+function isExtensionInstalled(mediaType, repoOwner, extName) {
+  if (!extName) return false;
+  const { getScraperRoot } = require("./settings");
+  const normType = normalizeExtMediaType(mediaType);
+  const owner = repoOwner || "TheYogMehta";
+  const targetOwnerLower = owner.toLowerCase();
+  const targetExtLower = String(extName).toLowerCase();
+  const targetFileLower = `${targetExtLower}.js`;
+
+  // 1. Fast exact disk check (and legacy "Movies" folder fallback)
+  if (fs.existsSync(getExtDiskPath(normType, owner, extName))) {
+    return true;
+  }
+  const scraperRoot = getScraperRoot();
+  const folderCandidates =
+    normType === "Movies"
+      ? ["movies-tvshows", "Movies"]
+      : [getExtFolderName(normType)];
+
+  // 2. Case-insensitive disk check (handles Linux/Android case-sensitive FS)
+  for (const folder of folderCandidates) {
+    const typeDir = path.join(scraperRoot, folder);
+    if (!fs.existsSync(typeDir)) continue;
+    try {
+      const owners = fs.readdirSync(typeDir);
+      for (const dirOwner of owners) {
+        if (dirOwner.toLowerCase() !== targetOwnerLower) continue;
+        const ownerDir = path.join(typeDir, dirOwner);
+        try {
+          if (!fs.statSync(ownerDir).isDirectory()) continue;
+          const files = fs.readdirSync(ownerDir);
+          if (files.some((f) => f.toLowerCase() === targetFileLower)) {
+            return true;
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  // 3. In-memory loaded provider check (handles filename vs scraper.name differences)
+  const providerMap =
+    normType === "Movies"
+      ? global.Movies_providers
+      : normType === "Manga"
+        ? global.Manga_providers
+        : global.Anime_providers;
+  if (providerMap && typeof providerMap === "object") {
+    for (const scraper of Object.values(providerMap)) {
+      if (!scraper || typeof scraper !== "object") continue;
+      const sOwner = String(scraper.repoOwner || "").toLowerCase();
+      if (sOwner && sOwner !== targetOwnerLower) continue;
+      const sName = String(scraper.name || "").toLowerCase();
+      const sFile = scraper.filePath
+        ? path.basename(scraper.filePath, ".js").toLowerCase()
+        : "";
+      if (
+        (sName && sName === targetExtLower) ||
+        (sFile && sFile === targetExtLower)
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 async function loadMissingList() {
@@ -732,9 +841,9 @@ async function getMissingExtensions() {
   const remaining = [];
   for (const item of list) {
     if (!item?.ext_name) continue;
-    const mType = item.media_type || "Anime";
+    const mType = normalizeExtMediaType(item.media_type);
     const owner = item.repo_owner || "TheYogMehta";
-    if (!fs.existsSync(getExtDiskPath(mType, owner, item.ext_name))) {
+    if (!isExtensionInstalled(mType, owner, item.ext_name)) {
       remaining.push({
         media_type: mType,
         repo_owner: owner,
@@ -767,30 +876,37 @@ async function installMissingExtensions(selectedList) {
 
   for (const item of targets) {
     if (!item?.ext_name) continue;
-    const mediaType = item.media_type || "Anime";
+    const mediaType = normalizeExtMediaType(item.media_type);
     const repoOwner = item.repo_owner || "TheYogMehta";
     const extName = item.ext_name;
 
+    if (isExtensionInstalled(mediaType, repoOwner, extName)) {
+      installed.push(item);
+      installedKeys.add(
+        `${mediaType}:${repoOwner.toLowerCase()}:${extName.toLowerCase()}`,
+      );
+      continue;
+    }
+
     try {
       let repoBaseUrl = null;
-      if (item.repo_url) {
-        const repos = getExtensionRepos();
-        let matched = repos.find(
+      const repos = getExtensionRepos();
+      let matched = repos.find(
+        (r) =>
+          (item.repo_url &&
+            (r.url || "").toLowerCase() === item.repo_url.toLowerCase()) ||
+          (r.owner || "").toLowerCase() === repoOwner.toLowerCase(),
+      );
+      if (!matched && item.repo_url) {
+        await addExtensionRepo(item.repo_url).catch(() => {});
+        matched = getExtensionRepos().find(
           (r) =>
             (r.url || "").toLowerCase() === item.repo_url.toLowerCase() ||
             (r.owner || "").toLowerCase() === repoOwner.toLowerCase(),
         );
-        if (!matched) {
-          await addExtensionRepo(item.repo_url).catch(() => {});
-          matched = getExtensionRepos().find(
-            (r) =>
-              (r.url || "").toLowerCase() === item.repo_url.toLowerCase() ||
-              (r.owner || "").toLowerCase() === repoOwner.toLowerCase(),
-          );
-        }
-        if (matched?.rawBaseUrl) {
-          repoBaseUrl = matched.rawBaseUrl;
-        }
+      }
+      if (matched?.rawBaseUrl) {
+        repoBaseUrl = matched.rawBaseUrl;
       }
 
       const res = await HandleExtensions(
@@ -804,7 +920,9 @@ async function installMissingExtensions(selectedList) {
         failed.push({ ...item, error: res.message || "Install failed" });
       } else {
         installed.push(item);
-        installedKeys.add(`${mediaType}:${repoOwner}:${extName}`);
+        installedKeys.add(
+          `${mediaType}:${repoOwner.toLowerCase()}:${extName.toLowerCase()}`,
+        );
       }
     } catch (e) {
       failed.push({ ...item, error: e.message });
@@ -814,7 +932,7 @@ async function installMissingExtensions(selectedList) {
   const remaining = current.filter(
     (x) =>
       !installedKeys.has(
-        `${x.media_type || "Anime"}:${x.repo_owner || "TheYogMehta"}:${x.ext_name}`,
+        `${normalizeExtMediaType(x.media_type)}:${(x.repo_owner || "TheYogMehta").toLowerCase()}:${String(x.ext_name || "").toLowerCase()}`,
       ),
   );
   await saveMissingList(remaining);
@@ -853,17 +971,17 @@ async function dismissMissingExtensions(selectedList) {
 async function applyRemoteExtension(rec) {
   if (!rec || !rec.ext_name) return;
   try {
-    const mediaType = rec.media_type || "Anime";
+    const mediaType = normalizeExtMediaType(rec.media_type);
     const repoOwner = rec.repo_owner || "TheYogMehta";
     const extName = rec.ext_name;
 
     const current = await loadMissingList();
-    const key = `${mediaType}:${repoOwner}:${extName}`;
+    const key = `${mediaType}:${repoOwner.toLowerCase()}:${extName.toLowerCase()}`;
 
     if (rec.deleted_at) {
       const filtered = current.filter(
         (x) =>
-          `${x.media_type || "Anime"}:${x.repo_owner || "TheYogMehta"}:${x.ext_name}` !==
+          `${normalizeExtMediaType(x.media_type)}:${(x.repo_owner || "TheYogMehta").toLowerCase()}:${String(x.ext_name || "").toLowerCase()}` !==
           key,
       );
       if (filtered.length !== current.length) {
@@ -872,13 +990,13 @@ async function applyRemoteExtension(rec) {
       return;
     }
 
-    if (fs.existsSync(getExtDiskPath(mediaType, repoOwner, extName))) {
+    if (isExtensionInstalled(mediaType, repoOwner, extName)) {
       return;
     }
 
     const existsInList = current.some(
       (x) =>
-        `${x.media_type || "Anime"}:${x.repo_owner || "TheYogMehta"}:${x.ext_name}` ===
+        `${normalizeExtMediaType(x.media_type)}:${(x.repo_owner || "TheYogMehta").toLowerCase()}:${String(x.ext_name || "").toLowerCase()}` ===
         key,
     );
     if (!existsInList) {
@@ -1013,7 +1131,7 @@ async function pushAllLocal() {
     }
 
     const animeHist = await queryAll(
-      `SELECT w.anime_id, w.episode_number, w.current_time, w.duration, w.is_completed, w.hidden, w.sub_dub, w.last_watched, a.provider, a.MalID
+      `SELECT w.anime_id, w.episode_number, w.current_time, w.duration, w.time_spent, w.is_completed, w.hidden, w.sub_dub, w.last_watched, a.provider, a.MalID
        FROM WatchHistory w LEFT JOIN Anime a ON w.anime_id = a.id`,
     );
     for (const h of animeHist) {
@@ -1027,6 +1145,7 @@ async function pushAllLocal() {
         season: 1,
         t: h.current_time || 0,
         dur: h.duration || 0,
+        time_spent: Number(h.time_spent) || 0,
         subdub: h.sub_dub || "sub",
         completed: Boolean(h.is_completed),
         hidden: Boolean(h.hidden),
@@ -1035,7 +1154,7 @@ async function pushAllLocal() {
     }
 
     const movieHist = await queryAll(
-      `SELECT w.movie_id, w.episode_number, w.season, w.current_time, w.duration, w.is_completed, w.hidden, w.sub_dub, w.last_watched, m.provider
+      `SELECT w.movie_id, w.episode_number, w.season, w.current_time, w.duration, w.time_spent, w.is_completed, w.hidden, w.sub_dub, w.last_watched, m.provider
        FROM SeriesMovieWatchHistory w LEFT JOIN Movies m ON w.movie_id = m.id`,
     );
     for (const h of movieHist) {
@@ -1048,6 +1167,7 @@ async function pushAllLocal() {
         season: h.season || 1,
         t: h.current_time || 0,
         dur: h.duration || 0,
+        time_spent: Number(h.time_spent) || 0,
         subdub: h.sub_dub || "sub",
         completed: Boolean(h.is_completed),
         hidden: Boolean(h.hidden),
@@ -1056,7 +1176,7 @@ async function pushAllLocal() {
     }
 
     const readHist = await queryAll(
-      `SELECT r.manga_id, r.chapter_number, r.current_page, r.total_pages, r.is_completed, r.hidden, r.last_read, m.provider, m.MalID
+      `SELECT r.manga_id, r.chapter_number, r.current_page, r.total_pages, r.time_spent, r.is_completed, r.hidden, r.last_read, m.provider, m.MalID
        FROM ReadHistory r LEFT JOIN Manga m ON r.manga_id = m.id`,
     );
     for (const h of readHist) {
@@ -1070,6 +1190,7 @@ async function pushAllLocal() {
         season: 1,
         t: h.current_page || 0,
         dur: h.total_pages || 0,
+        time_spent: Number(h.time_spent) || 0,
         completed: Boolean(h.is_completed),
         hidden: Boolean(h.hidden),
         updated_at: parseIsoMs(h.last_read) || Date.now(),
@@ -1101,8 +1222,12 @@ async function pushAllLocal() {
       }
 
       const scraperRoot = getScraperRoot();
-      for (const mType of ["Anime", "Manga", "Movies"]) {
-        const typeDir = path.join(scraperRoot, mType);
+      for (const [folderName, mType] of [
+        ["Anime", "Anime"],
+        ["Manga", "Manga"],
+        ["movies-tvshows", "Movies"],
+      ]) {
+        const typeDir = path.join(scraperRoot, folderName);
         if (!fs.existsSync(typeDir)) continue;
         for (const owner of fs.readdirSync(typeDir)) {
           const ownerDir = path.join(typeDir, owner);
@@ -1218,6 +1343,7 @@ function queueWatchedSync(payload) {
           season: payload.season || 1,
           t: payload.progress || 0,
           dur: payload.duration || 0,
+          time_spent: Number(payload.timeSpent) || 0,
           subdub: payload.subDub || "sub",
           completed: Boolean(payload.isCompleted),
           hidden: Boolean(payload.hidden),

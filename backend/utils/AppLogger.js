@@ -78,6 +78,18 @@ process.on("uncaughtException", (err) => {
 });
 
 process.on("unhandledRejection", (reason) => {
+  const stackStr = String(reason?.stack || "");
+  if (
+    reason?.message === "connection closed" &&
+    stackStr.includes("discord-rpc")
+  ) {
+    try {
+      if (logger && typeof logger.warn === "function") {
+        logger.warn("[DiscordRPC] IPC connection closed.");
+      }
+    } catch (_) {}
+    return;
+  }
   const msg = `[FATAL UNHANDLED REJECTION] ${reason?.stack || reason?.message || reason}`;
   try {
     if (logger && typeof logger.error === "function") {

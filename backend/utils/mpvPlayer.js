@@ -28,6 +28,77 @@ const {
   sortSourcesByPreferredQuality,
   detectIsSingleMovie,
 } = require("./constants");
+const { checkWatchPrompt, acceptWatchPrompt } = require("./watchPrompt");
+
+function formatTrackerNames(trackersToAdd = []) {
+  return trackersToAdd
+    .map((t) =>
+      t === "mal"
+        ? "MAL"
+        : t === "anilist"
+          ? "AniList"
+          : t === "mangabaka"
+            ? "MangaBaka"
+            : t,
+    )
+    .join(", ");
+}
+
+async function maybeSendMpvWatchPrompt(
+  client,
+  { type, mediaId, title, provider, malid },
+) {
+  if (!client || client.destroyed || type !== "Anime" || !mediaId) return;
+  try {
+    const promptRes = await checkWatchPrompt({
+      type: "Anime",
+      id: mediaId,
+      malid,
+    });
+    if (!promptRes?.shouldPrompt) {
+      if (global.activeMpvSession) {
+        global.activeMpvSession.pendingWatchPrompt = null;
+      }
+      client.write(
+        JSON.stringify({
+          command: ["set_property", "user-data/strawverse-watch-prompt", ""],
+        }) + "\n",
+      );
+      return;
+    }
+
+    const displayTitle = title || promptRes.title || "this anime";
+    const trackerNames = formatTrackerNames(promptRes.trackersToAdd);
+    const promptText = trackerNames
+      ? `Add ${displayTitle} to Watching on ${trackerNames}?`
+      : `Add ${displayTitle} to Watching?`;
+
+    if (global.activeMpvSession) {
+      global.activeMpvSession.pendingWatchPrompt = {
+        type: "Anime",
+        id: mediaId,
+        title: displayTitle,
+        provider: provider || "",
+        malid: promptRes.malid || malid || "",
+        anilistId: promptRes.anilistId || "",
+        mangabakaId: promptRes.mangabakaId || "",
+        trackersToAdd: promptRes.trackersToAdd || [],
+      };
+    }
+
+    client.write(
+      JSON.stringify({
+        command: [
+          "set_property",
+          "user-data/strawverse-watch-prompt",
+          promptText,
+        ],
+      }) + "\n",
+    );
+  } catch (err) {
+    logger.warn(`[MPV] Failed checking watch prompt: ${err.message}`);
+  }
+}
 
 async function fetchSkipTimes(malid, epNum, durationSecs = 1440) {
   if (!malid || !epNum) return null;
@@ -815,11 +886,7 @@ async function playInMpv(window, options) {
         }
       }
 
-      if (
-        activeRec &&
-        activeRec.sub_dub &&
-        !options.subdub
-      ) {
+      if (activeRec && activeRec.sub_dub && !options.subdub) {
         subdub = activeRec.sub_dub;
         logger.info(
           `[MPV] Restored subdub preference "${subdub}" from ${histTable} for ${title}`,
@@ -1159,13 +1226,13 @@ async function playInMpv(window, options) {
     "--fullscreen",
     "--no-ytdl",
     "--hls-bitrate=max",
-    "--network-timeout=30",
+    "--network-timeout=60",
     "--demuxer-lavf-analyzeduration=1",
     "--demuxer-lavf-probesize=1000000",
     "--demuxer-max-bytes=150M",
     "--demuxer-max-back-bytes=50M",
-    "--demuxer-lavf-o=timeout=30000000,allowed_extensions=ALL,allowed_segment_extensions=ALL",
-    "--stream-lavf-o=timeout=30000000",
+    "--demuxer-lavf-o=timeout=60000000,allowed_extensions=ALL,allowed_segment_extensions=ALL",
+    "--stream-lavf-o=timeout=60000000",
     "--osd-on-seek=msg",
     "--term-status-msg=",
     `--volume=${options.volume !== undefined ? Math.floor(options.volume) : 100}`,
@@ -1504,6 +1571,13 @@ async function playInMpv(window, options) {
           ],
         }) + "\n",
       );
+      maybeSendMpvWatchPrompt(client, {
+        type: mediaType,
+        mediaId,
+        title,
+        provider,
+        malid,
+      });
       client.write(
         JSON.stringify({
           command: ["set_property", "title", windowTitle],
@@ -1939,6 +2013,23 @@ async function playInMpv(window, options) {
   let lastSavedTime = startSeek;
   let lastSyncTime = Date.now();
   let paused = false;
+  let activePlayStartMs = null;
+  let accumulatedWatchSec = 0;
+
+  const flushWatchTime = (keepRunning = !paused) => {
+    if (activePlayStartMs !== null) {
+      const elapsed = (Date.now() - activePlayStartMs) / 1000;
+      if (elapsed > 0 && elapsed < 3600) {
+        accumulatedWatchSec += elapsed;
+      }
+      activePlayStartMs = keepRunning ? Date.now() : null;
+    } else if (keepRunning) {
+      activePlayStartMs = Date.now();
+    }
+    const spent = accumulatedWatchSec;
+    accumulatedWatchSec = 0;
+    return spent;
+  };
   let buffer = "";
   let pendingAction = null;
   let pendingSeekOnLoad = null;
@@ -2089,6 +2180,13 @@ async function playInMpv(window, options) {
       JSON.stringify({ command: ["observe_property", 14, "brightness"] }) +
         "\n",
     );
+    maybeSendMpvWatchPrompt(client, {
+      type: mediaType,
+      mediaId,
+      title,
+      provider,
+      malid,
+    });
     client.write(
       JSON.stringify({ command: ["observe_property", 15, "seeking"] }) + "\n",
     );
@@ -2144,7 +2242,7 @@ async function playInMpv(window, options) {
         subdub ||
         "sub";
       const curDuration = duration || sess?.duration || options.duration || 0;
-      const deltaSpent = Math.max(0, currT - lastSavedTime);
+      const deltaSpent = flushWatchTime(!paused);
 
       updateHistory({
         mediaId: curMediaId,
@@ -2175,6 +2273,9 @@ async function playInMpv(window, options) {
         const msg = JSON.parse(dataStr);
         if (msg.event === "file-loaded") {
           hasTriggeredAutoNext = false;
+          if (!paused && activePlayStartMs === null) {
+            activePlayStartMs = Date.now();
+          }
           const sess = global.activeMpvSession;
           if (sess) {
             sess.hasTriggeredAutoNext = false;
@@ -2311,6 +2412,68 @@ async function playInMpv(window, options) {
                   });
                 }
               }
+              return;
+            }
+            if (
+              pendingAction === "watch-prompt-yes" ||
+              pendingAction === "watch-prompt-no"
+            ) {
+              const accepted = pendingAction === "watch-prompt-yes";
+              const sess = global.activeMpvSession;
+              const promptPayload = sess?.pendingWatchPrompt || null;
+              if (sess) sess.pendingWatchPrompt = null;
+              try {
+                if (client && !client.destroyed) {
+                  client.write(
+                    JSON.stringify({
+                      command: [
+                        "set_property",
+                        "user-data/strawverse-action",
+                        "",
+                      ],
+                    }) + "\n",
+                  );
+                  client.write(
+                    JSON.stringify({
+                      command: [
+                        "set_property",
+                        "user-data/strawverse-watch-prompt",
+                        "",
+                      ],
+                    }) + "\n",
+                  );
+                }
+              } catch (_) {}
+              if (accepted && promptPayload) {
+                acceptWatchPrompt(promptPayload)
+                  .then((res) => {
+                    const trackerNames = formatTrackerNames(
+                      promptPayload.trackersToAdd,
+                    );
+                    const msgText =
+                      res?.trackerErrors?.length > 0
+                        ? `Tracker sync warning: ${res.trackerErrors[0]}`
+                        : trackerNames
+                          ? `Added to Watching on ${trackerNames}!`
+                          : "Added to Watching!";
+                    if (client && !client.destroyed) {
+                      client.write(
+                        JSON.stringify({
+                          command: ["show-text", msgText, 2500],
+                        }) + "\n",
+                      );
+                    }
+                    try {
+                      if (window && !window.isDestroyed() && window.webContents) {
+                        window.webContents.send("mal", { LoggedIn: Boolean(global.MalLoggedIn) });
+                      }
+                    } catch (_) {}
+                  })
+                  .catch((err) => {
+                    logger.warn(`[MPV] Quick-add watching failed: ${err.message}`);
+                  });
+              }
+              pendingAction = null;
               return;
             }
             let actionName = pendingAction;
@@ -2522,7 +2685,7 @@ async function playInMpv(window, options) {
 
             hasStartedSent = false;
 
-            const actionTimeSpent = Math.max(0, currentTime - lastSavedTime);
+            const actionTimeSpent = flushWatchTime(!paused);
             lastSavedTime = currentTime;
             updateHistory({
               mediaId: mediaId,
@@ -2660,6 +2823,16 @@ async function playInMpv(window, options) {
           } else if (msg.name === "eof-reached" && msg.data === true) {
             triggerAutoNext("eof-reached");
           } else if (msg.name === "pause" && typeof msg.data === "boolean") {
+            const wasPaused = paused;
+            if (!wasPaused && msg.data && activePlayStartMs !== null) {
+              const elapsed = (Date.now() - activePlayStartMs) / 1000;
+              if (elapsed > 0 && elapsed < 3600) {
+                accumulatedWatchSec += elapsed;
+              }
+              activePlayStartMs = null;
+            } else if (wasPaused && !msg.data && activePlayStartMs === null) {
+              activePlayStartMs = Date.now();
+            }
             paused = msg.data;
             saveProgressToDb(currentTime);
             window.webContents.send("mpv-progress", {
@@ -2715,7 +2888,7 @@ async function playInMpv(window, options) {
     }
 
     try {
-      const closeTimeSpent = Math.max(0, currentTime - lastSavedTime);
+      const closeTimeSpent = flushWatchTime(false);
       lastSavedTime = currentTime;
       await updateHistory({
         mediaId: mediaId,

@@ -11,11 +11,13 @@ export default function MissingExtensionsModal({
   const [busy, setBusy] = useState(false);
 
   const makeKey = (x) =>
-    `${x.media_type || "Anime"}:${x.repo_owner || "TheYogMehta"}:${x.ext_name}`;
+    `${x.media_type || "Anime"}:${(x.repo_owner || "TheYogMehta").toLowerCase()}:${String(x.ext_name || "").toLowerCase()}`;
+
+  const extSignature = extensions.map(makeKey).sort().join("|");
 
   useEffect(() => {
     setSelected(new Set(extensions.map(makeKey)));
-  }, [extensions]);
+  }, [extSignature]);
 
   const toggleItem = (item) => {
     const k = makeKey(item);
@@ -41,18 +43,22 @@ export default function MissingExtensionsModal({
       if (!res.ok || data.error) {
         throw new Error(data.error || "Failed to install extensions");
       }
-      if (onUpdated) onUpdated(data.remaining || []);
       if (data.failed?.length) {
+        if (onUpdated) onUpdated(data.remaining || []);
+        const firstErr = data.failed[0]?.error
+          ? ` (${data.failed[0].ext_name}: ${data.failed[0].error})`
+          : "";
         swalError(
           "Partial Install",
-          `Installed ${data.installed?.length || 0}, failed ${data.failed.length}.`,
+          `Installed ${data.installed?.length || 0}, failed ${data.failed.length}.${firstErr}`,
         );
       } else {
+        if (onClose) onClose();
+        if (onUpdated) onUpdated(data.remaining || []);
         swalSuccess(
           "Installed",
           `Downloaded ${data.installed?.length || 0} extension(s).`,
         );
-        if (onClose) onClose();
       }
     } catch (e) {
       swalError("Install Error", e.message);
@@ -69,9 +75,10 @@ export default function MissingExtensionsModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
-      if (onUpdated) onUpdated([]);
       if (onClose) onClose();
-    } catch (_) {
+      if (onUpdated) onUpdated([]);
+    } catch (e) {
+      swalError("Dismiss Error", e.message || "Failed to dismiss");
     } finally {
       setBusy(false);
     }
@@ -83,8 +90,7 @@ export default function MissingExtensionsModal({
         position: "fixed",
         inset: 0,
         zIndex: 9999,
-        background: "rgba(0, 0, 0, 0.72)",
-        backdropFilter: "blur(6px)",
+        background: "rgba(0, 0, 0, 0.78)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
@@ -93,7 +99,6 @@ export default function MissingExtensionsModal({
       onClick={() => onClose?.()}
     >
       <div
-        className="glass-panel"
         style={{
           width: "100%",
           maxWidth: 520,
@@ -102,8 +107,9 @@ export default function MissingExtensionsModal({
           flexDirection: "column",
           borderRadius: 14,
           padding: 20,
-          border: "1px solid var(--border)",
+          border: "1px solid var(--border, rgba(255,255,255,0.12))",
           background: "var(--bg-secondary, #18181b)",
+          boxShadow: "0 18px 48px rgba(0, 0, 0, 0.55)",
         }}
         onClick={(e) => e.stopPropagation()}
       >

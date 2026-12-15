@@ -272,13 +272,42 @@ public class MainActivity extends BridgeActivity {
             return;
         }
 
+        if ("anilist".equalsIgnoreCase(uri.getHost())) {
+            String token = uri.getQueryParameter("access_token");
+            if ((token == null || token.isEmpty()) && uri.getFragment() != null) {
+                for (String part : uri.getFragment().split("&")) {
+                    int eq = part.indexOf('=');
+                    if (eq > 0 && "access_token".equals(part.substring(0, eq))) {
+                        token = Uri.decode(part.substring(eq + 1));
+                        break;
+                    }
+                }
+            }
+            if (token != null && !token.isEmpty()) {
+                forwardAniListToken(token);
+            } else {
+                Log.w(TAG, "AniList deep link received without access_token: " + uri);
+            }
+            return;
+        }
+
+        if ("mangabaka".equalsIgnoreCase(uri.getHost())) {
+            String code = uri.getQueryParameter("code");
+            if (code != null && !code.isEmpty()) {
+                forwardOAuthCodeCallback("/mangabaka/callback", code);
+            } else {
+                Log.w(TAG, "MangaBaka deep link received without code: " + uri);
+            }
+            return;
+        }
+
         String code = uri.getQueryParameter("code");
         if (code == null || code.isEmpty()) {
             Log.w(TAG, "Deep link received without code parameter: " + uri);
             return;
         }
 
-        forwardMalCallback(code);
+        forwardOAuthCodeCallback("/mal/callback", code);
     }
 
     private void forwardSyncRecover(String syncKey) {
@@ -336,12 +365,43 @@ public class MainActivity extends BridgeActivity {
         }, "sync-deep-link-thread").start();
     }
 
-    private void forwardMalCallback(String code) {
+    private void forwardAniListToken(String accessToken) {
+        new Thread(() -> {
+            for (int attempt = 0; attempt < 20; attempt++) {
+                try {
+                    URL url = new URL("http://127.0.0.1:" + SERVER_PORT + "/api/anilist/token-callback");
+                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    conn.setDoOutput(true);
+                    conn.setConnectTimeout(3000);
+                    conn.setReadTimeout(15000);
+                    String body = new org.json.JSONObject().put("access_token", accessToken).toString();
+                    try (java.io.OutputStream os = conn.getOutputStream()) {
+                        os.write(body.getBytes("UTF-8"));
+                    }
+                    int status = conn.getResponseCode();
+                    conn.disconnect();
+                    Log.i(TAG, "AniList callback forwarded, HTTP " + status);
+                    return;
+                } catch (Exception e) {
+                    try {
+                        Thread.sleep(1500);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+            }
+        }).start();
+    }
+
+    private void forwardOAuthCodeCallback(String path, String code) {
         new Thread(() -> {
             for (int attempt = 0; attempt < 20; attempt++) {
                 try {
                     String encoded = URLEncoder.encode(code, "UTF-8");
-                    URL url = new URL("http://127.0.0.1:" + SERVER_PORT + "/mal/callback?code=" + encoded);
+                    URL url = new URL("http://127.0.0.1:" + SERVER_PORT + path + "?code=" + encoded);
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                     conn.setConnectTimeout(3000);
                     conn.setReadTimeout(15000);
