@@ -172,6 +172,9 @@ export default function SettingsView({
   const [animeDownloadLocation, setAnimeDownloadLocation] = useState("");
   const [mangaDownloadLocation, setMangaDownloadLocation] = useState("");
   const [moviesDownloadLocation, setMoviesDownloadLocation] = useState("");
+  const [animeLibraryPaths, setAnimeLibraryPaths] = useState([]);
+  const [mangaLibraryPaths, setMangaLibraryPaths] = useState([]);
+  const [moviesLibraryPaths, setMoviesLibraryPaths] = useState([]);
   const [mangaAutoScrollSpeed, setMangaAutoScrollSpeed] = useState(2);
   const [browsingFolder, setBrowsingFolder] = useState(false);
   const [animeNamingScheme, setAnimeNamingScheme] = useState("default");
@@ -332,6 +335,130 @@ export default function SettingsView({
       else setMangaDownloadLocation(customPath.trim());
     }
   };
+
+  const handleAddLibraryPath = async (type) => {
+    const isMovies = type === "Movies";
+    const isAnime = type === "Anime";
+    const setter = isMovies
+      ? setMoviesLibraryPaths
+      : isAnime
+        ? setAnimeLibraryPaths
+        : setMangaLibraryPaths;
+
+    let chosenPath = "";
+    if (window.sharedStateAPI?.selectDirectory && !isMobileApp()) {
+      setBrowsingFolder(true);
+      try {
+        const result = await window.sharedStateAPI.selectDirectory("");
+        if (!result?.success || !result.path) return;
+        chosenPath = result.path.trim();
+      } catch (err) {
+        swalError("Could Not Pick Folder", err.message);
+        return;
+      } finally {
+        setBrowsingFolder(false);
+      }
+    } else {
+      const { value: customPath } = await Swal.fire({
+        background: "var(--bg-secondary)",
+        color: "var(--text-main)",
+        title: `Add ${isMovies ? "Movies & Series" : type} Library Path`,
+        input: "text",
+        inputPlaceholder: "/path/to/master/library",
+        text: `Enter folder path to read ${isMovies ? "movies and series" : type.toLowerCase()} from:`,
+        showCancelButton: true,
+        confirmButtonText: "Add Path",
+        confirmButtonColor: "var(--primary-accent)",
+      });
+      if (!customPath || !customPath.trim()) return;
+      chosenPath = customPath.trim();
+    }
+
+    if (chosenPath) {
+      setter((prev) =>
+        prev.includes(chosenPath) ? prev : [...prev, chosenPath],
+      );
+    }
+  };
+
+  const handleRemoveLibraryPath = (type, index) => {
+    const setter =
+      type === "Movies"
+        ? setMoviesLibraryPaths
+        : type === "Anime"
+          ? setAnimeLibraryPaths
+          : setMangaLibraryPaths;
+    setter((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const renderLibraryPathsControl = (type, paths) => (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 8,
+        width: "100%",
+        maxWidth: 460,
+      }}
+    >
+      {paths.length === 0 ? (
+        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+          Reading from Download Location (default)
+        </span>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {paths.map((p, idx) => (
+            <div
+              key={`${p}-${idx}`}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "6px 10px",
+                borderRadius: 8,
+                background: "rgba(255,255,255,0.04)",
+                border: "1px solid var(--border, rgba(255,255,255,0.1))",
+              }}
+            >
+              <FolderOpen size={14} style={{ flexShrink: 0, opacity: 0.7 }} />
+              <span
+                style={{
+                  flex: 1,
+                  fontSize: 12.5,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+                title={p}
+              >
+                {p}
+              </span>
+              <button
+                type="button"
+                className="tag-delete-btn"
+                onClick={() => handleRemoveLibraryPath(type, idx)}
+                title="Remove library path"
+                aria-label="Remove library path"
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div>
+        <button
+          type="button"
+          className="settings-market-btn download-location-btn"
+          onClick={() => handleAddLibraryPath(type)}
+          disabled={browsingFolder}
+        >
+          <Plus size={14} />
+          {browsingFolder ? "Browsing..." : "Add Library Path"}
+        </button>
+      </div>
+    </div>
+  );
 
   useEffect(() => {
     if (!window.sharedStateAPI || !window.sharedStateAPI.on) return;
@@ -955,6 +1082,15 @@ export default function SettingsView({
         setAnimeDownloadLocation(s.CustomDownloadLocationAnime || "");
         setMangaDownloadLocation(s.CustomDownloadLocationManga || "");
         setMoviesDownloadLocation(s.CustomDownloadLocationMovies || "");
+        setAnimeLibraryPaths(
+          Array.isArray(s.LibraryPathsAnime) ? s.LibraryPathsAnime : [],
+        );
+        setMangaLibraryPaths(
+          Array.isArray(s.LibraryPathsManga) ? s.LibraryPathsManga : [],
+        );
+        setMoviesLibraryPaths(
+          Array.isArray(s.LibraryPathsMovies) ? s.LibraryPathsMovies : [],
+        );
         setMangaAutoScrollSpeed(
           s.mangaAutoScrollSpeed !== undefined
             ? parseInt(s.mangaAutoScrollSpeed, 10) || 2
@@ -1230,6 +1366,8 @@ export default function SettingsView({
         : true)
     )
       dirty.downloadNotification = downloadNotification;
+    const arraysEqual = (a = [], b = []) =>
+      a.length === b.length && a.every((v, i) => v === b[i]);
     if (animeDownloadLocation !== (settings.CustomDownloadLocationAnime || ""))
       dirty.CustomDownloadLocationAnime = animeDownloadLocation;
     if (mangaDownloadLocation !== (settings.CustomDownloadLocationManga || ""))
@@ -1238,6 +1376,12 @@ export default function SettingsView({
       moviesDownloadLocation !== (settings.CustomDownloadLocationMovies || "")
     )
       dirty.CustomDownloadLocationMovies = moviesDownloadLocation;
+    if (!arraysEqual(animeLibraryPaths, settings.LibraryPathsAnime || []))
+      dirty.LibraryPathsAnime = animeLibraryPaths;
+    if (!arraysEqual(mangaLibraryPaths, settings.LibraryPathsManga || []))
+      dirty.LibraryPathsManga = mangaLibraryPaths;
+    if (!arraysEqual(moviesLibraryPaths, settings.LibraryPathsMovies || []))
+      dirty.LibraryPathsMovies = moviesLibraryPaths;
     if (mangaAutoScrollSpeed !== (settings.mangaAutoScrollSpeed || 2))
       dirty.mangaAutoScrollSpeed = mangaAutoScrollSpeed;
     if (animeNamingScheme !== (settings.animeNamingScheme || "default"))
@@ -1422,6 +1566,12 @@ export default function SettingsView({
       mangaDownloadLocation !== (settings.CustomDownloadLocationManga || "") ||
       moviesDownloadLocation !==
         (settings.CustomDownloadLocationMovies || "") ||
+      JSON.stringify(animeLibraryPaths) !==
+        JSON.stringify(settings.LibraryPathsAnime || []) ||
+      JSON.stringify(mangaLibraryPaths) !==
+        JSON.stringify(settings.LibraryPathsManga || []) ||
+      JSON.stringify(moviesLibraryPaths) !==
+        JSON.stringify(settings.LibraryPathsMovies || []) ||
       mangaAutoScrollSpeed !== (settings.mangaAutoScrollSpeed || 2) ||
       animeNamingScheme !== (settings.animeNamingScheme || "default") ||
       mangaNamingScheme !== (settings.mangaNamingScheme || "default") ||
@@ -1492,6 +1642,9 @@ export default function SettingsView({
     animeDownloadLocation,
     mangaDownloadLocation,
     moviesDownloadLocation,
+    animeLibraryPaths,
+    mangaLibraryPaths,
+    moviesLibraryPaths,
     mangaAutoScrollSpeed,
     animeNamingScheme,
     mangaNamingScheme,
@@ -2378,6 +2531,13 @@ export default function SettingsView({
                 </SettingsRow>
 
                 <SettingsRow
+                  label="Anime Library Paths"
+                  desc="Folders StrawVerse reads your Anime library from. Leave empty to read from your Anime Download Location. Add one or more paths to keep a master library separate from where new downloads are saved."
+                >
+                  {renderLibraryPathsControl("Anime", animeLibraryPaths)}
+                </SettingsRow>
+
+                <SettingsRow
                   label="Anime Download Naming"
                   desc="Format for downloaded anime video files. Plex / Jellyfin standard includes dynamic episode zero-padding (e.g. S01E0001 for 1000+ episode anime, S01E01 for standard series)."
                 >
@@ -2661,6 +2821,13 @@ export default function SettingsView({
                 </SettingsRow>
 
                 <SettingsRow
+                  label="Manga Library Paths"
+                  desc="Folders StrawVerse reads your Manga library from. Leave empty to read from your Manga Download Location. Add one or more paths to keep a master library separate from where new downloads are saved."
+                >
+                  {renderLibraryPathsControl("Manga", mangaLibraryPaths)}
+                </SettingsRow>
+
+                <SettingsRow
                   label="Manga Download Naming"
                   desc="Naming format for downloaded manga chapter archives (.cbz files)."
                 >
@@ -2770,6 +2937,13 @@ export default function SettingsView({
                       </button>
                     )}
                   </div>
+                </SettingsRow>
+
+                <SettingsRow
+                  label="Movies & Series Library Paths"
+                  desc="Folders StrawVerse reads your Movies & Series library from. Leave empty to read from your Movies & Series Download Location. Add one or more paths to keep a master library separate from where new downloads are saved."
+                >
+                  {renderLibraryPathsControl("Movies", moviesLibraryPaths)}
                 </SettingsRow>
 
                 <SettingsRow

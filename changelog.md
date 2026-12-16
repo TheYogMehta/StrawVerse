@@ -1,5 +1,13 @@
 # Changelog
 
+# [13.0.1] - 2026-12-16
+
+### Features & Fixes
+
+- **Separate Multiple Library Paths:** Added **Anime Library Paths**, **Manga Library Paths**, and **Movies & Series Library Paths** in Settings (`LibraryPathsAnime`, `LibraryPathsManga`, `LibraryPathsMovies`) so you can read from one or more master library folders without mixing in new downloads from your Download Location. Defaults to reading from the Download Location when left empty.
+- **Active Download Progress UI Fix:** Fixed an issue where active downloads were downloading in the background but remained stuck under **Upcoming Queue** / **"No Active Downloads"** because internal `/api/logger` progress updates (and deep-link protocol callbacks) were missing the `x-strawverse-app-token` header required by app-only lockdown.
+- **Verification Window ("Embed Only") Fix:** Prevented `ScrapperWindow` (`StrawVerse - Verification`) from popping up and stalling on non-challenge HTTP 403 `"Embed Only"` / direct-URL-blocked player pages.
+
 # [13.0.0] - 2026-12-15
 
 ### Multi-Tracker Sync & Linking (MyAnimeList, AniList, MangaBaka)

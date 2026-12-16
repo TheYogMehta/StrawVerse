@@ -396,6 +396,14 @@ function pageLooksLikeError(title, html, domain = "") {
   }
   const lowerTitle = (title || "").toLowerCase();
   const lowerHtml = (html || "").toLowerCase();
+  if (
+    lowerHtml.includes("embed only") ||
+    lowerHtml.includes("direct url access is not allowed") ||
+    lowerHtml.includes("within an authorised iframe") ||
+    lowerHtml.includes("within an authorized iframe")
+  ) {
+    return true;
+  }
   if (html && html.length > 300) {
     return (
       lowerTitle.includes("403") ||
@@ -987,8 +995,11 @@ global.cloudflarebypass = async (targetUrl, force = false, referer = null) => {
         const isHttpBlocked =
           global.LastScrapperResponseCode === 403 ||
           global.LastScrapperResponseCode === 503;
+        const isNonChallengeError =
+          !isChallenge && pageLooksLikeError(title, html, domain);
 
         if (
+          !isNonChallengeError &&
           shouldRevealScrapperWindow({
             iteration: i,
             isChallenge,
@@ -1017,6 +1028,19 @@ global.cloudflarebypass = async (targetUrl, force = false, referer = null) => {
           !currentWebUrl.startsWith("chrome-error://");
 
         const isExtLoaded = isPageLoadedForDomain(domain, title, html);
+
+        if (
+          isNonChallengeError &&
+          isNotInitialShell &&
+          !isWindowLoading &&
+          i >= 2
+        ) {
+          console.warn(
+            `[Bypass] Non-challenge error encountered on ${navUrl} ("${title}"). Aborting bypass.`,
+          );
+          hideScrapperWindow();
+          break;
+        }
 
         if (!isChallenge && !isHttpBlocked) {
           if (hasFreshClearance || clearanceCookie) {

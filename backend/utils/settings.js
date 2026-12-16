@@ -113,6 +113,26 @@ async function settingupdate(newSettings = {}) {
           : Math.min(Math.max(Number.isFinite(parsed) ? parsed : 1, 1), 2);
       } else if (k === "ffmpegCustomPath") {
         config[k] = typeof v === "string" ? v.trim() : "";
+      } else if (
+        k === "LibraryPathsAnime" ||
+        k === "LibraryPathsManga" ||
+        k === "LibraryPathsMovies"
+      ) {
+        const arr = Array.isArray(v)
+          ? v
+          : typeof v === "string" && v.trim()
+            ? [v]
+            : [];
+        const seen = new Set();
+        config[k] = arr
+          .map((p) =>
+            typeof p === "string" ? p.replace(/^["']|["']$/g, "").trim() : "",
+          )
+          .filter((p) => {
+            if (!p || seen.has(p)) return false;
+            seen.add(p);
+            return true;
+          });
       } else {
         config[k] = v;
       }
@@ -193,6 +213,35 @@ async function settingfetch() {
     ]) {
       if (typeof config?.[key] === "string") {
         config[key] = config[key].replace(/^["']|["']$/g, "").trim();
+      }
+    }
+
+    for (const key of [
+      "LibraryPathsAnime",
+      "LibraryPathsManga",
+      "LibraryPathsMovies",
+    ]) {
+      if (!Array.isArray(config?.[key])) {
+        config[key] = [];
+        changes = true;
+      } else {
+        const seen = new Set();
+        const cleaned = config[key]
+          .map((p) =>
+            typeof p === "string" ? p.replace(/^["']|["']$/g, "").trim() : "",
+          )
+          .filter((p) => {
+            if (!p || seen.has(p)) return false;
+            seen.add(p);
+            return true;
+          });
+        if (
+          cleaned.length !== config[key].length ||
+          cleaned.some((p, i) => p !== config[key][i])
+        ) {
+          config[key] = cleaned;
+          changes = true;
+        }
       }
     }
 
@@ -416,6 +465,9 @@ async function SettingsLoad() {
             CustomDownloadLocationAnime: null,
             CustomDownloadLocationManga: null,
             CustomDownloadLocationMovies: null,
+            LibraryPathsAnime: [],
+            LibraryPathsManga: [],
+            LibraryPathsMovies: [],
             mangaAutoScrollSpeed: 2,
             externalLogEnabled: true,
             maxLogFiles: 5,

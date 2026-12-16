@@ -264,3 +264,30 @@ test("cloudflarebypass(url, true) hides window and returns without 3s settle del
     `Expected <5500ms without 3s settle stall, got ${elapsedMs}ms`,
   );
 });
+
+test("cloudflarebypass(url, true) keeps ScrapperWindow hidden and aborts on Embed Only 403 pages", async (t) => {
+  const prevWin = global.ScrapperWindow;
+  const prevCode = global.LastScrapperResponseCode;
+  const embedOnlyStep = {
+    status: 403,
+    title: "Embed Only",
+    html: "<html><body><h1>Embed Only</h1><p>This player can only be accessed within an authorised iframe embed. Direct URL access is not allowed.</p></body></html>",
+    cookies: [],
+  };
+  const stub = createStubScrapperWindow([
+    embedOnlyStep,
+    embedOnlyStep,
+    embedOnlyStep,
+    embedOnlyStep,
+  ]);
+  global.ScrapperWindow = stub;
+  t.after(() => {
+    global.ScrapperWindow = prevWin;
+    global.LastScrapperResponseCode = prevCode;
+  });
+
+  await global.cloudflarebypass("https://example-embed.invalid/e/123", true);
+
+  assert.strictEqual(stub.counts.showCount, 0);
+  assert.strictEqual(stub.isVisible(), false);
+});

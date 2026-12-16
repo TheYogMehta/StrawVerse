@@ -414,10 +414,21 @@ async function getLibraryFolderSources(mediaType = null) {
 }
 
 async function resolveFolderInBases(type, candidateNames, primaryDir) {
-  const bases = [primaryDir];
+  const bases = [];
+  const addBase = (b) => {
+    if (typeof b === "string" && b.trim()) {
+      const trimmed = b.trim();
+      if (!bases.includes(trimmed)) bases.push(trimmed);
+    }
+  };
+  if (Array.isArray(primaryDir)) {
+    primaryDir.forEach(addBase);
+  } else {
+    addBase(primaryDir);
+  }
   const extraSources = await getLibraryFolderSources(type);
   for (const s of extraSources) {
-    if (s.path && !bases.includes(s.path)) bases.push(s.path);
+    addBase(s?.path);
   }
 
   for (const base of bases) {
@@ -447,10 +458,24 @@ async function getAllMetadata(
   filters = {},
   keyword = "",
 ) {
-  baseDir =
-    typeof baseDir === "string" && baseDir.trim()
-      ? baseDir
-      : getDownloadsFolder();
+  let baseDirs;
+  let includeDownloadsFallback = true;
+  if (Array.isArray(baseDir)) {
+    baseDirs = baseDir
+      .map((d) => (typeof d === "string" ? d.trim() : ""))
+      .filter(Boolean);
+    if (baseDirs.length === 0) {
+      baseDirs = [getDownloadsFolder()];
+    } else {
+      includeDownloadsFallback = false;
+    }
+  } else {
+    baseDirs = [
+      typeof baseDir === "string" && baseDir.trim()
+        ? baseDir.trim()
+        : getDownloadsFolder(),
+    ];
+  }
   if (!tables[type]) {
     throw new Error(`Invalid table: ${type}`);
   }
@@ -465,18 +490,24 @@ async function getAllMetadata(
         }
       }
     };
-    if (type === "Movies") {
-      addDir(path.join(baseDir, "MoviesSeries"));
-      addDir(path.join(baseDir, "Movies"));
-      addDir(baseDir);
+    for (const bDir of baseDirs) {
+      if (type === "Movies") {
+        addDir(path.join(bDir, "MoviesSeries"));
+        addDir(path.join(bDir, "Movies"));
+        addDir(bDir);
+      } else {
+        addDir(path.join(bDir, type));
+        addDir(bDir);
+      }
+    }
+    if (includeDownloadsFallback) {
       const downloadsRoot = getDownloadsFolder();
-      addDir(path.join(downloadsRoot, "MoviesSeries"));
-      addDir(path.join(downloadsRoot, "Movies"));
-    } else {
-      addDir(path.join(baseDir, type));
-      addDir(baseDir);
-      const downloadsRoot = getDownloadsFolder();
-      addDir(path.join(downloadsRoot, type));
+      if (type === "Movies") {
+        addDir(path.join(downloadsRoot, "MoviesSeries"));
+        addDir(path.join(downloadsRoot, "Movies"));
+      } else {
+        addDir(path.join(downloadsRoot, type));
+      }
     }
 
     const folders = [];
@@ -1463,10 +1494,17 @@ async function extractSubtitlesFromVideo(videoPath, epNum) {
 
 // Get Local Source By id
 async function getSourceById(type, baseDir, id, number, subdub, season = null) {
-  baseDir =
-    typeof baseDir === "string" && baseDir.trim()
-      ? baseDir
-      : getDownloadsFolder();
+  const baseDirs = Array.isArray(baseDir)
+    ? baseDir
+        .map((d) => (typeof d === "string" ? d.trim() : ""))
+        .filter(Boolean)
+    : typeof baseDir === "string" && baseDir.trim()
+      ? [baseDir.trim()]
+      : [];
+  if (baseDirs.length === 0) {
+    baseDirs.push(getDownloadsFolder());
+  }
+  const primaryBase = baseDirs[0];
   if (!tables[type]) {
     throw new Error(`Invalid table: ${type}`);
   }
@@ -1488,7 +1526,7 @@ async function getSourceById(type, baseDir, id, number, subdub, season = null) {
       [id, id],
     );
     if (metadata) {
-      await migrateLegacyFolderIfNeeded(type, metadata, baseDir);
+      await migrateLegacyFolderIfNeeded(type, metadata, primaryBase);
       folder_name =
         metadata.folder_name ||
         (metadata.title ? sanitizeFolderName(metadata.title) : id);
@@ -1502,10 +1540,10 @@ async function getSourceById(type, baseDir, id, number, subdub, season = null) {
     let folderPath = await resolveFolderInBases(
       type,
       [folder_name, sanitizeFolderName(folder_name)],
-      baseDir,
+      baseDirs,
     );
     if (!folderPath) {
-      folderPath = path.join(baseDir, type, folder_name);
+      folderPath = path.join(primaryBase, type, folder_name);
     }
     let finalPath = "";
     let fileFound = false;
@@ -1607,20 +1645,16 @@ async function getSourceById(type, baseDir, id, number, subdub, season = null) {
           [String(malId)],
         );
 
-        linked.forEach((r) => {
+        for (const r of linked) {
           if (r.folder_name && r.folder_name !== folder_name) {
-            let p = path.join(baseDir, type, r.folder_name);
-            if (
-              !fs.existsSync(p) &&
-              fs.existsSync(path.join(baseDir, r.folder_name))
-            ) {
-              p = path.join(baseDir, r.folder_name);
-            }
+            const p =
+              (await resolveFolderInBases(type, [r.folder_name], baseDirs)) ||
+              path.join(primaryBase, type, r.folder_name);
             if (!dirsToSearch.includes(p)) {
               dirsToSearch.push(p);
             }
           }
-        });
+        }
       } catch (err) {}
     } else {
       if (!dirsToSearch.includes(folderPath)) {
@@ -1752,7 +1786,15 @@ async function getSourceById(type, baseDir, id, number, subdub, season = null) {
 
 // find mapping ids
 async function FindMapping(type, AnimeMangaid, malid, dir) {
-  dir = typeof dir === "string" && dir.trim() ? dir : getDownloadsFolder();
+  const dirs = Array.isArray(dir)
+    ? dir.map((d) => (typeof d === "string" ? d.trim() : "")).filter(Boolean)
+    : typeof dir === "string" && dir.trim()
+      ? [dir.trim()]
+      : [];
+  if (dirs.length === 0) {
+    dirs.push(getDownloadsFolder());
+  }
+  const primaryDir = dirs[0];
   try {
     let data = {};
 
@@ -1830,7 +1872,7 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
         }
 
         if (FoundRow) {
-          await migrateLegacyFolderIfNeeded(type, FoundRow, dir);
+          await migrateLegacyFolderIfNeeded(type, FoundRow, primaryDir);
         }
 
         data.CustomTag = FoundRow?.CustomTag || "";
@@ -1906,7 +1948,7 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
           const matchedPath = await resolveFolderInBases(
             type,
             [AnimeMangaid, sanitized],
-            dir,
+            dirs,
           );
           if (matchedPath) {
             Downloads = [
@@ -1948,7 +1990,7 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
           };
 
           for (const SubDub of Downloads) {
-            await migrateLegacyFolderIfNeeded(type, SubDub, dir);
+            await migrateLegacyFolderIfNeeded(type, SubDub, primaryDir);
             let folderName =
               SubDub.folder_name || `${sanitizeFolderName(SubDub.title)}`;
             const cleanSeriesName = folderName
@@ -1962,10 +2004,10 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
             let folderPath = await resolveFolderInBases(
               type,
               candidateNames,
-              dir,
+              dirs,
             );
             if (!folderPath) {
-              folderPath = path.join(dir, type, folderName);
+              folderPath = path.join(primaryDir, type, folderName);
             }
             const folderExists = fs.existsSync(folderPath);
 
@@ -2094,7 +2136,7 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
           } catch (_) {}
         }
         if (mainRecord) {
-          await migrateLegacyFolderIfNeeded("Manga", mainRecord, dir);
+          await migrateLegacyFolderIfNeeded("Manga", mainRecord, primaryDir);
           malIdToUse = mainRecord.MalID || malIdToUse;
         }
 
@@ -2109,12 +2151,15 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
         }
         if (downloadsList.length === 0 && AnimeMangaid) {
           const sanitized = sanitizeFolderName(AnimeMangaid);
-          const candidateDirs = [
-            { path: path.join(dir, type, AnimeMangaid), folder: AnimeMangaid },
-            { path: path.join(dir, type, sanitized), folder: sanitized },
-            { path: path.join(dir, AnimeMangaid), folder: AnimeMangaid },
-            { path: path.join(dir, sanitized), folder: sanitized },
-          ];
+          const candidateDirs = [];
+          for (const d of dirs) {
+            candidateDirs.push(
+              { path: path.join(d, type, AnimeMangaid), folder: AnimeMangaid },
+              { path: path.join(d, type, sanitized), folder: sanitized },
+              { path: path.join(d, AnimeMangaid), folder: AnimeMangaid },
+              { path: path.join(d, sanitized), folder: sanitized },
+            );
+          }
           const matchedDir = candidateDirs.find((c) => fs.existsSync(c.path));
           if (matchedDir) {
             downloadsList = [
@@ -2178,10 +2223,10 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
             let folderPath = await resolveFolderInBases(
               type,
               [dRecord.folder_name, sanitizeFolderName(dRecord.folder_name)],
-              dir,
+              dirs,
             );
             if (!folderPath) {
-              folderPath = path.join(dir, type, dRecord.folder_name);
+              folderPath = path.join(primaryDir, type, dRecord.folder_name);
             }
             if (fs.existsSync(folderPath)) {
               const filesAndFolders = await fs.promises.readdir(folderPath, {

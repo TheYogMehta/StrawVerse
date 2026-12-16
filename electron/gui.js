@@ -245,6 +245,7 @@ const { checkForMappingUpdates } = require(
 // Express Server
 const crypto = require("crypto");
 const APP_ACCESS_TOKEN = crypto.randomBytes(24).toString("hex");
+global.APP_ACCESS_TOKEN = APP_ACCESS_TOKEN;
 const routes = require(path.join(backendDir, "routes", "index"));
 const appExpress = express();
 appExpress.set("trust proxy", false);
@@ -1332,7 +1333,10 @@ function handleCustomProtocolUrl(urlStr) {
       if (syncKey) {
         fetch(`http://localhost:${global.PORT}/api/cloud-sync/recover`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "x-strawverse-app-token": APP_ACCESS_TOKEN,
+          },
           body: JSON.stringify({ syncKey }),
         })
           .then((res) => {
@@ -1362,7 +1366,10 @@ function handleCustomProtocolUrl(urlStr) {
       if (token) {
         fetch(`http://localhost:${global.PORT}/api/anilist/token-callback`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            "x-strawverse-app-token": APP_ACCESS_TOKEN,
+          },
           body: JSON.stringify({ access_token: token }),
         })
           .then((res) => {

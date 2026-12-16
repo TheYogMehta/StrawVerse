@@ -56,7 +56,10 @@ const {
   rankMovieCandidates,
   detectIsSingleMovie,
 } = require("../utils/constants");
-const { getDownloadsFolder } = require("../utils/DirectoryMaker");
+const {
+  getDownloadsFolder,
+  getEffectiveLibraryPaths,
+} = require("../utils/DirectoryMaker");
 
 const router = express.Router();
 
@@ -714,13 +717,7 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
 
   try {
     const config = await settingfetch();
-    const customDir = isAnime
-      ? config?.CustomDownloadLocationAnime
-      : config?.CustomDownloadLocationManga;
-    const baseDir =
-      typeof customDir === "string" && customDir.trim()
-        ? customDir
-        : await getDownloadsFolder();
+    const { paths: libPaths } = getEffectiveLibraryPaths(AnimeManga, config);
 
     const candidateDirs = [];
     const addDir = (d) => {
@@ -731,8 +728,10 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
         }
       }
     };
-    addDir(path.join(baseDir, AnimeManga));
-    addDir(baseDir);
+    for (const baseDir of libPaths) {
+      addDir(path.join(baseDir, AnimeManga));
+      addDir(baseDir);
+    }
     const downloadsRoot = await getDownloadsFolder();
     addDir(path.join(downloadsRoot, AnimeManga));
 
@@ -1921,9 +1920,12 @@ router.post(
 
       if (AnimeManga === "Anime") {
         if (provider === "local") {
+          const lib = getEffectiveLibraryPaths("Anime", config);
           data = await getAllMetadata(
             "Anime",
-            config?.CustomDownloadLocationAnime,
+            lib.isCustomLibrary
+              ? lib.paths
+              : config?.CustomDownloadLocationAnime,
             filters?.page,
             filters?.tag,
             filters,
@@ -2035,9 +2037,12 @@ router.post(
         }
       } else if (AnimeManga === "Manga") {
         if (provider === "local") {
+          const lib = getEffectiveLibraryPaths("Manga", config);
           data = await getAllMetadata(
             "Manga",
-            config?.CustomDownloadLocationManga,
+            lib.isCustomLibrary
+              ? lib.paths
+              : config?.CustomDownloadLocationManga,
             filters?.page,
             filters?.tag,
             filters,
@@ -2159,9 +2164,12 @@ router.post(
         }
       } else if (AnimeManga === "Movies") {
         if (provider === "local") {
+          const lib = getEffectiveLibraryPaths("Movies", config);
           data = await getAllMetadata(
             "Movies",
-            config?.CustomDownloadLocationMovies,
+            lib.isCustomLibrary
+              ? lib.paths
+              : config?.CustomDownloadLocationMovies,
             filters?.page,
             filters?.tag,
             filters,
@@ -2691,11 +2699,7 @@ router.post(
           AnimeManga,
           id,
           null,
-          AnimeManga === "Anime"
-            ? setting?.CustomDownloadLocationAnime
-            : AnimeManga === "Movies"
-              ? setting?.CustomDownloadLocationMovies
-              : setting?.CustomDownloadLocationManga,
+          getEffectiveLibraryPaths(AnimeManga, setting).paths,
         );
         if (AnimeLocalInfo && AnimeLocalInfo.id) {
           Object.assign(data, AnimeLocalInfo);
@@ -4271,12 +4275,7 @@ router.post(
       ) {
         try {
           const cfg = await settingfetch();
-          const baseDir =
-            AnimeManga === "Movies"
-              ? cfg?.CustomDownloadLocationMovies ||
-                (await getDownloadsFolder())
-              : cfg?.CustomDownloadLocationAnime ||
-                (await getDownloadsFolder());
+          const { paths: libPaths } = getEffectiveLibraryPaths(AnimeManga, cfg);
           const candidates = [];
           if (data.folder_name) {
             const cleanFolder = String(data.folder_name)
@@ -4297,23 +4296,29 @@ router.post(
           }
 
           let matchedFolderPath = null;
-          for (const cand of candidates) {
-            if (!cand) continue;
-            let fp = path.join(baseDir, AnimeManga, cand);
-            if (
-              AnimeManga === "Movies" &&
-              !fs.existsSync(fp) &&
-              fs.existsSync(path.join(baseDir, "MoviesSeries", cand))
-            ) {
-              fp = path.join(baseDir, "MoviesSeries", cand);
+          for (const baseDir of libPaths) {
+            for (const cand of candidates) {
+              if (!cand) continue;
+              let fp = path.join(baseDir, AnimeManga, cand);
+              if (
+                AnimeManga === "Movies" &&
+                !fs.existsSync(fp) &&
+                fs.existsSync(path.join(baseDir, "MoviesSeries", cand))
+              ) {
+                fp = path.join(baseDir, "MoviesSeries", cand);
+              }
+              if (
+                !fs.existsSync(fp) &&
+                fs.existsSync(path.join(baseDir, cand))
+              ) {
+                fp = path.join(baseDir, cand);
+              }
+              if (fs.existsSync(fp)) {
+                matchedFolderPath = fp;
+                break;
+              }
             }
-            if (!fs.existsSync(fp) && fs.existsSync(path.join(baseDir, cand))) {
-              fp = path.join(baseDir, cand);
-            }
-            if (fs.existsSync(fp)) {
-              matchedFolderPath = fp;
-              break;
-            }
+            if (matchedFolderPath) break;
           }
 
           if (matchedFolderPath) {
@@ -4400,9 +4405,7 @@ router.post(
             AnimeManga,
             data.id || id,
             data.malid || null,
-            AnimeManga === "Anime"
-              ? setting?.CustomDownloadLocationAnime
-              : setting?.CustomDownloadLocationMovies,
+            getEffectiveLibraryPaths(AnimeManga, setting).paths,
           );
           if (
             dlCheck &&
@@ -4422,7 +4425,7 @@ router.post(
             AnimeManga,
             data.id || id,
             data.malid || null,
-            setting?.CustomDownloadLocationManga,
+            getEffectiveLibraryPaths("Manga", setting).paths,
           );
           if (
             dlCheck &&
@@ -4607,11 +4610,7 @@ router.post("/api/info/items", async (req, res) => {
           type,
           id,
           null,
-          type === "Anime"
-            ? setting?.CustomDownloadLocationAnime
-            : type === "Movies"
-              ? setting?.CustomDownloadLocationMovies
-              : setting?.CustomDownloadLocationManga,
+          getEffectiveLibraryPaths(type, setting).paths,
         );
         if (isVideo && dlCheck && Array.isArray(dlCheck.DownloadedEpisodes)) {
           data.DownloadedEpisodes = dlCheck.DownloadedEpisodes;
@@ -4758,14 +4757,11 @@ router.post("/api/watch", async (req, res) => {
       };
 
       const mediaType = req.body.type === "Movies" ? "Movies" : "Anime";
-      const downloadLocation =
-        mediaType === "Movies"
-          ? config?.CustomDownloadLocationMovies
-          : config?.CustomDownloadLocationAnime;
+      const { paths: libPaths } = getEffectiveLibraryPaths(mediaType, config);
 
       const SourcesData = await getSourceById(
         mediaType,
-        downloadLocation,
+        libPaths,
         ep,
         epNum,
         subdub,
@@ -4872,6 +4868,15 @@ async function getAllowedMediaBases() {
       config?.CustomDownloadLocationAnime,
       config?.CustomDownloadLocationManga,
       config?.CustomDownloadLocationMovies,
+      ...(Array.isArray(config?.LibraryPathsAnime)
+        ? config.LibraryPathsAnime
+        : []),
+      ...(Array.isArray(config?.LibraryPathsManga)
+        ? config.LibraryPathsManga
+        : []),
+      ...(Array.isArray(config?.LibraryPathsMovies)
+        ? config.LibraryPathsMovies
+        : []),
       ...extraSources.map((s) => s.path),
     ]) {
       if (loc && typeof loc === "string") {
@@ -5026,7 +5031,7 @@ router.post("/api/read", async (req, res) => {
       try {
         SourcesData = await getSourceById(
           "Manga",
-          config?.CustomDownloadLocationManga,
+          getEffectiveLibraryPaths("Manga", config).paths,
           MangaID,
           chapterID,
         );

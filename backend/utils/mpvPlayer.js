@@ -18,6 +18,7 @@ const {
   settingfetch,
 } = require("./settings");
 const { getSourceById } = require("./Metadata");
+const { getEffectiveLibraryPaths } = require("./DirectoryMaker");
 const {
   processServer,
   fetchEpisodeSources,
@@ -647,10 +648,7 @@ async function playInMpv(window, options) {
     if (!mediaId && !title) return false;
     try {
       const config = await settingfetch();
-      const customDir =
-        mediaType === "Movies"
-          ? config?.CustomDownloadLocationMovies
-          : config?.CustomDownloadLocationAnime;
+      const { paths: customDir } = getEffectiveLibraryPaths(mediaType, config);
       let localData = null;
       if (mediaId) {
         localData = await getSourceById(
@@ -2464,13 +2462,21 @@ async function playInMpv(window, options) {
                       );
                     }
                     try {
-                      if (window && !window.isDestroyed() && window.webContents) {
-                        window.webContents.send("mal", { LoggedIn: Boolean(global.MalLoggedIn) });
+                      if (
+                        window &&
+                        !window.isDestroyed() &&
+                        window.webContents
+                      ) {
+                        window.webContents.send("mal", {
+                          LoggedIn: Boolean(global.MalLoggedIn),
+                        });
                       }
                     } catch (_) {}
                   })
                   .catch((err) => {
-                    logger.warn(`[MPV] Quick-add watching failed: ${err.message}`);
+                    logger.warn(
+                      `[MPV] Quick-add watching failed: ${err.message}`,
+                    );
                   });
               }
               pendingAction = null;

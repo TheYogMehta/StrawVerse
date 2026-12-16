@@ -45,7 +45,7 @@ const {
 } = require("../utils/db");
 const { switchProviderMetadata } = require("../utils/providerSwitch");
 const { exec } = require("child_process");
-const { GetDir } = require("../utils/DirectoryMaker");
+const { GetDir, getEffectiveLibraryPaths } = require("../utils/DirectoryMaker");
 const ImageCacheManager = require("../utils/ImageCacheManager");
 const { resolveMalIdFromMapping } = require("../utils/mappingResolver");
 
@@ -71,6 +71,27 @@ function normalizeLibraryType(rawType, id = null) {
     return "Manga";
   }
   return "Anime";
+}
+
+async function resolveFolderAcrossBases(type, id, subdub = null) {
+  const config = await settingfetch();
+  const { paths: libPaths } = getEffectiveLibraryPaths(type, config);
+  const dlDir = await getBaseDownloadDir(type);
+  const bases = [];
+  for (const b of [...libPaths, dlDir]) {
+    if (typeof b === "string" && b.trim() && !bases.includes(b.trim())) {
+      bases.push(b.trim());
+    }
+  }
+  let fallback = null;
+  for (const base of bases) {
+    const candidate = await resolveDownloadFolder(type, id, subdub, base);
+    if (!fallback) fallback = candidate;
+    if (candidate && fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return fallback;
 }
 
 // View tags for Anime/Manga/Movies in custom user order
@@ -561,8 +582,7 @@ router.post("/api/local/tags/add", async (req, res) => {
       (CustomTag !== undefined && (tagValue === "" || tagValue === "[]"))
     ) {
       try {
-        const baseDir = await getBaseDownloadDir(type);
-        const typeDir = await resolveDownloadFolder(type, id, null, baseDir);
+        const typeDir = await resolveFolderAcrossBases(type, id, null);
         if (typeDir && fs.existsSync(typeDir)) {
           await fs.promises.rm(typeDir, { recursive: true, force: true });
           logger.info(`[tags/add] Deleted download folder: ${typeDir}`);
@@ -648,8 +668,7 @@ router.post("/api/local/tags/remove", async (req, res) => {
     if (!id || !type) throw new Error("ID or Type is missing");
     type = normalizeLibraryType(type, id);
 
-    const baseDir = await getBaseDownloadDir(type);
-    let typeDir = await resolveDownloadFolder(type, id, null, baseDir);
+    let typeDir = await resolveFolderAcrossBases(type, id, null);
 
     let dbRecord = null;
     try {
@@ -746,8 +765,7 @@ router.post("/api/local/delete", async (req, res) => {
       throw new Error("Missing or invalid parameters");
     }
 
-    const baseDir = await getBaseDownloadDir(type);
-    let typeDir = await resolveDownloadFolder(type, id, subdub, baseDir);
+    let typeDir = await resolveFolderAcrossBases(type, id, subdub);
 
     if (!fs.existsSync(typeDir)) {
       throw new Error(`${type} folder not found on disk`);
@@ -1021,11 +1039,13 @@ router.post("/api/local/open", async (req, res) => {
     let targetPath = customPath || "";
 
     if (!targetPath) {
-      const baseDir = await getBaseDownloadDir(type);
+      const config = await settingfetch();
+      const { paths: libPaths } = getEffectiveLibraryPaths(type, config);
+      const baseDir = libPaths[0] || (await getBaseDownloadDir(type));
       if (!id) {
         targetPath = baseDir;
       } else {
-        targetPath = await resolveDownloadFolder(type, id, subdub, baseDir);
+        targetPath = await resolveFolderAcrossBases(type, id, subdub);
         let searchDir = targetPath;
         if (season) {
           const sPad = String(season).padStart(2, "0");
