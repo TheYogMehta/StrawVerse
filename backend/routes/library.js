@@ -31,7 +31,10 @@ const {
   parseSeasonFolderNumber,
   detectIsSingleMovie,
 } = require("../utils/constants");
-const { updateHistory } = require("../utils/history");
+const {
+  updateHistory,
+  selectLatestProgressRecord,
+} = require("../utils/history");
 const { autoTrackMAL } = require("../utils/mal");
 const { autoTrackAniList } = require("../utils/anilist");
 const { autoTrackMangaBaka } = require("../utils/mangabaka");
@@ -1606,71 +1609,11 @@ router.get("/api/history/progress", async (req, res) => {
 
       const uniqueRecords = Array.from(numMap.values());
 
-      // In-progress records (started reading/watching, not completed)
-      const inProgressRecords = uniqueRecords.filter(
-        (h) =>
-          h.is_completed === 0 &&
-          (Number(h[currentCol]) > 0 || Number(h.time_spent) > 0),
+      const { targetRecord, targetSuggestedNum } = selectLatestProgressRecord(
+        uniqueRecords,
+        history,
+        { isVideo, isMovies, numCol, currentCol, dateCol },
       );
-
-      // Completed records
-      const completedRecords = uniqueRecords.filter(
-        (h) => h.is_completed === 1,
-      );
-
-      let targetRecord = null;
-      let targetSuggestedNum = null;
-
-      if (inProgressRecords.length > 0) {
-        // Sort in-progress by number descending
-        inProgressRecords.sort((a, b) => Number(b[numCol]) - Number(a[numCol]));
-        const highestInProgress = inProgressRecords[0];
-
-        const maxCompletedNum =
-          completedRecords.length > 0
-            ? Math.max(...completedRecords.map((h) => Number(h[numCol])))
-            : -1;
-
-        if (Number(highestInProgress[numCol]) >= maxCompletedNum) {
-          // Normal forward reading: user is currently inside this chapter/episode
-          targetRecord = highestInProgress;
-          targetSuggestedNum = Number(highestInProgress[numCol]);
-        } else {
-          // In-progress number is lower than max completed number:
-          // Check if user is actively re-reading (timestamp is much newer than completed)
-          const highestCompRec = completedRecords.find(
-            (h) => Number(h[numCol]) === maxCompletedNum,
-          );
-          const inProgTime = new Date(highestInProgress[dateCol]).getTime();
-          const compTime = highestCompRec
-            ? new Date(highestCompRec[dateCol]).getTime()
-            : 0;
-          if (inProgTime > compTime + 120000) {
-            targetRecord = highestInProgress;
-            targetSuggestedNum = Number(highestInProgress[numCol]);
-          } else {
-            // User already completed higher chapters; resume next after highest completed
-            targetRecord = highestCompRec;
-            targetSuggestedNum = maxCompletedNum + 1;
-          }
-        }
-      } else if (completedRecords.length > 0) {
-        // All read records are completed: continue with next chapter/episode after highest completed
-        completedRecords.sort((a, b) => Number(b[numCol]) - Number(a[numCol]));
-        targetRecord = completedRecords[0];
-        targetSuggestedNum = Number(targetRecord[numCol]) + 1;
-      } else {
-        // Fallback to most recently updated record
-        history.sort(
-          (a, b) =>
-            new Date(b[dateCol]).getTime() - new Date(a[dateCol]).getTime(),
-        );
-        targetRecord = history[0];
-        targetSuggestedNum =
-          targetRecord.is_completed === 1
-            ? Number(targetRecord[numCol]) + 1
-            : Number(targetRecord[numCol]);
-      }
 
       const latest = targetRecord || history[0];
       lastProgress = isVideo

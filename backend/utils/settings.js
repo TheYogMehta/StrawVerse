@@ -1924,12 +1924,13 @@ async function HandleExtensions(
         } catch (_) {}
       }
 
+      let iconDest = null;
       try {
         const repoIconDir = path.join(ScraperIcons, RepoOwner);
         if (!fs.existsSync(repoIconDir)) {
           fs.mkdirSync(repoIconDir, { recursive: true });
         }
-        const iconDest = path.join(repoIconDir, `${ExtensionName}.ico`);
+        iconDest = path.join(repoIconDir, `${ExtensionName}.ico`);
         const legacyIconDest = path.join(ScraperIcons, `${ExtensionName}.ico`);
         if (fs.existsSync(legacyIconDest)) {
           try {
@@ -1961,7 +1962,7 @@ async function HandleExtensions(
         // Roll back the broken file so it doesn't leave orphan/corrupt scrapers on disk
         try {
           if (fs.existsSync(extensionPath)) fs.unlinkSync(extensionPath);
-          if (fs.existsSync(iconDest)) fs.unlinkSync(iconDest);
+          if (iconDest && fs.existsSync(iconDest)) fs.unlinkSync(iconDest);
         } catch (_) {}
         return {
           type: "error",

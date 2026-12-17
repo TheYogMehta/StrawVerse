@@ -4,6 +4,13 @@ const { getQueue, updateQueue, isQueuePaused } = require("../utils/queue");
 const ImageCacheManager = require("../utils/ImageCacheManager");
 const { getCurrentAppVersion } = require("../utils/constants");
 const { getChangelog } = require("../utils/changelog");
+const { getKeyValue, setKeyValue, run } = require("../utils/db");
+const { maskApiKey } = require("../utils/mediaEnrichment");
+const {
+  sanitizeUIState,
+  getPayloadByteSize,
+  UI_STATE_MAX_BYTES,
+} = require("../utils/uiState");
 const {
   getFfmpegDiagnostics,
   invalidateBinaryCache,
@@ -311,6 +318,61 @@ router.post("/api/extensions", async (req, res) => {
   }
 });
 
+// Optional TMDB API Key configuration (stored server-side, never returned raw)
+router.get("/api/settings/tmdb-key", async (req, res) => {
+  try {
+    const rawKey = await getKeyValue("Settings", "tmdbApiKey");
+    const hasKey = typeof rawKey === "string" && rawKey.trim().length > 0;
+    return res.json({
+      configured: hasKey,
+      masked: hasKey ? maskApiKey(rawKey) : null,
+    });
+  } catch (err) {
+    logger.error("Failed to read TMDB key status: " + err.message);
+    return res.status(500).json({ error: "Failed to read TMDB key status" });
+  }
+});
+
+router.post("/api/settings/tmdb-key", async (req, res) => {
+  try {
+    const apiKey = typeof req.body?.apiKey === "string" ? req.body.apiKey.trim() : "";
+    if (!apiKey || apiKey.length < 16 || apiKey.length > 512 || /\s/.test(apiKey)) {
+      return res.status(400).json({
+        error: "Invalid TMDB API key or Read Access Token (16-512 chars, no spaces)",
+      });
+    }
+    await setKeyValue("Settings", "tmdbApiKey", apiKey);
+    try {
+      await run("DELETE FROM MediaEnrichmentCache WHERE cache_key LIKE 'movies:tmdb:%'");
+    } catch (_) {}
+    return res.json({
+      success: true,
+      configured: true,
+      masked: maskApiKey(apiKey),
+    });
+  } catch (err) {
+    logger.error("Failed to save TMDB key: " + err.message);
+    return res.status(500).json({ error: "Failed to save TMDB API key" });
+  }
+});
+
+router.delete("/api/settings/tmdb-key", async (req, res) => {
+  try {
+    await setKeyValue("Settings", "tmdbApiKey", null);
+    try {
+      await run("DELETE FROM MediaEnrichmentCache WHERE cache_key LIKE 'movies:tmdb:%'");
+    } catch (_) {}
+    return res.json({
+      success: true,
+      configured: false,
+      masked: null,
+    });
+  } catch (err) {
+    logger.error("Failed to clear TMDB key: " + err.message);
+    return res.status(500).json({ error: "Failed to clear TMDB API key" });
+  }
+});
+
 // FFmpeg binary & hardware encoder diagnostics
 router.get("/api/system/ffmpeg", async (req, res) => {
   try {
@@ -348,6 +410,63 @@ router.post("/api/system/ffmpeg/recheck", async (req, res) => {
   } catch (err) {
     logger.error("Failed to recheck FFmpeg diagnostics: " + err.message);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Persisted UI workspace state (navigation, layout, filters, scroll)
+router.get("/api/state/ui", async (req, res) => {
+  try {
+    const raw = await getKeyValue("Settings", "uiState");
+    const state = sanitizeUIState(raw);
+    return res.json({ ok: true, state });
+  } catch (err) {
+    logger.error("Failed to read UI state: " + err.message);
+    return res.status(500).json({ ok: false, error: "Failed to read UI state" });
+  }
+});
+
+router.put("/api/state/ui", async (req, res) => {
+  try {
+    const rawCandidate =
+      req.body && typeof req.body === "object" && "state" in req.body
+        ? req.body.state
+        : req.body;
+
+    if (
+      !rawCandidate ||
+      typeof rawCandidate !== "object" ||
+      Array.isArray(rawCandidate)
+    ) {
+      return res.status(400).json({ ok: false, error: "Invalid UI state payload" });
+    }
+
+    if (getPayloadByteSize(rawCandidate) > UI_STATE_MAX_BYTES) {
+      return res.status(413).json({
+        ok: false,
+        error: `UI state payload exceeds ${UI_STATE_MAX_BYTES} byte limit`,
+      });
+    }
+
+    const sanitized = sanitizeUIState(rawCandidate);
+    if (!sanitized) {
+      return res.status(400).json({
+        ok: false,
+        error: "Unsupported or invalid UI state schema",
+      });
+    }
+
+    if (getPayloadByteSize(sanitized) > UI_STATE_MAX_BYTES) {
+      return res.status(413).json({
+        ok: false,
+        error: `Sanitized UI state payload exceeds ${UI_STATE_MAX_BYTES} byte limit`,
+      });
+    }
+
+    await setKeyValue("Settings", "uiState", sanitized);
+    return res.json({ ok: true, state: sanitized });
+  } catch (err) {
+    logger.error("Failed to save UI state: " + err.message);
+    return res.status(500).json({ ok: false, error: "Failed to save UI state" });
   }
 });
 

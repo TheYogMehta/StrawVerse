@@ -2,6 +2,7 @@ import { Search, SlidersHorizontal } from "lucide-react";
 import Dropdown from "../common/Dropdown";
 
 export default function CatalogHeader({
+  viewName,
   provider,
   type,
   discoverTab,
@@ -20,20 +21,28 @@ export default function CatalogHeader({
   const typeOptions = [
     { value: "Anime", label: "Anime" },
     { value: "Manga", label: "Manga" },
-    ...(provider !== "mal"
-      ? [{ value: "Movies", label: "Movies & Series" }]
-      : []),
+    { value: "Movies", label: "Movies & Series" },
   ];
+
+  const headerMode =
+    viewName ||
+    (provider === "local"
+      ? "home"
+      : provider === "provider"
+        ? "discover"
+        : "filters");
 
   return (
     <header className="catalog-header">
       <div className="header-left-section">
         <div className="header-title-group">
-          {provider === "local" && <h1 className="catalog-title">Home</h1>}
-          {provider === "provider" && (
+          {headerMode === "home" && <h1 className="catalog-title">Home</h1>}
+          {headerMode === "discover" && (
             <h1 className="catalog-title">Discover</h1>
           )}
-          {provider === "mal" && <h1 className="catalog-title">Filters</h1>}
+          {headerMode === "filters" && (
+            <h1 className="catalog-title">Filters</h1>
+          )}
           {provider === "provider" && type === "Anime" && (
             <div className="discover-sub-tabs">
               <button

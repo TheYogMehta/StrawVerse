@@ -9,9 +9,15 @@ const path = require("path");
 const os = require("os");
 const axios = require("axios");
 const { logger } = require("./AppLogger");
+const { setKeyValue } = require("./db");
 
 const activeTempSubDirs = new Set();
-const { updateHistory, parseSeconds } = require("./history");
+const {
+  MAX_VIDEO_DURATION_SECONDS,
+  updateHistory,
+  parseSeconds,
+  computeResumeTime,
+} = require("./history");
 const {
   providerFetch,
   isLanguagePreferred,
@@ -463,6 +469,236 @@ const toProxyUrl = (url, customHeaders, prefQuality = "") => {
   return `${base}/segment.ts?url=${encodeURIComponent(url)}${refParam}`;
 };
 
+function resolveMpvResumeState({
+  db,
+  mediaId,
+  mediaType,
+  title,
+  episode,
+  season,
+  duration = 0,
+  currentTime,
+} = {}) {
+  let startSeek = currentTime !== undefined ? currentTime : 0;
+  let restoredSubdub = null;
+  let matchedRecord = null;
+
+  if ((!mediaId && !title) || !db) {
+    return { startSeek, subdub: restoredSubdub, matchedRecord };
+  }
+
+  const isMovies = mediaType === "Movies";
+  const histTable = isMovies ? "SeriesMovieWatchHistory" : "WatchHistory";
+  const idCol = isMovies ? "movie_id" : "anime_id";
+  const titleCol = isMovies ? "title" : "anime_title";
+  const parsedSeason = isMovies && season ? parseInt(season, 10) || 1 : 1;
+  const seasonClause = isMovies
+    ? ` AND (season = ? OR (? = 1 AND season IS NULL))`
+    : ``;
+  const seasonParams = isMovies ? [parsedSeason, parsedSeason] : [];
+
+  let queryIds = mediaId ? [mediaId] : [];
+  const candidateTitles = [];
+  const addCandidateTitle = (t) => {
+    if (!t || typeof t !== "string") return;
+    const trimmed = t.trim();
+    if (!trimmed || trimmed === "Anime" || trimmed === "Movie" || trimmed === "Movies") {
+      return;
+    }
+    if (!candidateTitles.some((existing) => existing.toLowerCase() === trimmed.toLowerCase())) {
+      candidateTitles.push(trimmed);
+    }
+  };
+  addCandidateTitle(title);
+
+  try {
+    if (mediaId) {
+      if (isMovies) {
+        const localRec = db
+          .prepare("SELECT title FROM Movies WHERE id = ?")
+          .get(mediaId);
+        if (localRec?.title) {
+          addCandidateTitle(localRec.title);
+        }
+      } else {
+        const localRec = db
+          .prepare("SELECT MalID, title FROM Anime WHERE id = ?")
+          .get(mediaId);
+        if (localRec?.title) {
+          addCandidateTitle(localRec.title);
+        }
+        if (localRec && localRec.MalID) {
+          const siblings = db
+            .prepare("SELECT id FROM Anime WHERE MalID = ?")
+            .all(localRec.MalID);
+          siblings.forEach((s) => {
+            if (s.id) queryIds.push(s.id);
+          });
+        }
+      }
+    }
+  } catch (e) {}
+  queryIds = Array.from(new Set(queryIds));
+
+  let whereEntity = "";
+  const entityParams = [];
+  if (queryIds.length > 0 && candidateTitles.length > 0) {
+    const idPh = queryIds.map(() => "?").join(",");
+    const titlePh = candidateTitles.map(() => "LOWER(?)").join(",");
+    whereEntity = `(${idCol} IN (${idPh}) OR LOWER(${titleCol}) IN (${titlePh}))`;
+    entityParams.push(...queryIds, ...candidateTitles);
+  } else if (queryIds.length > 0) {
+    const idPh = queryIds.map(() => "?").join(",");
+    whereEntity = `${idCol} IN (${idPh})`;
+    entityParams.push(...queryIds);
+  } else if (candidateTitles.length > 0) {
+    const titlePh = candidateTitles.map(() => "LOWER(?)").join(",");
+    whereEntity = `LOWER(${titleCol}) IN (${titlePh})`;
+    entityParams.push(...candidateTitles);
+  }
+
+  if (!whereEntity) {
+    return { startSeek, subdub: restoredSubdub, matchedRecord };
+  }
+
+  let historyRec = null;
+  const parsedEp = parseFloat(episode || 1);
+  const strEp = String(episode);
+
+  historyRec = db
+    .prepare(
+      `SELECT id, "current_time" AS current_time, duration, is_completed, episode_number, ${isMovies ? "season, " : ""}sub_dub FROM ${histTable} WHERE ${whereEntity} AND (episode_number = ? OR CAST(episode_number AS REAL) = ? OR episode_number = ?)${seasonClause} ORDER BY last_watched DESC, id DESC LIMIT 1`,
+    )
+    .get(...entityParams, parsedEp, parsedEp, strEp, ...seasonParams);
+
+  let fallbackRec = null;
+  if (!historyRec) {
+    fallbackRec = db
+      .prepare(
+        `SELECT id, "current_time" AS current_time, duration, is_completed, episode_number, ${isMovies ? "season, " : ""}sub_dub FROM ${histTable} WHERE ${whereEntity}${seasonClause} ORDER BY last_watched DESC, id DESC LIMIT 1`,
+      )
+      .get(...entityParams, ...seasonParams);
+  }
+
+  const activeRec = historyRec || fallbackRec;
+  matchedRecord = activeRec || null;
+
+  if (
+    activeRec &&
+    startSeek === 0 &&
+    activeRec.current_time !== undefined &&
+    activeRec.current_time !== null
+  ) {
+    const recEp = parseFloat(activeRec.episode_number);
+    const recSeason = isMovies ? Number(activeRec.season || 1) : 1;
+    const seasonMatches = !isMovies || recSeason === parsedSeason;
+    if (!isNaN(recEp) && Math.abs(recEp - parsedEp) < 0.01 && seasonMatches) {
+      const isFormattedStr =
+        typeof activeRec.current_time === "string" &&
+        activeRec.current_time.includes(":");
+      const rawSec = parseSeconds(activeRec.current_time);
+      const recDur = parseSeconds(activeRec.duration) || parseSeconds(duration) || 0;
+
+      // Migrate legacy formatted strings (e.g. "6:57") to raw seconds in DB
+      if (isFormattedStr && activeRec.id && rawSec > 0) {
+        try {
+          db.prepare(`UPDATE ${histTable} SET current_time = ? WHERE id = ?`).run(
+            rawSec,
+            activeRec.id,
+          );
+        } catch (_) {}
+      }
+
+      startSeek = computeResumeTime({
+        currentTime: activeRec.current_time,
+        duration: recDur,
+        isCompleted: activeRec.is_completed === 1,
+        rewindSeconds: 5,
+        endThresholdSeconds: 8,
+      });
+    }
+  }
+
+  if (activeRec && activeRec.sub_dub) {
+    restoredSubdub = activeRec.sub_dub;
+  }
+
+  return { startSeek, subdub: restoredSubdub, matchedRecord };
+}
+
+function createMpvResumeController({
+  initialStartSeek = 0,
+  usedCliStartFlag = false,
+} = {}) {
+  const verifyRequestId = 9901;
+  let expectedStartSeek = initialStartSeek > 0 ? initialStartSeek : 0;
+  let pendingSeekOnLoad =
+    !usedCliStartFlag && initialStartSeek > 0 ? initialStartSeek : null;
+  let awaitingInitialSeek = expectedStartSeek > 0;
+
+  return {
+    prepareForReuse(nextStartSeek = 0) {
+      expectedStartSeek = nextStartSeek > 0 ? nextStartSeek : 0;
+      pendingSeekOnLoad = nextStartSeek > 0 ? nextStartSeek : null;
+      awaitingInitialSeek = nextStartSeek > 0;
+    },
+    prepareForServerSwitch(resumePos = 0) {
+      expectedStartSeek = resumePos > 0 ? resumePos : 0;
+      pendingSeekOnLoad = resumePos > 0 ? resumePos : null;
+      awaitingInitialSeek = resumePos > 0;
+    },
+    onFileLoaded() {
+      if (pendingSeekOnLoad !== null && pendingSeekOnLoad > 0) {
+        const seekPos = Math.floor(pendingSeekOnLoad);
+        pendingSeekOnLoad = null;
+        return [{ command: ["seek", seekPos, "absolute"] }];
+      }
+      if (awaitingInitialSeek && expectedStartSeek >= 10) {
+        return [{ command: ["get_property", "time-pos"], request_id: verifyRequestId }];
+      }
+      awaitingInitialSeek = false;
+      return [];
+    },
+    onIpcReply(msg) {
+      if (!msg || msg.request_id !== verifyRequestId) {
+        return [];
+      }
+      if (typeof msg.data === "number" && msg.data < 5 && expectedStartSeek >= 10) {
+        return [{ command: ["seek", Math.floor(expectedStartSeek), "absolute"] }];
+      }
+      awaitingInitialSeek = false;
+      expectedStartSeek = 0;
+      return [];
+    },
+    onSeekingFinished(currentPos = 0) {
+      if (awaitingInitialSeek) {
+        if (
+          expectedStartSeek < 10 ||
+          currentPos >= Math.max(0, expectedStartSeek - 15)
+        ) {
+          awaitingInitialSeek = false;
+          expectedStartSeek = 0;
+        }
+      }
+    },
+    shouldAllowDbSave(pos = 0, elapsedSinceStartMs = 0) {
+      if (!awaitingInitialSeek) return true;
+      if (pos >= Math.max(5, expectedStartSeek - 15) || elapsedSinceStartMs >= 8000) {
+        awaitingInitialSeek = false;
+        return true;
+      }
+      return false;
+    },
+    getState() {
+      return {
+        expectedStartSeek,
+        pendingSeekOnLoad,
+        awaitingInitialSeek,
+      };
+    },
+  };
+}
+
 async function playInMpv(window, options) {
   if (!app || process.platform === "android") {
     throw new Error("MPV player is only supported on Desktop");
@@ -480,7 +716,16 @@ async function playInMpv(window, options) {
       episode = 1;
     }
   }
-  let mediaType = options.type === "Movies" ? "Movies" : "Anime";
+  const isMovieIdPrefix =
+    (typeof options.mediaId === "string" &&
+      (options.mediaId.startsWith("movie:") || options.mediaId.startsWith("tv:"))) ||
+    (typeof options.episodeId === "string" &&
+      (options.episodeId.startsWith("movie:") || options.episodeId.startsWith("tv:")));
+  const rawTypeLower = String(options.type || "").toLowerCase().trim();
+  let mediaType =
+    rawTypeLower === "movies" || rawTypeLower === "movie" || isMovieIdPrefix
+      ? "Movies"
+      : "Anime";
   let season =
     options.season !== undefined && options.season !== null
       ? parseInt(options.season, 10) || 1
@@ -752,147 +997,34 @@ async function playInMpv(window, options) {
   let startSeek = options.currentTime !== undefined ? options.currentTime : 0;
   if ((mediaId || title) && global.db) {
     try {
-      let queryIds = mediaId ? [mediaId] : [];
-      try {
-        if (mediaId) {
-          const localRec = global.db
-            .prepare("SELECT MalID FROM Anime WHERE id = ?")
-            .get(mediaId);
-          if (localRec && localRec.MalID) {
-            const siblings = global.db
-              .prepare("SELECT id FROM Anime WHERE MalID = ?")
-              .all(localRec.MalID);
-            siblings.forEach((s) => {
-              if (s.id) queryIds.push(s.id);
-            });
-          }
-        }
-      } catch (e) {}
-      queryIds = Array.from(new Set(queryIds));
-
-      const isMovies = mediaType === "Movies";
-      const histTable = isMovies ? "SeriesMovieWatchHistory" : "WatchHistory";
-      const idCol = isMovies ? "movie_id" : "anime_id";
-      const titleCol = isMovies ? "title" : "anime_title";
-      const parsedSeason = isMovies && season ? parseInt(season, 10) || 1 : 1;
-      const seasonClause = isMovies
-        ? ` AND (season = ? OR (? = 1 AND season IS NULL))`
-        : ``;
-      const seasonParams = isMovies ? [parsedSeason, parsedSeason] : [];
-
-      let historyRec = null;
-      const parsedEp = parseFloat(episode || 1);
-      const strEp = String(episode);
-
-      if (queryIds.length > 0) {
-        const placeholders = queryIds.map(() => "?").join(",");
-        if (title && title !== "Anime") {
-          historyRec = global.db
-            .prepare(
-              `SELECT id, current_time, duration, is_completed, episode_number, sub_dub FROM ${histTable} WHERE (${idCol} IN (${placeholders}) OR LOWER(${titleCol}) = LOWER(?)) AND (episode_number = ? OR CAST(episode_number AS REAL) = ? OR episode_number = ?)${seasonClause} ORDER BY last_watched DESC, id DESC LIMIT 1`,
-            )
-            .get(
-              ...queryIds,
-              title,
-              parsedEp,
-              parsedEp,
-              strEp,
-              ...seasonParams,
-            );
-        } else {
-          historyRec = global.db
-            .prepare(
-              `SELECT id, current_time, duration, is_completed, episode_number, sub_dub FROM ${histTable} WHERE ${idCol} IN (${placeholders}) AND (episode_number = ? OR CAST(episode_number AS REAL) = ? OR episode_number = ?)${seasonClause} ORDER BY last_watched DESC, id DESC LIMIT 1`,
-            )
-            .get(...queryIds, parsedEp, parsedEp, strEp, ...seasonParams);
-        }
-      } else if (title && title !== "Anime") {
-        historyRec = global.db
-          .prepare(
-            `SELECT id, current_time, duration, is_completed, episode_number, sub_dub FROM ${histTable} WHERE LOWER(${titleCol}) = LOWER(?) AND (episode_number = ? OR CAST(episode_number AS REAL) = ? OR episode_number = ?)${seasonClause} ORDER BY last_watched DESC, id DESC LIMIT 1`,
-          )
-          .get(title, parsedEp, parsedEp, strEp, ...seasonParams);
-      }
-
-      let fallbackRec = null;
-      if (queryIds.length > 0) {
-        const placeholders = queryIds.map(() => "?").join(",");
-        if (title && title !== "Anime") {
-          fallbackRec = global.db
-            .prepare(
-              `SELECT id, current_time, duration, is_completed, episode_number, sub_dub FROM ${histTable} WHERE (${idCol} IN (${placeholders}) OR LOWER(${titleCol}) = LOWER(?)) ORDER BY last_watched DESC, id DESC LIMIT 1`,
-            )
-            .get(...queryIds, title);
-        } else {
-          fallbackRec = global.db
-            .prepare(
-              `SELECT id, current_time, duration, is_completed, episode_number, sub_dub FROM ${histTable} WHERE ${idCol} IN (${placeholders}) ORDER BY last_watched DESC, id DESC LIMIT 1`,
-            )
-            .get(...queryIds);
-        }
-      } else if (title && title !== "Anime") {
-        fallbackRec = global.db
-          .prepare(
-            `SELECT id, current_time, duration, is_completed, episode_number, sub_dub FROM ${histTable} WHERE LOWER(${titleCol}) = LOWER(?) ORDER BY last_watched DESC, id DESC LIMIT 1`,
-          )
-          .get(title);
-      }
-
-      const activeRec = historyRec || fallbackRec;
-
-      if (
-        activeRec &&
-        startSeek === 0 &&
-        activeRec.current_time !== undefined &&
-        activeRec.current_time !== null
-      ) {
-        const recEp = parseFloat(activeRec.episode_number);
-        if (!isNaN(recEp) && Math.abs(recEp - parsedEp) < 0.01) {
-          const isFormattedStr =
-            typeof activeRec.current_time === "string" &&
-            activeRec.current_time.includes(":");
-          let rawSec = parseSeconds(activeRec.current_time);
-          let recDur =
-            parseSeconds(activeRec.duration) || options.duration || 0;
-
-          // Migrate legacy formatted strings (e.g. "6:57") to raw seconds in DB
-          if (isFormattedStr && activeRec.id && rawSec > 0) {
-            try {
-              global.db
-                .prepare(
-                  `UPDATE ${histTable} SET current_time = ? WHERE id = ?`,
-                )
-                .run(rawSec, activeRec.id);
-            } catch (_) {}
-          }
-
-          const isAtEnd = recDur > 0 ? rawSec >= recDur - 8 : false;
-          if (rawSec <= 0 || isAtEnd || rawSec >= 10800) {
-            startSeek = 0;
-            logger.info(
-              `[MPV] Starting from 00:00 for ${title} Ep ${episode}${isAtEnd ? ` (finished near end: ${Math.floor(rawSec)}s / ${Math.floor(recDur)}s)` : ""}`,
-            );
-          } else if (rawSec > 0) {
-            if (recDur > 0 && rawSec > recDur) {
-              rawSec = Math.max(0, recDur - 5);
-            }
-            startSeek = Math.max(0, rawSec - 5);
-            logger.info(
-              `[MPV] Restored seek time ${Math.floor(startSeek)}s (saved position ${Math.floor(rawSec)}s) for ${title} Ep ${episode}`,
-            );
-          }
-        }
-      }
-
-      if (activeRec && activeRec.sub_dub && !options.subdub) {
-        subdub = activeRec.sub_dub;
+      const resumeState = resolveMpvResumeState({
+        db: global.db,
+        mediaId,
+        mediaType,
+        title,
+        episode,
+        season,
+        duration: options.duration || 0,
+        currentTime: options.currentTime,
+      });
+      startSeek = resumeState.startSeek;
+      if (startSeek > 0) {
         logger.info(
-          `[MPV] Restored subdub preference "${subdub}" from ${histTable} for ${title}`,
+          `[MPV] Restored seek time ${Math.floor(startSeek)}s for ${title} Ep ${episode}`,
+        );
+      }
+      if (
+        resumeState.subdub &&
+        (!options.subdub || options.subdub === "sub")
+      ) {
+        subdub = resumeState.subdub;
+        logger.info(
+          `[MPV] Restored subdub preference "${subdub}" for ${title}`,
         );
       }
     } catch (e) {
       logger.error(
-        `[MPV] Error loading ${histTable || "history"} seek/subdub: ${e.message}`,
+        `[MPV] Error loading history seek/subdub: ${e.message}`,
       );
     }
   }
@@ -1501,7 +1633,16 @@ async function playInMpv(window, options) {
       global.activeMpvSession.autoPlayNextEpisode = autoPlayNextEpisode;
       global.activeMpvSession.isSingleMovie = isSingleMovie;
       global.activeMpvSession.hasTriggeredAutoNext = false;
+      global.activeMpvSession.loadStartAt = Date.now();
       global.activeMpvSession.options = options;
+      if (!global.activeMpvSession.resumeController) {
+        global.activeMpvSession.resumeController = createMpvResumeController({
+          initialStartSeek: startSeek,
+          usedCliStartFlag: false,
+        });
+      } else {
+        global.activeMpvSession.resumeController.prepareForReuse(startSeek);
+      }
       global.activeMpvSession.pendingSubtitles = {
         tracks: preparedSubs,
         selectedIndex: selectedSubIndex,
@@ -1801,14 +1942,6 @@ async function playInMpv(window, options) {
       client.write(
         JSON.stringify({ command: ["loadfile", playUrl, "replace"] }) + "\n",
       );
-
-      if (startSeek > 0) {
-        client.write(
-          JSON.stringify({
-            command: ["seek", Math.floor(startSeek), "absolute"],
-          }) + "\n",
-        );
-      }
       client.write(
         JSON.stringify({
           command: ["set_property", "user-data/strawverse-loading", ""],
@@ -1859,7 +1992,13 @@ async function playInMpv(window, options) {
     hasPrev: options.hasPrev,
     episodes: options.episodes,
     autoPlayNextEpisode,
+    isSingleMovie,
     hasTriggeredAutoNext: false,
+    loadStartAt: Date.now(),
+    resumeController: createMpvResumeController({
+      initialStartSeek: startSeek,
+      usedCliStartFlag: startSeek > 0,
+    }),
     options,
     pendingSubtitles: {
       tracks: preparedSubs,
@@ -2269,12 +2408,29 @@ async function playInMpv(window, options) {
     const handleIpcMessage = (dataStr) => {
       try {
         const msg = JSON.parse(dataStr);
+        const sess = global.activeMpvSession;
+        const rc = sess?.resumeController;
+        if (rc && msg.request_id === 9901) {
+          const replyCmds = rc.onIpcReply(msg);
+          if (replyCmds.length > 0) {
+            logger.info(
+              `[MPV IPC] Initial playback landed at ${msg.data}s; applying fallback seek to ${Math.floor(rc.getState().expectedStartSeek)}s`,
+            );
+            try {
+              if (client && !client.destroyed) {
+                for (const cmdObj of replyCmds) {
+                  client.write(JSON.stringify(cmdObj) + "\n");
+                }
+              }
+            } catch (_) {}
+          }
+          return;
+        }
         if (msg.event === "file-loaded") {
           hasTriggeredAutoNext = false;
           if (!paused && activePlayStartMs === null) {
             activePlayStartMs = Date.now();
           }
-          const sess = global.activeMpvSession;
           if (sess) {
             sess.hasTriggeredAutoNext = false;
             if (sess.pendingSubtitles && sess.pendingSubtitles.applyOnLoad) {
@@ -2317,7 +2473,17 @@ async function playInMpv(window, options) {
             }
           }
           sendStarted();
-          if (pendingSeekOnLoad !== null && pendingSeekOnLoad > 0) {
+          const loadCmds = rc ? rc.onFileLoaded() : [];
+          if (loadCmds.length > 0) {
+            pendingSeekOnLoad = null;
+            try {
+              if (client && !client.destroyed) {
+                for (const cmdObj of loadCmds) {
+                  client.write(JSON.stringify(cmdObj) + "\n");
+                }
+              }
+            } catch (_) {}
+          } else if (pendingSeekOnLoad !== null && pendingSeekOnLoad > 0) {
             const seekPos = Math.floor(pendingSeekOnLoad);
             pendingSeekOnLoad = null;
             try {
@@ -2603,6 +2769,11 @@ async function playInMpv(window, options) {
 
                       if (client && !client.destroyed) {
                         pendingSeekOnLoad = resumePosition;
+                        if (global.activeMpvSession?.resumeController) {
+                          global.activeMpvSession.resumeController.prepareForServerSwitch(
+                            resumePosition,
+                          );
+                        }
                         const sReferer =
                           finalServer.headers?.Referer ||
                           finalServer.headers?.referer ||
@@ -2667,17 +2838,6 @@ async function playInMpv(window, options) {
                             command: ["loadfile", newProxyUrl, "replace"],
                           }) + "\n",
                         );
-                        if (resumePosition > 0) {
-                          client.write(
-                            JSON.stringify({
-                              command: [
-                                "seek",
-                                Math.floor(resumePosition),
-                                "absolute",
-                              ],
-                            }) + "\n",
-                          );
-                        }
                       }
                     } else {
                       logger.error(
@@ -2691,21 +2851,25 @@ async function playInMpv(window, options) {
 
             hasStartedSent = false;
 
+            const actionSess = global.activeMpvSession;
             const actionTimeSpent = flushWatchTime(!paused);
             lastSavedTime = currentTime;
             updateHistory({
-              mediaId: mediaId,
-              type: mediaType,
-              title: title,
-              number: episode,
-              season: season || 1,
+              mediaId: actionSess?.mediaId || mediaId,
+              type: actionSess?.type || mediaType,
+              title: actionSess?.title || title,
+              number: actionSess?.episode || episode,
+              season: actionSess?.season || season || 1,
               currentTime: currentTime,
-              duration: duration || options.duration || 0,
+              duration: duration || actionSess?.duration || options.duration || 0,
               timeSpent: actionTimeSpent,
-              image: image,
-              provider: provider,
-              malid: malid,
+              image: actionSess?.image || image,
+              provider: actionSess?.provider || provider,
+              malid: actionSess?.malid || malid,
               subdub:
+                actionSess?.activeSources?.[0]?.lang ||
+                actionSess?.activeSources?.[0]?.type ||
+                actionSess?.subdub ||
                 activeSources[0]?.lang ||
                 activeSources[0]?.type ||
                 subdub ||
@@ -2731,9 +2895,9 @@ async function playInMpv(window, options) {
             String(msg.data) !== String(episode)
           ) {
             episode = msg.data;
-            startSeek = 0;
-            currentTime = 0;
-            lastSavedTime = 0;
+            startSeek = sess?.currentTime || 0;
+            currentTime = sess?.currentTime || 0;
+            lastSavedTime = sess?.lastSavedTime || 0;
           } else if (
             msg.name === "user-data/strawverse-title" &&
             msg.data !== undefined
@@ -2794,11 +2958,14 @@ async function playInMpv(window, options) {
 
             const now = Date.now();
             const timeDiff = Math.abs(currentTime - prevTime);
+            const elapsedSinceLoad = now - (sess?.loadStartAt || lastPeriodicSave);
+            const canSave = !rc || rc.shouldAllowDbSave(currentTime, elapsedSinceLoad);
 
             // Auto-save every 10 seconds OR immediately on seek (jump > 3 seconds)
             if (
-              now - lastPeriodicSave >= 10000 ||
-              (prevTime > 0 && timeDiff > 3)
+              canSave &&
+              (now - lastPeriodicSave >= 10000 ||
+                (prevTime > 0 && timeDiff > 3))
             ) {
               saveProgressToDb(currentTime);
             }
@@ -2818,14 +2985,19 @@ async function playInMpv(window, options) {
           } else if (msg.name === "duration" && typeof msg.data === "number") {
             duration = msg.data;
           } else if (msg.name === "seeking" && msg.data === false) {
-            lastSavedTime = currentTime;
-            if (duration > 0 && currentTime < duration - 5) {
-              hasTriggeredAutoNext = false;
-              if (global.activeMpvSession) {
-                global.activeMpvSession.hasTriggeredAutoNext = false;
+            rc?.onSeekingFinished(currentTime);
+            const elapsedSinceLoad =
+              Date.now() - (sess?.loadStartAt || lastPeriodicSave);
+            if (!rc || rc.shouldAllowDbSave(currentTime, elapsedSinceLoad)) {
+              lastSavedTime = currentTime;
+              if (duration > 0 && currentTime < duration - 5) {
+                hasTriggeredAutoNext = false;
+                if (global.activeMpvSession) {
+                  global.activeMpvSession.hasTriggeredAutoNext = false;
+                }
               }
+              saveProgressToDb(currentTime);
             }
-            saveProgressToDb(currentTime);
           } else if (msg.name === "eof-reached" && msg.data === true) {
             triggerAutoNext("eof-reached");
           } else if (msg.name === "pause" && typeof msg.data === "boolean") {
@@ -2840,7 +3012,11 @@ async function playInMpv(window, options) {
               activePlayStartMs = Date.now();
             }
             paused = msg.data;
-            saveProgressToDb(currentTime);
+            const elapsedSinceLoad =
+              Date.now() - (sess?.loadStartAt || lastPeriodicSave);
+            if (!rc || rc.shouldAllowDbSave(currentTime, elapsedSinceLoad)) {
+              saveProgressToDb(currentTime);
+            }
             window.webContents.send("mpv-progress", {
               currentTime: currentTime,
               duration: duration,
@@ -2882,6 +3058,9 @@ async function playInMpv(window, options) {
       `[MPV] Native player ${eventSource} with code ${code}${signal ? `, signal ${signal}` : ""}`,
     );
 
+    const termSess = global.activeMpvSession;
+    const termRc = termSess?.resumeController;
+
     if (global.activeMpvProcess === mpvProcess) {
       global.activeMpvProcess = null;
     }
@@ -2893,29 +3072,46 @@ async function playInMpv(window, options) {
       client.destroy();
     }
 
-    try {
-      const closeTimeSpent = flushWatchTime(false);
-      lastSavedTime = currentTime;
-      await updateHistory({
-        mediaId: mediaId,
-        type: mediaType,
-        title: title,
-        number: episode,
-        season: season || 1,
-        currentTime: currentTime,
-        duration: duration || options.duration || 0,
-        timeSpent: closeTimeSpent,
-        image: image,
-        provider: provider,
-        malid: malid,
-        subdub:
-          activeSources[0]?.lang || activeSources[0]?.type || subdub || "sub",
-      });
+    const rcState = termRc?.getState?.();
+    const skipClobberingSave =
+      rcState?.awaitingInitialSeek &&
+      currentTime < 5 &&
+      rcState.expectedStartSeek >= 10;
+
+    if (skipClobberingSave) {
       logger.info(
-        `[MPV] Synced watch history on player ${eventSource}: currentTime=${currentTime}`,
+        `[MPV] Skipping termination history sync (closed before initial seek to ${Math.floor(rcState.expectedStartSeek)}s completed; currentTime=${currentTime})`,
       );
-    } catch (dbErr) {
-      logger.error(`[MPV] Failed to write history progress: ${dbErr.message}`);
+    } else {
+      try {
+        const closeTimeSpent = Math.max(0, currentTime - lastSavedTime);
+        lastSavedTime = currentTime;
+        const termSources = termSess?.activeSources || activeSources;
+        await updateHistory({
+          mediaId: termSess?.mediaId || mediaId,
+          type: termSess?.type || mediaType,
+          title: termSess?.title || title,
+          number: termSess?.episode || episode,
+          season: termSess?.season || season || 1,
+          currentTime: currentTime,
+          duration: duration || termSess?.duration || options.duration || 0,
+          timeSpent: closeTimeSpent,
+          image: termSess?.image || image,
+          provider: termSess?.provider || provider,
+          malid: termSess?.malid || malid,
+          subdub:
+            termSources[0]?.lang ||
+            termSources[0]?.type ||
+            termSess?.subdub ||
+            subdub ||
+            "sub",
+        });
+        logger.info(
+          `[MPV] Synced watch history on player ${eventSource}: currentTime=${currentTime}`,
+        );
+      } catch (dbErr) {
+        logger.error(`[MPV] Failed to write history progress: ${dbErr.message}`);
+      }
     }
 
     if (process.platform !== "win32") {
@@ -2991,4 +3187,9 @@ async function playInMpv(window, options) {
   });
 }
 
-module.exports = { playInMpv, toProxyUrl };
+module.exports = {
+  playInMpv,
+  toProxyUrl,
+  resolveMpvResumeState,
+  createMpvResumeController,
+};

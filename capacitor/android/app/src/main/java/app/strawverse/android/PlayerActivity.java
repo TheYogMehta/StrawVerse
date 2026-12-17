@@ -352,6 +352,7 @@ public class PlayerActivity extends Activity {
     }
     private double lastProgressTimeSecs = -1;
     private boolean hasSeekedToProgress = false;
+    private int season = 1;
 
     private String currentEpisodeId = "";
     private boolean downloaded = false;
@@ -439,6 +440,11 @@ public class PlayerActivity extends Activity {
             mediaType = "Anime";
         }
         episodeNumber = intent.getDoubleExtra("episodeNumber", 0.0);
+        season = Math.max(1, intent.getIntExtra("season", 1));
+        if (episodeNumber <= 0 && "Movies".equalsIgnoreCase(mediaType)
+            && currentEpisodeId != null && currentEpisodeId.startsWith("movie:")) {
+            episodeNumber = 1.0;
+        }
         downloaded = intent.getBooleanExtra("downloaded", false);
         subdub = intent.getStringExtra("subdub");
         if (subdub == null) subdub = "sub";
@@ -1178,6 +1184,7 @@ public class PlayerActivity extends Activity {
             
             currentEpisodeId = ep.getString("id");
             episodeNumber = nextEpNum;
+            season = Math.max(1, ep.optInt("season", season));
             
             skipTimesArray = new JSONArray();
             hasSeekedToProgress = false;
@@ -3465,6 +3472,7 @@ public class PlayerActivity extends Activity {
                     payload.put("type", (mediaType != null && !mediaType.isEmpty()) ? mediaType : "Anime");
                     payload.put("title", animeTitle);
                     payload.put("number", episodeNumber);
+                    payload.put("season", season);
                     payload.put("currentTime", currentSecs);
                     payload.put("duration", durationSecs);
                     payload.put("timeSpent", timeSpentSecs);
@@ -4285,27 +4293,47 @@ public class PlayerActivity extends Activity {
                                 sb.append(line);
                             }
                             JSONObject response = new JSONObject(sb.toString());
-                            JSONObject lastProgress = response.optJSONObject("lastProgress");
-                            if (lastProgress != null) {
-                                double savedEpNum = lastProgress.optDouble("number", -1.0);
-                                if (Math.abs(savedEpNum - episodeNumber) < 0.01) {
-                                    double savedTime = lastProgress.optDouble("currentTime", 0.0);
-                                    double recDur = lastProgress.optDouble("duration", 0.0);
-                                    boolean isCompleted = lastProgress.optBoolean("isCompleted", false) || lastProgress.optInt("is_completed", 0) == 1;
-
-                                    if (isCompleted || (recDur > 0 && savedTime >= recDur - 15) || savedTime >= 10800) {
-                                        lastProgressTimeSecs = 0;
-                                    } else {
-                                        lastProgressTimeSecs = savedTime;
-                                    }
-                                    runOnUiThread(new Runnable() {
-                                        @Override
-                                        public void run() {
-                                            if (isActivityDead()) return;
-                                            applyResumePosition();
+                            JSONObject matchedProgress = null;
+                            JSONArray episodesStatus = response.optJSONArray("episodesStatus");
+                            if (episodesStatus != null) {
+                                for (int i = 0; i < episodesStatus.length(); i++) {
+                                    JSONObject epItem = episodesStatus.optJSONObject(i);
+                                    if (epItem == null) continue;
+                                    double itemNum = epItem.optDouble("number", -1.0);
+                                    if (Math.abs(itemNum - episodeNumber) < 0.01) {
+                                        if (!"Movies".equalsIgnoreCase(progressType) || epItem.optInt("season", 1) == season) {
+                                            matchedProgress = epItem;
+                                            break;
                                         }
-                                    });
+                                    }
                                 }
+                            }
+                            JSONObject lastProgress = response.optJSONObject("lastProgress");
+                            if (matchedProgress == null && lastProgress != null) {
+                                double savedEpNum = lastProgress.optDouble("number", -1.0);
+                                boolean seasonOk = !"Movies".equalsIgnoreCase(progressType) || lastProgress.optInt("season", 1) == season;
+                                if (Math.abs(savedEpNum - episodeNumber) < 0.01 && seasonOk) {
+                                    matchedProgress = lastProgress;
+                                }
+                            }
+                            if (matchedProgress != null) {
+                                double savedTime = matchedProgress.optDouble("currentTime", 0.0);
+                                double recDur = matchedProgress.optDouble("duration", 0.0);
+                                boolean isCompleted = matchedProgress.optBoolean("isCompleted", false) || matchedProgress.optInt("is_completed", 0) == 1;
+                                boolean nearEnd = (recDur > 0) ? (savedTime >= recDur - 15) : isCompleted;
+
+                                if (nearEnd || savedTime >= 86400 || savedTime <= 0) {
+                                    lastProgressTimeSecs = 0;
+                                } else {
+                                    lastProgressTimeSecs = savedTime;
+                                }
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (isActivityDead()) return;
+                                        applyResumePosition();
+                                    }
+                                });
                             }
                         }
                         conn.disconnect();

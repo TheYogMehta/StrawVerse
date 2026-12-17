@@ -34,7 +34,14 @@ import {
   isSingleMovieDetails,
 } from "../utils/common";
 import Dropdown from "./common/Dropdown";
+import { useUIStore } from "../state/uiStore";
+import MediaEnrichmentMeta, {
+  MediaEnrichmentBadges,
+} from "./info/MediaEnrichmentMeta";
+import TrailerSection from "./info/TrailerSection";
+import CastSection from "./info/CastSection";
 import "./css/InfoView.css";
+import "./css/InfoEnrichment.css";
 
 const getItemLangs = (item, details, dubSelect) => {
   let langs = [];
@@ -114,9 +121,70 @@ export default function InfoView({
           : "Anime";
 
   const [id, setId] = useState(propId);
+  const infoStateKey = `${type}:${id}`;
+  const infoWrapperRef = useRef(null);
+  const infoScrollRestoredRef = useRef(false);
+  const infoScrollTimerRef = useRef(null);
+  const setInfoViewState = useUIStore((s) => s.setInfoViewState);
+  const invalidateCatalogCache = useUIStore((s) => s.invalidateCatalogCache);
+
   const [localMalProvider, setLocalMalProvider] =
     useState(propLocalMalProvider);
   const [details, setDetails] = useState(null);
+  const [enrichmentState, setEnrichmentState] = useState(null);
+
+  const enrichmentRequestKey =
+    (type === "Anime" || type === "Movies") && details?.title && !details?.error
+      ? `${type}::${details.id || id || ""}::${details.malid || details.MalID || ""}::${details.title}`
+      : null;
+
+  useEffect(() => {
+    if (!enrichmentRequestKey || !details?.title) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      type,
+      title: details.title,
+    });
+    if (details.id || id) params.set("id", String(details.id || id));
+    const malIdVal = details.malid || details.MalID;
+    if (malIdVal) params.set("malId", String(malIdVal));
+    const yearVal = details.released || details.aired;
+    if (yearVal) params.set("year", String(yearVal));
+    if (details.type) params.set("mediaType", String(details.type));
+
+    fetch(`/api/media/enrichment?${params.toString()}`, {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!controller.signal.aborted && data) {
+          setEnrichmentState({ key: enrichmentRequestKey, data });
+        }
+      })
+      .catch((err) => {
+        if (err?.name !== "AbortError") {
+          console.warn("[InfoView] Enrichment fetch skipped:", err?.message);
+        }
+      });
+
+    return () => controller.abort();
+  }, [
+    enrichmentRequestKey,
+    type,
+    id,
+    details?.id,
+    details?.title,
+    details?.malid,
+    details?.MalID,
+    details?.released,
+    details?.aired,
+    details?.type,
+  ]);
+
+  const enrichment =
+    enrichmentRequestKey && enrichmentState?.key === enrichmentRequestKey
+      ? enrichmentState.data
+      : null;
 
   const [mappingSearchQuery, setMappingSearchQuery] = useState(
     propTitle || propId || "",
@@ -227,18 +295,34 @@ export default function InfoView({
       const epIdOrNum = args[1];
       const isDownloaded = args[2];
       const subdub = args[3];
+      const requestedSeason =
+        args[10] !== undefined && args[10] !== null ? Number(args[10]) : null;
       const animeTitle = details?.title || "Anime Stream";
       const provider = details?.provider;
 
-      const targetItem = (episodesOrChapters || []).find(
-        (item) =>
-          item.id === epIdOrNum || Number(item.number) === Number(epIdOrNum),
-      );
+      const targetItem =
+        (episodesOrChapters || []).find(
+          (item) =>
+            (item.id === epIdOrNum ||
+              Number(item.number) === Number(epIdOrNum)) &&
+            (requestedSeason === null ||
+              Number(item.season || 1) === requestedSeason),
+        ) ||
+        (episodesOrChapters || []).find(
+          (item) =>
+            item.id === epIdOrNum || Number(item.number) === Number(epIdOrNum),
+        );
       const finalEpNum = targetItem
-        ? Number(targetItem.number)
+        ? Number(targetItem.number ?? targetItem.episode ?? 1)
         : typeof epIdOrNum === "number"
           ? epIdOrNum
-          : parseFloat(epIdOrNum) || 0;
+          : isSingleMovie ||
+              (typeof epIdOrNum === "string" && epIdOrNum.startsWith("movie:"))
+            ? 1
+            : parseFloat(epIdOrNum) || 1;
+      const finalSeason = isSingleMovie
+        ? 1
+        : Number(targetItem?.season) || requestedSeason || 1;
 
       console.log(
         "[NATIVE VIDEO PLAYBACK] Initiating native PlayerActivity from InfoView",
@@ -294,6 +378,7 @@ export default function InfoView({
               ? String(epIdOrNum)
               : undefined,
         episodeNumber: finalEpNum,
+        season: finalSeason,
         downloaded: !!isDownloaded,
         subdub: subdub || "sub",
         provider: provider,
@@ -365,13 +450,22 @@ export default function InfoView({
 
   const [selectedItems, setSelectedItems] = useState(new Set());
   const [isDescExpanded, setIsDescExpanded] = useState(false);
-  const [dubSelect, setDubSelect] = useState("sub");
+  const [dubSelect, setDubSelectState] = useState(
+    () => useUIStore.getState().infoView[`${type}:${propId}`]?.dubSelect || "sub",
+  );
+  const setDubSelect = useCallback(
+    (val) => {
+      setDubSelectState(val);
+      setInfoViewState(`${type}:${id}`, { dubSelect: val });
+    },
+    [type, id, setInfoViewState],
+  );
   const [rangeInput, setRangeInput] = useState("");
   const [lastClickedId, setLastClickedId] = useState(null);
   const [isRangeInputInvalid, setIsRangeInputInvalid] = useState(false);
 
   const formatTime = (seconds) => {
-    if (isNaN(seconds) || seconds === null || seconds <= 0 || seconds > 10800)
+    if (isNaN(seconds) || seconds === null || seconds <= 0 || seconds > 86400)
       return "0:00";
     const h = Math.floor(seconds / 3600);
     const m = Math.floor((seconds % 3600) / 60);
@@ -1222,10 +1316,16 @@ export default function InfoView({
   };
   const [installedExtensions, setInstalledExtensions] = useState(null);
   const [enableCast, setEnableCast] = useState(false);
-  const [sortDirection, setSortDirection] = useState(() =>
-    sortOrder === "desc" ? "desc" : "asc",
-  );
-  const [selectedSeason, setSelectedSeason] = useState("all");
+  const [sortDirection, setSortDirection] = useState(() => {
+    const saved = useUIStore.getState().infoView[`${type}:${propId}`]?.sortOrder;
+    if (saved === "asc" || saved === "desc") return saved;
+    return sortOrder === "desc" ? "desc" : "asc";
+  });
+  const [selectedSeason, setSelectedSeason] = useState(() => {
+    const saved =
+      useUIStore.getState().infoView[`${type}:${propId}`]?.selectedSeason;
+    return saved || "all";
+  });
 
   useEffect(() => {
     if (sortOrder === "asc" || sortOrder === "desc") {
@@ -1319,13 +1419,57 @@ export default function InfoView({
   // Automatically select the last playing season, or Season 1, when availableSeasons or historyProgress changes
   useEffect(() => {
     userSelectedSeasonRef.current = false;
+    infoScrollRestoredRef.current = false;
   }, [id, type]);
+
+  useEffect(() => {
+    if (
+      loading ||
+      !details ||
+      !infoWrapperRef.current ||
+      infoScrollRestoredRef.current
+    ) {
+      return;
+    }
+    const savedScroll =
+      useUIStore.getState().infoView[infoStateKey]?.scrollTop || 0;
+    if (savedScroll > 0) {
+      requestAnimationFrame(() => {
+        if (infoWrapperRef.current) {
+          infoWrapperRef.current.scrollTop = savedScroll;
+        }
+      });
+    }
+    infoScrollRestoredRef.current = true;
+  }, [loading, details, infoStateKey]);
+
+  const handleInfoScroll = useCallback(
+    (e) => {
+      const top = e.target.scrollTop;
+      if (infoScrollTimerRef.current) clearTimeout(infoScrollTimerRef.current);
+      infoScrollTimerRef.current = setTimeout(() => {
+        setInfoViewState(infoStateKey, { scrollTop: top });
+      }, 200);
+    },
+    [infoStateKey, setInfoViewState],
+  );
 
   useEffect(() => {
     if (userSelectedSeasonRef.current) return;
     if (propTargetSeason !== undefined && propTargetSeason !== null) {
       if (availableSeasons.includes(Number(propTargetSeason))) {
         setSelectedSeason(String(propTargetSeason));
+        return;
+      }
+    }
+    const savedSeason =
+      useUIStore.getState().infoView[`${type}:${id}`]?.selectedSeason;
+    if (
+      savedSeason &&
+      (savedSeason === "all" || availableSeasons.includes(Number(savedSeason)))
+    ) {
+      if (availableSeasons.length > 0) {
+        setSelectedSeason(savedSeason);
         return;
       }
     }
@@ -1567,8 +1711,10 @@ export default function InfoView({
       }
 
       if (isInitial) {
-        let savedSort = null;
-        if (window.sharedStateAPI && window.sharedStateAPI.getSettings) {
+        const persistedInfoSort =
+          useUIStore.getState().infoView[`${type}:${id}`]?.sortOrder;
+        let savedSort = persistedInfoSort || null;
+        if (!savedSort && window.sharedStateAPI && window.sharedStateAPI.getSettings) {
           try {
             const res = await window.sharedStateAPI.getSettings([
               "infoSortOrder",
@@ -3072,24 +3218,14 @@ export default function InfoView({
   };
 
   const invalidateAllCatalogCaches = () => {
-    if (window.catalogCache) {
-      Object.keys(window.catalogCache).forEach((k) => {
-        if (k.startsWith("Anime_") || k.startsWith("Manga_")) {
-          if (
-            window.catalogCache[k] &&
-            typeof window.catalogCache[k] === "object"
-          ) {
-            window.catalogCache[k] = {
-              ...window.catalogCache[k],
-              data: null,
-              fetchedPages: {},
-            };
-          } else {
-            delete window.catalogCache[k];
-          }
-        }
-      });
-    }
+    invalidateCatalogCache([
+      "Anime_mal",
+      "Manga_mal",
+      "Anime_local",
+      "Manga_local",
+      "Anime_provider",
+      "Manga_provider",
+    ]);
   };
 
   // MAL Status sync
@@ -3366,10 +3502,8 @@ export default function InfoView({
         );
         return false;
       }
-      if (type === "Movies" && window.catalogCache) {
-        Object.keys(window.catalogCache).forEach((k) => {
-          if (k.startsWith("Movies_")) delete window.catalogCache[k];
-        });
+      if (type === "Movies") {
+        invalidateCatalogCache((k) => k.startsWith("Movies_"));
       }
     } catch (err) {
       console.error("Failed to migrate provider in database:", err);
@@ -4273,7 +4407,11 @@ export default function InfoView({
   }).length;
 
   return (
-    <div className="info-wrapper">
+    <div
+      ref={infoWrapperRef}
+      onScroll={handleInfoScroll}
+      className="info-wrapper"
+    >
       {details?.image && (
         <div
           className="info-blur-bg"
@@ -4339,6 +4477,25 @@ export default function InfoView({
                 {details.type.toUpperCase()}
               </span>
             )}
+            {type === "Movies" &&
+              (() => {
+                const rawYear =
+                  details?.releaseYear ||
+                  details?.released ||
+                  details?.aired ||
+                  details?.year ||
+                  enrichment?.releaseYear;
+                const yrMatch = rawYear
+                  ? String(rawYear).match(/\b(19\d{2}|20\d{2})\b/)
+                  : null;
+                const movieReleaseYear = yrMatch ? yrMatch[1] : null;
+                if (!movieReleaseYear) return null;
+                return (
+                  <span className="info-tag-meta" title="Release Year">
+                    {movieReleaseYear}
+                  </span>
+                );
+              })()}
             {details?.nextEpisodeIn && (
               <span
                 className="info-tag-schedule"
@@ -4349,6 +4506,8 @@ export default function InfoView({
               </span>
             )}
           </div>
+
+          <MediaEnrichmentBadges enrichment={enrichment} />
 
           {(() => {
             const rawDescription = (details?.description || "")
@@ -4396,6 +4555,7 @@ export default function InfoView({
               <strong>Author:</strong> {details.author}
             </div>
           )}
+          <MediaEnrichmentMeta enrichment={enrichment} />
 
           {/* Action Row containing Play Actions & Library/Tracking Controls */}
           <div className="actions-row">
@@ -5339,6 +5499,21 @@ export default function InfoView({
         </div>
       </div>
 
+      {/* Inline Trailer & Cast Enrichment */}
+      {enrichment?.found && (
+        <>
+          <TrailerSection
+            key={`trailer-${details?.id || id}`}
+            trailers={enrichment.trailers}
+          />
+          <CastSection
+            key={`cast-${details?.id || id}`}
+            cast={enrichment.cast}
+            mediaType={type}
+          />
+        </>
+      )}
+
       {/* Collapsible Relations & Watch Order */}
       {type !== "Movies" &&
         (() => {
@@ -5606,6 +5781,7 @@ export default function InfoView({
                     setSortOrder(newOrder);
                     if (newOrder === "asc" || newOrder === "desc") {
                       setSortDirection(newOrder);
+                      setInfoViewState(infoStateKey, { sortOrder: newOrder });
                       if (
                         window.sharedStateAPI &&
                         window.sharedStateAPI.updateSetting

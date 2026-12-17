@@ -64,6 +64,7 @@ const {
   protocol,
   shell,
   session,
+  screen,
 } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const { exec } = require("child_process");
@@ -165,6 +166,7 @@ app.on("open-url", (event, url) => {
 
 try {
   app.commandLine.appendSwitch("force_high_performance_gpu");
+  app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 } catch (e) {
   logger.error("[GPU] Failed to check forceHighPerformanceGpu: " + e.message);
 }
@@ -240,6 +242,9 @@ const { isBypassableUrl } = require(
 const { registerSharedStateHandlers } = require("./sharedState");
 const { checkForMappingUpdates } = require(
   path.join(backendDir, "utils", "mappingUpdater"),
+);
+const { validateWindowBounds } = require(
+  path.join(backendDir, "utils", "uiState"),
 );
 
 // Express Server
@@ -349,6 +354,35 @@ function stripElectronBrands(value = "") {
     .replace(/"Electron";v="[^"]+",?\s*/g, "");
 }
 
+function stripElectronFromUserAgent(ua = "") {
+  return String(ua)
+    .replace(/\s*StrawVerse\/[^\s]+/gi, "")
+    .replace(/\s*Electron\/[^\s]+/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+const PASSTHROUGH_EMBED_DOMAINS = [
+  "youtube.com",
+  "youtube-nocookie.com",
+  "youtu.be",
+  "ytimg.com",
+  "googlevideo.com",
+  "ggpht.com",
+  "gstatic.com",
+  "googleapis.com",
+  "google.com",
+  "doubleclick.net",
+];
+
+function isPassthroughEmbedHost(hostname = "") {
+  const host = String(hostname).toLowerCase();
+  if (!host) return false;
+  return PASSTHROUGH_EMBED_DOMAINS.some(
+    (domain) => host === domain || host.endsWith("." + domain),
+  );
+}
+
 function normalizeHttpOrigin(value) {
   if (!value) return "";
   try {
@@ -412,8 +446,69 @@ function mergeCookie(headers, dbCookieStr) {
     .join("; ");
 }
 
+let cachedWindowBounds = null;
+let windowBoundsTimer = null;
+
+async function loadSavedWindowBounds() {
+  try {
+    const raw = await getKeyValue("Settings", "windowBounds");
+    const validated = validateWindowBounds(raw, (rect) =>
+      screen.getDisplayMatching(rect),
+    );
+    if (validated) {
+      cachedWindowBounds = validated;
+    }
+  } catch (err) {
+    logger.warn(`[WindowBounds] Failed to load saved bounds: ${err.message}`);
+  }
+}
+
+function captureWindowBounds(win) {
+  if (!win || win.isDestroyed()) return null;
+  const isMaximized = win.isMaximized();
+  const rect = isMaximized ? win.getNormalBounds() : win.getBounds();
+  return validateWindowBounds(
+    {
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+      isMaximized,
+    },
+    (candidate) => screen.getDisplayMatching(candidate),
+  );
+}
+
+function scheduleSaveWindowBounds(win, immediate = false) {
+  const next = captureWindowBounds(win);
+  if (!next) return;
+  cachedWindowBounds = next;
+  if (windowBoundsTimer) {
+    clearTimeout(windowBoundsTimer);
+    windowBoundsTimer = null;
+  }
+  if (immediate) {
+    setKeyValue("Settings", "windowBounds", next).catch(() => {});
+    return;
+  }
+  windowBoundsTimer = setTimeout(() => {
+    windowBoundsTimer = null;
+    if (cachedWindowBounds) {
+      setKeyValue("Settings", "windowBounds", cachedWindowBounds).catch(
+        () => {},
+      );
+    }
+  }, 300);
+}
+
 const createWindow = () => {
-  global.win = new BrowserWindow({
+  const savedBounds = cachedWindowBounds
+    ? validateWindowBounds(cachedWindowBounds, (rect) =>
+        screen.getDisplayMatching(rect),
+      )
+    : null;
+
+  const browserOpts = {
     resizable: true,
     webPreferences: {
       nodeIntegration: true,
@@ -430,10 +525,31 @@ const createWindow = () => {
     ),
     minWidth: 1000,
     minHeight: 750,
-  });
+  };
 
-  global.win.maximize();
+  if (savedBounds) {
+    browserOpts.width = savedBounds.width;
+    browserOpts.height = savedBounds.height;
+    if (savedBounds.x !== undefined && savedBounds.y !== undefined) {
+      browserOpts.x = savedBounds.x;
+      browserOpts.y = savedBounds.y;
+    }
+  }
+
+  global.win = new BrowserWindow(browserOpts);
+
+  if (!savedBounds || savedBounds.isMaximized) {
+    global.win.maximize();
+  }
   nativeTheme.themeSource = "dark";
+
+  global.win.on("resize", () => scheduleSaveWindowBounds(global.win, false));
+  global.win.on("move", () => scheduleSaveWindowBounds(global.win, false));
+  global.win.on("maximize", () => scheduleSaveWindowBounds(global.win, false));
+  global.win.on("unmaximize", () =>
+    scheduleSaveWindowBounds(global.win, false),
+  );
+  global.win.on("close", () => scheduleSaveWindowBounds(global.win, true));
 
   global.win.webContents.on("did-finish-load", () => {
     global.win.webContents.setVisualZoomLevelLimits(1, 1);
@@ -488,6 +604,25 @@ const createWindow = () => {
           requestUrl.port === String(global.PORT)
         ) {
           details.requestHeaders["x-strawverse-app-token"] = APP_ACCESS_TOKEN;
+          callback({ requestHeaders: details.requestHeaders });
+          return;
+        }
+        if (isPassthroughEmbedHost(requestUrl.hostname)) {
+          for (const key of Object.keys(details.requestHeaders)) {
+            const lower = key.toLowerCase();
+            if (lower === "user-agent") {
+              details.requestHeaders[key] = stripElectronFromUserAgent(
+                details.requestHeaders[key],
+              );
+            } else if (
+              lower === "sec-ch-ua" ||
+              lower === "sec-ch-ua-full-version-list"
+            ) {
+              details.requestHeaders[key] = stripElectronBrands(
+                details.requestHeaders[key],
+              );
+            }
+          }
           callback({ requestHeaders: details.requestHeaders });
           return;
         }
@@ -888,6 +1023,7 @@ app.whenReady().then(async () => {
 
   await patchModulePaths();
   await SettingsLoad();
+  await loadSavedWindowBounds();
   try {
     const { AniListLoadSession } = require(
       path.join(backendDir, "utils", "anilist"),
@@ -1017,11 +1153,19 @@ autoUpdater.on("error", (err) => {
     (errMsg.includes("Code signature") ||
       err?.domain === "SQRLCodeSignatureErrorDomain" ||
       errMsg.includes("SQRLCodeSignatureErrorDomain"));
+  const isOfflineError =
+    errMsg.includes("ERR_INTERNET_DISCONNECTED") ||
+    errMsg.includes("ERR_NETWORK_CHANGED") ||
+    errMsg.includes("ERR_NAME_NOT_RESOLVED") ||
+    errMsg.includes("ENOTFOUND") ||
+    errMsg.includes("ETIMEDOUT");
 
   if (isCodeSignError) {
     logger.warn(
       "[AutoUpdater] macOS code signature verification failed (application is distributed unsigned). Direct download is recommended.",
     );
+  } else if (isOfflineError) {
+    logger.warn(`[AutoUpdater] Update check skipped (offline/network error): ${errMsg}`);
   } else {
     logger.error("Error checking for updates:", err);
   }

@@ -28,6 +28,7 @@ import RecentHistory from "./catalog/RecentHistory";
 import AiringCalendar from "./catalog/AiringCalendar";
 import CatalogGrid from "./catalog/CatalogGrid";
 import TagPickerModal from "./catalog/TagPickerModal";
+import { useUIStore } from "../state/uiStore";
 import ProviderSearchModal from "./ProviderSearchModal";
 
 const UNIVERSAL_GENRES = [
@@ -126,6 +127,249 @@ const FORMAT_OPTIONS = [
   { label: "Manhua", value: "Manhua" },
 ];
 
+const MOVIE_GENRES = [
+  "Action",
+  "Adventure",
+  "Animation",
+  "Comedy",
+  "Crime",
+  "Documentary",
+  "Drama",
+  "Family",
+  "Fantasy",
+  "History",
+  "Horror",
+  "Music",
+  "Mystery",
+  "Romance",
+  "Sci-Fi",
+  "Thriller",
+  "War",
+  "Western",
+];
+
+const MOVIE_FORMAT_OPTIONS = [
+  { label: "All", value: "" },
+  { label: "Movie", value: "movie" },
+  { label: "TV Series", value: "tv" },
+];
+
+const MOVIE_STATUS_OPTIONS = [
+  { label: "All", value: "" },
+  { label: "Ongoing / Returning", value: "airing" },
+  { label: "Released / Ended", value: "completed" },
+  { label: "Upcoming", value: "upcoming" },
+];
+
+const MOVIE_SORT_OPTIONS = [
+  { label: "Default", value: "" },
+  { label: "Title A-Z", value: "title_asc" },
+  { label: "Title Z-A", value: "title_desc" },
+  { label: "Year (Newest)", value: "year_desc" },
+  { label: "Year (Oldest)", value: "year_asc" },
+  { label: "Rating (Highest)", value: "rating_desc" },
+];
+
+const MOVIE_YEARS_OPTIONS = [
+  ...[
+    2027, 2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017, 2016,
+    2015, 2014, 2013, 2012, 2011, 2010,
+  ].map((y) => ({ label: String(y), value: String(y) })),
+  { label: "2000s", value: "2000s" },
+  { label: "1990s", value: "1990s" },
+  { label: "1980s", value: "1980s" },
+  { label: "Before 1980", value: "pre_1980" },
+];
+
+const MOVIE_BUILTIN_FILTER_KEYS = new Set([
+  "format",
+  "genre",
+  "year",
+  "status",
+  "downloadStatus",
+  "sort",
+  "tag",
+]);
+
+function normalizeMovieKindClient(val) {
+  const norm = String(val || "").toLowerCase().trim();
+  if (!norm) return null;
+  if (norm === "movie" || norm === "movies" || norm === "film") return "movie";
+  if (
+    norm === "tv" ||
+    norm === "series" ||
+    norm === "tv series" ||
+    norm === "tv-series" ||
+    norm === "show" ||
+    norm === "tv show" ||
+    norm === "mini-series" ||
+    norm === "miniseries"
+  ) {
+    return "tv";
+  }
+  return null;
+}
+
+function resolveMovieKindClient(item) {
+  if (!item || typeof item !== "object") return null;
+  const byType = normalizeMovieKindClient(item.type);
+  if (byType) return byType;
+  if (item.id !== null && item.id !== undefined) {
+    const idStr = String(item.id).trim();
+    if (/^movie:/i.test(idStr)) return "movie";
+    if (/^tv:/i.test(idStr)) return "tv";
+  }
+  if (typeof item.isSingleMovie === "boolean") {
+    return item.isSingleMovie ? "movie" : "tv";
+  }
+  return null;
+}
+
+function extractMovieYearClient(item) {
+  if (!item || typeof item !== "object") return null;
+  const candidates = [
+    item.releaseYear,
+    item.year,
+    item.released,
+    item.releaseDate,
+    item.release_date,
+    item.first_air_date,
+    item.aired,
+  ];
+  for (const val of candidates) {
+    if (val === null || val === undefined) continue;
+    const m = String(val).match(/\b(19\d{2}|20\d{2})\b/);
+    if (m) {
+      const yr = parseInt(m[1], 10);
+      if (Number.isFinite(yr)) return yr;
+    }
+  }
+  if (typeof item.title === "string") {
+    const titleMatch = item.title.match(/\(\s*(19\d{2}|20\d{2})\s*\)\s*$/);
+    if (titleMatch) {
+      const yr = parseInt(titleMatch[1], 10);
+      if (Number.isFinite(yr)) return yr;
+    }
+  }
+  return null;
+}
+
+function matchesMovieYearClient(itemYear, filterYear) {
+  if (filterYear === null || filterYear === undefined) return true;
+  const target = String(filterYear).trim();
+  if (!target || target.toLowerCase() === "all") return true;
+  if (itemYear === null || itemYear === undefined) return false;
+
+  const yearNum = Number(itemYear);
+  if (!Number.isFinite(yearNum)) return false;
+
+  if (target === "Older") return yearNum < 2010;
+  if (target === "pre_1980") return yearNum < 1980;
+
+  const decadeMatch = target.match(/^(\d{4})s$/i);
+  if (decadeMatch) {
+    const decadeStart = parseInt(decadeMatch[1], 10);
+    return yearNum >= decadeStart && yearNum <= decadeStart + 9;
+  }
+
+  const targetNum = Number(target);
+  if (Number.isFinite(targetNum)) {
+    return yearNum === targetNum;
+  }
+
+  return false;
+}
+
+function normalizeGenresClient(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw
+      .map((g) => {
+        if (typeof g === "string") return g.trim().toLowerCase();
+        if (g && typeof g === "object" && g.name) {
+          return String(g.name).trim().toLowerCase();
+        }
+        return "";
+      })
+      .filter(Boolean);
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return normalizeGenresClient(parsed);
+      } catch (_) {}
+    }
+    return trimmed
+      .split(",")
+      .map((g) => g.trim().toLowerCase())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function sortMovieItemsClient(items, sortKey) {
+  if (!Array.isArray(items)) return [];
+  const list = items.slice();
+  if (!sortKey) return list;
+
+  const parseRating = (item) => {
+    const raw =
+      item?.rating !== undefined && item?.rating !== null
+        ? item.rating
+        : item?.score;
+    if (raw === null || raw === undefined || raw === "") return null;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+  };
+
+  switch (sortKey) {
+    case "title_asc":
+      return list.sort((a, b) =>
+        String(a?.title || "").localeCompare(String(b?.title || ""), undefined, {
+          sensitivity: "base",
+        }),
+      );
+    case "title_desc":
+      return list.sort((a, b) =>
+        String(b?.title || "").localeCompare(String(a?.title || ""), undefined, {
+          sensitivity: "base",
+        }),
+      );
+    case "year_desc":
+      return list.sort((a, b) => {
+        const ya = extractMovieYearClient(a);
+        const yb = extractMovieYearClient(b);
+        if (ya === null && yb === null) return 0;
+        if (ya === null) return 1;
+        if (yb === null) return -1;
+        return yb - ya;
+      });
+    case "year_asc":
+      return list.sort((a, b) => {
+        const ya = extractMovieYearClient(a);
+        const yb = extractMovieYearClient(b);
+        if (ya === null && yb === null) return 0;
+        if (ya === null) return 1;
+        if (yb === null) return -1;
+        return ya - yb;
+      });
+    case "rating_desc":
+      return list.sort((a, b) => {
+        const ra = parseRating(a);
+        const rb = parseRating(b);
+        if (ra === null && rb === null) return 0;
+        if (ra === null) return 1;
+        if (rb === null) return -1;
+        return rb - ra;
+      });
+    default:
+      return list;
+  }
+}
+
 function matchSeasonYearClient(airedStr, season, year) {
   if (!airedStr && (season || year)) return false;
   if (!season && !year) return true;
@@ -161,8 +405,9 @@ function matchSeasonYearClient(airedStr, season, year) {
   return true;
 }
 
-function matchItemFilters(item, filters) {
+function matchItemFilters(item, filters, mediaType = "", options = {}) {
   if (!item || !filters || Object.keys(filters).length === 0) return true;
+  const isMovies = mediaType === "Movies";
 
   // 1. Tag filter
   if (filters.tag && filters.tag !== "All" && filters.tag !== "") {
@@ -258,7 +503,19 @@ function matchItemFilters(item, filters) {
 
   // 4. Genre filter
   if (filters.genre && filters.genre !== "All" && filters.genre !== "") {
-    if (item.genres) {
+    if (isMovies) {
+      const genreList = normalizeGenresClient(item.genres);
+      if (genreList.length > 0) {
+        const targetGenre = String(filters.genre).trim().toLowerCase();
+        const aliases =
+          targetGenre === "sci-fi" || targetGenre === "science fiction"
+            ? ["sci-fi", "science fiction"]
+            : [targetGenre];
+        if (!genreList.some((g) => aliases.some((a) => g.includes(a)))) {
+          return false;
+        }
+      }
+    } else if (item.genres) {
       const targetGenre = String(filters.genre).toLowerCase();
       if (!String(item.genres).toLowerCase().includes(targetGenre))
         return false;
@@ -267,7 +524,14 @@ function matchItemFilters(item, filters) {
 
   // 5. Season & Year
   if (filters.season || filters.year) {
-    if (item.aired) {
+    if (isMovies && filters.year && filters.year !== "All" && filters.year !== "") {
+      if (options.anyMovieHasYear) {
+        const itemYear = extractMovieYearClient(item);
+        if (!matchesMovieYearClient(itemYear, filters.year)) {
+          return false;
+        }
+      }
+    } else if (item.aired) {
       if (!matchSeasonYearClient(item.aired, filters.season, filters.year)) {
         return false;
       }
@@ -283,7 +547,13 @@ function matchItemFilters(item, filters) {
 
   // 7. Format / Type filter
   if (filters.format && filters.format !== "All" && filters.format !== "") {
-    if (item.type) {
+    if (isMovies) {
+      const targetKind = normalizeMovieKindClient(filters.format);
+      const itemKind = resolveMovieKindClient(item);
+      if (targetKind && itemKind && itemKind !== targetKind) {
+        return false;
+      }
+    } else if (item.type) {
       if (
         String(item.type).toLowerCase() !== String(filters.format).toLowerCase()
       ) {
@@ -298,13 +568,32 @@ function matchItemFilters(item, filters) {
       const targetStatus = String(filters.status).toLowerCase();
       const itemStatus = String(item.status).toLowerCase();
       if (targetStatus === "airing" || targetStatus === "ongoing") {
-        if (!itemStatus.includes("airing") && !itemStatus.includes("ongoing")) {
+        const matchesAiring = isMovies
+          ? itemStatus.includes("airing") ||
+            itemStatus.includes("ongoing") ||
+            itemStatus.includes("returning") ||
+            itemStatus.includes("in production") ||
+            itemStatus.includes("continuing")
+          : itemStatus.includes("airing") || itemStatus.includes("ongoing");
+        if (!matchesAiring) {
           return false;
         }
       } else if (targetStatus === "completed" || targetStatus === "finished") {
+        const matchesCompleted = isMovies
+          ? itemStatus.includes("completed") ||
+            itemStatus.includes("finished") ||
+            itemStatus.includes("released") ||
+            itemStatus.includes("ended")
+          : itemStatus.includes("completed") || itemStatus.includes("finished");
+        if (!matchesCompleted) {
+          return false;
+        }
+      } else if (isMovies && targetStatus === "upcoming") {
         if (
-          !itemStatus.includes("completed") &&
-          !itemStatus.includes("finished")
+          !itemStatus.includes("upcoming") &&
+          !itemStatus.includes("planned") &&
+          !itemStatus.includes("post production") &&
+          !itemStatus.includes("not yet")
         ) {
           return false;
         }
@@ -318,6 +607,7 @@ function matchItemFilters(item, filters) {
 }
 
 export default function Catalog({
+  viewName: propViewName,
   type,
   provider,
   onSelectMedia,
@@ -326,6 +616,18 @@ export default function Catalog({
   malLoggedIn = false,
   onNavigate,
 }) {
+  const viewName =
+    propViewName ||
+    (provider === "local"
+      ? "home"
+      : provider === "provider"
+        ? "discover"
+        : "filters");
+  const persistedKey = `${viewName}:${type}`;
+  const setCatalogState = useUIStore((s) => s.setCatalogState);
+  const setCatalogCache = useUIStore((s) => s.setCatalogCache);
+  const invalidateCatalogCache = useUIStore((s) => s.invalidateCatalogCache);
+
   const lastRequestRef = useRef(null);
   const sentinelRef = useRef(null);
   const infiniteObserverRef = useRef(null);
@@ -348,11 +650,9 @@ export default function Catalog({
     didFetchRef.current = false;
   }
 
-  if (!window.catalogCache) {
-    window.catalogCache = {};
-  }
   const cacheKey = `${type}_${provider}`;
-  const cache = window.catalogCache[cacheKey];
+  const cache = useUIStore.getState().catalogCache[cacheKey];
+  const persistedCatalog = useUIStore.getState().catalog[persistedKey];
 
   const [data, setData] = useState(
     () =>
@@ -365,17 +665,23 @@ export default function Catalog({
   );
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState(
-    () => cache?.searchQuery || "",
+    () => cache?.searchQuery ?? persistedCatalog?.searchQuery ?? "",
   );
-  const [currentPage, setCurrentPage] = useState(() => cache?.currentPage || 1);
+  const [currentPage, setCurrentPage] = useState(
+    () => cache?.currentPage || persistedCatalog?.currentPage || 1,
+  );
   const [activeFilters, setActiveFilters] = useState(() => {
     if (cache?.activeFilters && Object.keys(cache.activeFilters).length > 0) {
       return cache.activeFilters;
     }
+    if (
+      persistedCatalog?.filters &&
+      Object.keys(persistedCatalog.filters).length > 0
+    ) {
+      return persistedCatalog.filters;
+    }
     if (provider === "local") {
-      const savedTag = sessionStorage.getItem(`active_tag_${type}`);
-      const defaultTag =
-        savedTag || (type === "Manga" ? "Reading" : "Watching");
+      const defaultTag = type === "Manga" ? "Reading" : "Watching";
       return { tag: defaultTag };
     }
     return {};
@@ -387,12 +693,15 @@ export default function Catalog({
   const [localTags, setLocalTags] = useState([]);
   const [tagModalMedia, setTagModalMedia] = useState(null);
   const [providerSearchItem, setProviderSearchItem] = useState(null);
-  const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(
-    () => provider === "mal" && type !== "Movies",
-  );
+  const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(() => {
+    if (persistedCatalog?.isFilterPanelOpen !== undefined) {
+      return persistedCatalog.isFilterPanelOpen;
+    }
+    return provider === "mal";
+  });
   const [providerMetadataList, setProviderMetadataList] = useState([]);
   const [catalogSource, setCatalogSource] = useState(() => {
-    return sessionStorage.getItem(`catalog_source_${type}`) || "mal";
+    return persistedCatalog?.source || "mal";
   });
   const [totalCount, setTotalCount] = useState(null);
   const tagChipsRef = useRef(null);
@@ -411,9 +720,21 @@ export default function Catalog({
         );
         if (res?.providers && Array.isArray(res.providers)) {
           setProviderMetadataList(res.providers);
-          if (catalogSource === "unique:anilist") {
-            setCatalogSource("mal");
-            sessionStorage.setItem(`catalog_source_${type}`, "mal");
+          if (type === "Movies") {
+            const isValidMovieSource =
+              catalogSource === "mal" ||
+              catalogSource === "local" ||
+              (catalogSource &&
+                catalogSource.startsWith("ext:") &&
+                res.providers.some(
+                  (p) =>
+                    p.media_type === "Movies" &&
+                    `ext:${p.table_name}` === catalogSource,
+                ));
+            if (catalogSource && !isValidMovieSource) {
+              setCatalogSource("mal");
+              setCatalogState(persistedKey, { source: "mal" });
+            }
           } else if (
             catalogSource &&
             (catalogSource.startsWith("unique:") ||
@@ -435,7 +756,7 @@ export default function Catalog({
             );
             if (!match && !(targetName === "mangabaka" && type === "Manga")) {
               setCatalogSource("mal");
-              sessionStorage.setItem(`catalog_source_${type}`, "mal");
+              setCatalogState(persistedKey, { source: "mal" });
             }
           }
         }
@@ -452,10 +773,21 @@ export default function Catalog({
     }).length;
   }, [activeFilters]);
 
+  const rawResults = data?.results;
   const displayResults = useMemo(() => {
-    if (!data?.results || !Array.isArray(data.results)) return [];
-    return data.results.filter((item) => matchItemFilters(item, activeFilters));
-  }, [data?.results, activeFilters]);
+    if (!Array.isArray(rawResults)) return [];
+    const anyMovieHasYear =
+      type === "Movies" &&
+      Boolean(activeFilters.year) &&
+      rawResults.some((i) => extractMovieYearClient(i) !== null);
+    const filtered = rawResults.filter((item) =>
+      matchItemFilters(item, activeFilters, type, { anyMovieHasYear }),
+    );
+    if (type === "Movies" && activeFilters.sort) {
+      return sortMovieItemsClient(filtered, activeFilters.sort);
+    }
+    return filtered;
+  }, [rawResults, activeFilters, type]);
 
   const displayData = useMemo(
     () => ({
@@ -497,6 +829,7 @@ export default function Catalog({
 
   const handleResetFilters = () => {
     setActiveFilters({});
+    setCatalogState(persistedKey, { filters: {}, currentPage: 1 });
     setCurrentPage(1);
     persistDiscoverFilters({});
     fetchData(1, {});
@@ -543,11 +876,11 @@ export default function Catalog({
       });
 
       if (!response?.error) {
-        if (window.catalogCache) {
-          delete window.catalogCache[`Anime_local`];
-          delete window.catalogCache[`Manga_local`];
-          delete window.catalogCache[`Movies_local`];
-        }
+        invalidateCatalogCache([
+          "Anime_local",
+          "Manga_local",
+          "Movies_local",
+        ]);
         if (provider === "local") {
           setData((prev) => {
             if (!prev || !prev.results) return prev;
@@ -606,11 +939,11 @@ export default function Catalog({
       });
 
       if (!response?.error) {
-        if (window.catalogCache) {
-          delete window.catalogCache[`Anime_local`];
-          delete window.catalogCache[`Manga_local`];
-          delete window.catalogCache[`Movies_local`];
-        }
+        invalidateCatalogCache([
+          "Anime_local",
+          "Manga_local",
+          "Movies_local",
+        ]);
         if (provider === "local") {
           setData((prev) => {
             if (!prev || !prev.results) return prev;
@@ -764,8 +1097,7 @@ export default function Catalog({
   const [dragOverIndex, setDragOverIndex] = useState(null);
 
   const [discoverTab, setDiscoverTab] = useState(
-    () =>
-      cache?.discoverTab || sessionStorage.getItem("discover_tab") || "latest",
+    () => cache?.discoverTab || persistedCatalog?.discoverTab || "latest",
   );
 
   const [fetchedPages, setFetchedPages] = useState(
@@ -785,40 +1117,61 @@ export default function Catalog({
 
   const lastLoadedKeyRef = useRef(`${type}_${provider}`);
   const scrollDebounceRef = useRef(null);
+  const persistedScrollTimerRef = useRef(null);
 
   const handleScroll = (e) => {
     const scrollTop = e.target.scrollTop;
-    const cacheKey = `${type}_${provider}`;
-    if (!window.catalogCache) {
-      window.catalogCache = {};
-    }
-    if (!window.catalogCache[cacheKey]) {
-      window.catalogCache[cacheKey] = {};
-    }
+    const activeCacheKey = `${type}_${provider}`;
+    const currentCacheEntry =
+      useUIStore.getState().catalogCache[activeCacheKey] || {};
 
     if (discoverTab === "calendar") {
-      window.catalogCache[cacheKey].calendarScrollPosition = scrollTop;
+      setCatalogCache(activeCacheKey, { calendarScrollPosition: scrollTop });
+      if (persistedScrollTimerRef.current) {
+        clearTimeout(persistedScrollTimerRef.current);
+      }
+      persistedScrollTimerRef.current = setTimeout(() => {
+        setCatalogState(persistedKey, { calendarScrollTop: scrollTop });
+      }, 200);
       return;
     }
 
     // CRITICAL: If the view was just mounted and scroll restoration hasn't completed,
     // do not allow an initial mount event (scrollTop = 0) to wipe out the saved scroll position!
+    const savedPersistedScroll =
+      useUIStore.getState().catalog[persistedKey]?.scrollTop || 0;
     if (
       !isRestoredRef.current &&
-      ((window.catalogCache[cacheKey]?.scrollPosition || 0) > 10 ||
-        (window.catalogCache[cacheKey]?.lastActivePage || 1) > 1)
+      ((currentCacheEntry?.scrollPosition || 0) > 10 ||
+        (currentCacheEntry?.lastActivePage || 1) > 1 ||
+        savedPersistedScroll > 10)
     ) {
       return;
     }
 
-    window.catalogCache[cacheKey].scrollPosition = scrollTop;
-
     if (scrollTop <= 10) {
-      window.catalogCache[cacheKey].lastActivePage = 1;
-      window.catalogCache[cacheKey].cardIndexInPage = 0;
-      window.catalogCache[cacheKey].cardTopOffset = 0;
+      setCatalogCache(activeCacheKey, {
+        scrollPosition: scrollTop,
+        lastActivePage: 1,
+        cardIndexInPage: 0,
+        cardTopOffset: 0,
+      });
+      if (persistedScrollTimerRef.current) {
+        clearTimeout(persistedScrollTimerRef.current);
+      }
+      persistedScrollTimerRef.current = setTimeout(() => {
+        setCatalogState(persistedKey, { scrollTop: 0 });
+      }, 200);
       return;
     }
+
+    setCatalogCache(activeCacheKey, { scrollPosition: scrollTop });
+    if (persistedScrollTimerRef.current) {
+      clearTimeout(persistedScrollTimerRef.current);
+    }
+    persistedScrollTimerRef.current = setTimeout(() => {
+      setCatalogState(persistedKey, { scrollTop });
+    }, 200);
 
     // Debounce layout-thrashing DOM queries and offset measurements during fast scrolling
     if (scrollDebounceRef.current) {
@@ -861,11 +1214,11 @@ export default function Catalog({
           const cardEl = cards[topCardIdx];
           const cardOffset = cardEl ? visibleTop - cardEl.offsetTop : 0;
 
-          if (window.catalogCache && window.catalogCache[cacheKey]) {
-            window.catalogCache[cacheKey].lastActivePage = activePage;
-            window.catalogCache[cacheKey].cardIndexInPage = cardInPage;
-            window.catalogCache[cacheKey].cardTopOffset = cardOffset;
-          }
+          setCatalogCache(activeCacheKey, {
+            lastActivePage: activePage,
+            cardIndexInPage: cardInPage,
+            cardTopOffset: cardOffset,
+          });
         }
       }
     }, 150);
@@ -875,20 +1228,14 @@ export default function Catalog({
     const activeKey = lastLoadedKeyRef.current;
     if (!activeKey) return;
     if (!didFetchRef.current) return;
-    if (!window.catalogCache) {
-      window.catalogCache = {};
-    }
-    const existingScroll = window.catalogCache[activeKey]?.scrollPosition || 0;
-    const existingLastActivePage =
-      window.catalogCache[activeKey]?.lastActivePage || currentPage;
-    const existingCardIndexInPage =
-      window.catalogCache[activeKey]?.cardIndexInPage || 0;
-    const existingCardTopOffset =
-      window.catalogCache[activeKey]?.cardTopOffset || 0;
-    const existingCalendarScroll =
-      window.catalogCache[activeKey]?.calendarScrollPosition || 0;
+    const prevCache = useUIStore.getState().catalogCache[activeKey] || {};
+    const existingScroll = prevCache.scrollPosition || 0;
+    const existingLastActivePage = prevCache.lastActivePage || currentPage;
+    const existingCardIndexInPage = prevCache.cardIndexInPage || 0;
+    const existingCardTopOffset = prevCache.cardTopOffset || 0;
+    const existingCalendarScroll = prevCache.calendarScrollPosition || 0;
 
-    window.catalogCache[activeKey] = {
+    setCatalogCache(activeKey, {
       data,
       searchQuery,
       currentPage,
@@ -905,7 +1252,15 @@ export default function Catalog({
       cardIndexInPage: existingCardIndexInPage,
       cardTopOffset: existingCardTopOffset,
       calendarScrollPosition: existingCalendarScroll,
-    };
+    });
+    setCatalogState(persistedKey, {
+      source: catalogSource,
+      filters: activeFilters,
+      searchQuery,
+      currentPage,
+      discoverTab,
+      isFilterPanelOpen,
+    });
   }, [
     data,
     searchQuery,
@@ -918,50 +1273,54 @@ export default function Catalog({
     fetchedPages,
     loadedPageStart,
     loadedPageEnd,
+    catalogSource,
+    isFilterPanelOpen,
   ]);
 
   useEffect(() => {
-    const cacheKey = `${type}_${provider}`;
-    const cache = window.catalogCache[cacheKey];
+    const activeCacheKey = `${type}_${provider}`;
+    const currentCache = useUIStore.getState().catalogCache[activeCacheKey];
+    const currentPersisted = useUIStore.getState().catalog[persistedKey];
     if (
-      cache &&
+      (currentCache || (currentPersisted?.scrollTop || 0) > 0 || (currentPersisted?.calendarScrollTop || 0) > 0) &&
       wrapperRef.current &&
       data?.results &&
       data.results.length > 0 &&
       !isRestoredRef.current
     ) {
       if (discoverTab === "calendar") {
-        wrapperRef.current.scrollTop = cache.calendarScrollPosition || 0;
+        wrapperRef.current.scrollTop =
+          currentCache?.calendarScrollPosition ??
+          currentPersisted?.calendarScrollTop ??
+          0;
         isRestoredRef.current = true;
         return;
       }
 
       const applyScroll = () => {
         if (!wrapperRef.current) return;
-        let restoredScroll = cache.scrollPosition || 0;
-        const headerEl =
-          wrapperRef.current.querySelector(".catalog-sticky-top") ||
-          wrapperRef.current.querySelector(".catalog-header");
+        let restoredScroll =
+          currentCache?.scrollPosition ?? currentPersisted?.scrollTop ?? 0;
+        const headerEl = wrapperRef.current.querySelector(".catalog-header");
         const headerHeight = headerEl ? headerEl.offsetHeight : 80;
 
         if (
-          (cache.scrollPosition || 0) > 10 &&
-          cache.lastActivePage &&
-          cache.cardIndexInPage !== undefined
+          currentCache?.lastActivePage &&
+          currentCache?.cardIndexInPage !== undefined
         ) {
           const cards = wrapperRef.current.querySelectorAll(".media-card");
           let targetCardIdx = 0;
-          for (let p = loadedPageStart; p < cache.lastActivePage; p++) {
+          for (let p = loadedPageStart; p < currentCache.lastActivePage; p++) {
             targetCardIdx += fetchedPages[p]?.length || 0;
           }
-          targetCardIdx += cache.cardIndexInPage || 0;
+          targetCardIdx += currentCache.cardIndexInPage || 0;
 
           if (cards && cards[targetCardIdx]) {
             restoredScroll = Math.max(
               0,
               cards[targetCardIdx].offsetTop -
                 headerHeight +
-                (cache.cardTopOffset || 0),
+                (currentCache.cardTopOffset || 0),
             );
           }
         }
@@ -1162,6 +1521,15 @@ export default function Catalog({
     if (provider === "provider") {
       return `/api/list/${type}/provider`;
     }
+    if (type === "Movies") {
+      if (source === "local") {
+        return "/api/list/Movies/local";
+      }
+      if (source && source.startsWith("ext:")) {
+        return `/api/list/Movies/${encodeURIComponent(source.slice(4))}`;
+      }
+      return "/api/list/Movies/provider";
+    }
     if (source && source.startsWith("unique:")) {
       const p = source.split(":")[1];
       return `/api/list/${type}/unique_${p}`;
@@ -1246,7 +1614,7 @@ export default function Catalog({
 
   const handleCatalogSourceChange = (newSource) => {
     setCatalogSource(newSource);
-    sessionStorage.setItem(`catalog_source_${type}`, newSource);
+    setCatalogState(persistedKey, { source: newSource, currentPage: 1 });
     setCurrentPage(1);
     setData(null);
     setFetchedPages({});
@@ -1287,7 +1655,7 @@ export default function Catalog({
         endpoint = getApiEndpoint(activeSource);
       }
 
-      if (provider === "mal" && !isAppend && page === 1) {
+      if (provider === "mal" && type !== "Movies" && !isAppend && page === 1) {
         const countEndpoint = `/api/count/${type}/${activeSource || "mal"}`;
         fetch(countEndpoint, {
           method: "POST",
@@ -1404,7 +1772,7 @@ export default function Catalog({
           ) {
             const clampedPage = resData.totalPages;
             setCurrentPage(clampedPage);
-            fetchData(clampedPage, currentFilters, query, null);
+            fetchData(clampedPage, currentFilters, activeSearch || null, null);
             return;
           }
           setFetchedPages({ [page]: sortedResults });
@@ -1426,8 +1794,12 @@ export default function Catalog({
             preloadPagesAround(page, currentFilters);
           }
         }
-        if (resData?.providerFilters) {
-          setAvailableFilters(resData.providerFilters);
+        if (
+          resData?.availableFilters &&
+          typeof resData.availableFilters === "object" &&
+          !Array.isArray(resData.availableFilters)
+        ) {
+          setAvailableFilters(resData.availableFilters);
         } else if (resData?.site && siteFilterDefs[resData.site]) {
           setAvailableFilters(siteFilterDefs[resData.site]);
         } else if (provider === "mal" && siteFilterDefs.mal) {
@@ -1539,48 +1911,58 @@ export default function Catalog({
   }, [type, provider]);
 
   useEffect(() => {
-    const cacheKey = `${type}_${provider}`;
-    const cache = window.catalogCache[cacheKey];
+    const activeCacheKey = `${type}_${provider}`;
+    const currentCache = useUIStore.getState().catalogCache[activeCacheKey];
+    const savedCatalog = useUIStore.getState().catalog[persistedKey];
 
     if (
-      cache &&
-      (!initialSearchQuery || cache.searchQuery === initialSearchQuery)
+      currentCache &&
+      (!initialSearchQuery || currentCache.searchQuery === initialSearchQuery)
     ) {
-      lastLoadedKeyRef.current = cacheKey;
-      setSearchQuery(cache.searchQuery || "");
-      setCurrentPage(cache.currentPage || cache.lastActivePage || 1);
-      setActiveFilters(cache.activeFilters || {});
-      setAvailableFilters(cache.availableFilters || null);
-      setErrorMsg(cache.errorMsg || "");
-      if (cache.discoverTab) setDiscoverTab(cache.discoverTab);
-      if (cache.infiniteScroll !== undefined)
-        setInfiniteScroll(cache.infiniteScroll);
+      lastLoadedKeyRef.current = activeCacheKey;
+      setSearchQuery(currentCache.searchQuery || "");
+      setCurrentPage(
+        currentCache.currentPage || currentCache.lastActivePage || 1,
+      );
+      setActiveFilters(currentCache.activeFilters || {});
+      setAvailableFilters(currentCache.availableFilters || null);
+      setErrorMsg(currentCache.errorMsg || "");
+      if (currentCache.discoverTab) setDiscoverTab(currentCache.discoverTab);
+      if (currentCache.infiniteScroll !== undefined)
+        setInfiniteScroll(currentCache.infiniteScroll);
 
-      if (cache.data?.results && cache.data.results.length > 0) {
-        setData(cache.data);
-        setFetchedPages(cache.fetchedPages || {});
-        setLoadedPageStart(cache.loadedPageStart || 1);
-        setLoadedPageEnd(cache.loadedPageEnd || cache.currentPage || 1);
+      if (currentCache.data?.results && currentCache.data.results.length > 0) {
+        setData(currentCache.data);
+        setFetchedPages(currentCache.fetchedPages || {});
+        setLoadedPageStart(currentCache.loadedPageStart || 1);
+        setLoadedPageEnd(
+          currentCache.loadedPageEnd || currentCache.currentPage || 1,
+        );
         isRestoredRef.current = false;
         didFetchRef.current = true;
       } else {
         isRestoredRef.current = false;
         didFetchRef.current = true;
         fetchData(
-          cache.currentPage || cache.lastActivePage || 1,
-          cache.activeFilters || {},
-          cache.searchQuery || "",
+          currentCache.currentPage || 1,
+          currentCache.activeFilters || {},
         );
       }
     } else {
       if ((provider !== "provider" && provider !== "mal") || type !== "Anime") {
         setDiscoverTab("latest");
-        sessionStorage.setItem("discover_tab", "latest");
+        setCatalogState(persistedKey, { discoverTab: "latest" });
+      } else if (savedCatalog?.discoverTab) {
+        setDiscoverTab(savedCatalog.discoverTab);
       }
 
-      setCurrentPage(1);
+      const restoredPage =
+        !initialSearchQuery && savedCatalog?.currentPage
+          ? savedCatalog.currentPage
+          : 1;
+      setCurrentPage(restoredPage);
       setLinkingMalItem(null);
-      const startQuery = initialSearchQuery || "";
+      const startQuery = initialSearchQuery || savedCatalog?.searchQuery || "";
       setSearchQuery(startQuery);
       setFetchedPages({});
       setLoadedPageStart(1);
@@ -1588,49 +1970,25 @@ export default function Catalog({
       isRestoredRef.current = false;
       didFetchRef.current = false;
 
-      if (provider === "provider" && type !== "Movies") {
-        fetch(`/api/discover-filters/${type}`)
-          .then((r) => r.json())
-          .then((res) => {
-            const saved =
-              res?.filters && typeof res.filters === "object"
-                ? res.filters
-                : {};
-            setActiveFilters(saved);
-            fetchData(1, saved, startQuery, null);
-          })
-          .catch(() => {
-            setActiveFilters({});
-            fetchData(1, {}, startQuery, null);
-          });
-      } else if (provider === "mal" && type !== "Movies") {
-        fetch(`/api/catalog-filters/${type}`)
-          .then((r) => r.json())
-          .then((res) => {
-            const savedSource = res?.source || "mal";
-            const savedFilters =
-              res?.filters && typeof res.filters === "object"
-                ? res.filters
-                : {};
-            setCatalogSource(savedSource);
-            sessionStorage.setItem(`catalog_source_${type}`, savedSource);
-            setActiveFilters(savedFilters);
-            fetchData(1, savedFilters, startQuery, null, false, savedSource);
-          })
-          .catch(() => {
-            setActiveFilters({});
-            fetchData(1, {}, startQuery, null);
-          });
-      } else {
-        const savedTag = sessionStorage.getItem(`active_tag_${type}`);
-        const defaultTag =
-          provider === "local"
-            ? savedTag || (type === "Manga" ? "Reading" : "Watching")
-            : "";
-        const initFilters = defaultTag ? { tag: defaultTag } : {};
-        setActiveFilters(initFilters);
-        fetchData(1, initFilters, startQuery, null);
+      let initFilters = {};
+      if (
+        savedCatalog?.filters &&
+        Object.keys(savedCatalog.filters).length > 0
+      ) {
+        initFilters = savedCatalog.filters;
+      } else if (provider === "local") {
+        const defaultTag = type === "Manga" ? "Reading" : "Watching";
+        initFilters = { tag: defaultTag };
       }
+      setActiveFilters(initFilters);
+      fetchData(
+        restoredPage,
+        initFilters,
+        startQuery,
+        null,
+        false,
+        savedCatalog?.source || null,
+      );
     }
 
     if (provider === "local") {
@@ -1664,7 +2022,16 @@ export default function Catalog({
         }
       };
     } else {
-      setLocalTags([]);
+      if (provider === "mal" && type === "Movies") {
+        fetch(`/api/local/tags/view/Movies`)
+          .then((res) => res.json())
+          .then((tData) => {
+            if (Array.isArray(tData)) setLocalTags(tData);
+          })
+          .catch(() => setLocalTags([]));
+      } else {
+        setLocalTags([]);
+      }
       setStats(null);
       setRecentHistory([]);
     }
@@ -1750,7 +2117,7 @@ export default function Catalog({
 
   const triggerScrapeSearch = (title) => {
     setDiscoverTab("latest");
-    sessionStorage.setItem("discover_tab", "latest");
+    setCatalogState(persistedKey, { discoverTab: "latest" });
     isRestoredRef.current = false;
     const cleanTitle = title.replace(/LiveChart\s+\d+/i, "").trim();
     setSearchQuery(cleanTitle);
@@ -1919,11 +2286,11 @@ export default function Catalog({
         });
 
         if (!response?.error) {
-          if (window.catalogCache) {
-            delete window.catalogCache[`Anime_local`];
-            delete window.catalogCache[`Manga_local`];
-            delete window.catalogCache[`Movies_local`];
-          }
+          invalidateCatalogCache([
+            "Anime_local",
+            "Manga_local",
+            "Movies_local",
+          ]);
           swalSuccess(
             "Removed",
             isDownloaded
@@ -2017,7 +2384,13 @@ export default function Catalog({
         ? item.provider
         : catalogSource?.startsWith("unique:")
           ? catalogSource.replace(/^unique[:_]/, "")
-          : null;
+          : type === "Movies" && provider === "mal"
+            ? catalogSource === "local"
+              ? "local"
+              : catalogSource?.startsWith("ext:")
+                ? catalogSource.slice(4)
+                : null
+            : null;
 
     const itemType =
       typeof item.id === "string" &&
@@ -2083,13 +2456,9 @@ export default function Catalog({
       mediaItemType === "Anime"
         ? mediaItemType
         : type;
-    const cacheKey = `${type}_${provider}`;
-    if (!window.catalogCache) {
-      window.catalogCache = {};
-    }
+    const activeCacheKey = `${type}_${provider}`;
     const currentScroll = wrapperRef.current ? wrapperRef.current.scrollTop : 0;
-    window.catalogCache[cacheKey] = {
-      ...window.catalogCache[cacheKey],
+    setCatalogCache(activeCacheKey, {
       data,
       searchQuery,
       currentPage,
@@ -2103,7 +2472,16 @@ export default function Catalog({
       loadedPageEnd: loadedPageEnd || currentPage,
       scrollPosition: currentScroll,
       lastActivePage: currentPage,
-    };
+    });
+    setCatalogState(persistedKey, {
+      source: catalogSource,
+      filters: activeFilters,
+      searchQuery,
+      currentPage,
+      scrollTop: currentScroll,
+      discoverTab,
+      isFilterPanelOpen,
+    });
     onSelectMedia(
       id,
       prov,
@@ -2128,14 +2506,8 @@ export default function Catalog({
     } else {
       nextFilters[filterName] = val;
     }
-    if (filterName === "tag" && provider === "local") {
-      if (val) {
-        sessionStorage.setItem(`active_tag_${type}`, val);
-      } else {
-        sessionStorage.removeItem(`active_tag_${type}`);
-      }
-    }
     setActiveFilters(nextFilters);
+    setCatalogState(persistedKey, { filters: nextFilters, currentPage: 1 });
     setCurrentPage(1);
     persistDiscoverFilters(nextFilters);
     fetchData(1, nextFilters);
@@ -2337,72 +2709,466 @@ export default function Catalog({
 
   return (
     <div ref={wrapperRef} onScroll={handleScroll} className="catalog-wrapper">
-      <div className="catalog-sticky-top">
-        <CatalogHeader
-          provider={provider}
-          type={type}
-          discoverTab={discoverTab}
-          onSubTabChange={(tab) => {
-            setDiscoverTab(tab);
-            sessionStorage.setItem("discover_tab", tab);
-            isRestoredRef.current = false;
-          }}
-          linkingMalItem={linkingMalItem}
-          searchQuery={searchQuery}
-          onSearchQueryChange={setSearchQuery}
-          onSearchSubmit={handleSearchSubmit}
-          onTypeChange={onTypeChange}
-          isFilterOpen={isFilterPanelOpen}
-          onToggleFilter={() => {
-            setIsFilterPanelOpen((prev) => {
-              const next = !prev;
-              if (
-                next &&
-                wrapperRef.current &&
-                wrapperRef.current.scrollTop > 0
-              ) {
-                wrapperRef.current.scrollTo({ top: 0, behavior: "auto" });
-              }
-              return next;
-            });
-          }}
-          activeFilterCount={activeFilterCount}
-          showFilterToggle={
-            type !== "Movies" &&
-            provider === "provider" &&
-            Boolean(availableFilters && Object.keys(availableFilters).length > 0)
-          }
-          catalogSource={catalogSource}
-          onCatalogSourceChange={handleCatalogSourceChange}
-          availableProviders={providerMetadataList}
-        />
+      <CatalogHeader
+        viewName={viewName}
+        provider={provider}
+        type={type}
+        discoverTab={discoverTab}
+        onSubTabChange={(tab) => {
+          setDiscoverTab(tab);
+          setCatalogState(persistedKey, { discoverTab: tab });
+          isRestoredRef.current = false;
+        }}
+        linkingMalItem={linkingMalItem}
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        onSearchSubmit={handleSearchSubmit}
+        onTypeChange={onTypeChange}
+        isFilterOpen={isFilterPanelOpen}
+        onToggleFilter={() =>
+          setIsFilterPanelOpen((prev) => {
+            const next = !prev;
+            setCatalogState(persistedKey, { isFilterPanelOpen: next });
+            return next;
+          })
+        }
+        activeFilterCount={activeFilterCount}
+        showFilterToggle={provider === "mal" || provider === "provider"}
+        catalogSource={catalogSource}
+        onCatalogSourceChange={handleCatalogSourceChange}
+        availableProviders={providerMetadataList}
+      />
 
-        {/* Universal Filter panel */}
-        {provider === "mal" && type !== "Movies" && (
-          <div className="filter-panel">
-            <div className="filter-grid">
-              {/* 0. Catalog Source */}
+      <LibraryStats
+        type={type}
+        stats={stats}
+        provider={provider}
+        linkingMalItem={linkingMalItem}
+      />
+
+      <RecentHistory
+        type={type}
+        provider={provider}
+        linkingMalItem={linkingMalItem}
+        recentHistory={recentHistory}
+        onSelectMedia={handleSelectMediaWithCache}
+        onDismissHistory={handleDismissHistory}
+      />
+
+      {/* Universal Filter panel */}
+      {provider === "mal" && type !== "Movies" && isFilterPanelOpen && (
+        <div className="filter-panel">
+          <div className="filter-panel-header">
+            <div className="filter-panel-left">
+              <div className="filter-panel-title">
+                <SlidersHorizontal size={15} />
+                <span>Filters</span>
+                {activeFilterCount > 0 && (
+                  <span className="filter-count-label">
+                    ({activeFilterCount} active)
+                  </span>
+                )}
+              </div>
+              <div className="filter-source-wrapper">
+                <span className="filter-source-label">Source</span>
+                <div className="catalog-source-dropdown-wrapper">
+                  <select
+                    value={catalogSource || "mal"}
+                    onChange={(e) => handleCatalogSourceChange(e.target.value)}
+                    className="catalog-source-select"
+                    aria-label="Select Catalog Source"
+                  >
+                    <option value="mal">On MAL (Default)</option>
+                    {filteredProviders.map((p) => (
+                      <option
+                        key={p.table_name}
+                        value={`unique:${p.table_name}`}
+                      >
+                        Unique to {p.display_name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown size={14} className="catalog-source-chevron" />
+                </div>
+              </div>
+            </div>
+            {activeFilterCount > 0 && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="filter-reset-btn"
+                title="Clear all filters"
+              >
+                <RotateCcw size={13} />
+                <span>Reset All</span>
+              </button>
+            )}
+          </div>
+
+          <div className="filter-grid">
+            {/* 1. User Tags */}
+            {localTags.length > 0 && (
               <div className="filter-group">
-                <label className="filter-label">Source</label>
+                <label className="filter-label">Tag</label>
                 <select
-                  value={catalogSource || "mal"}
-                  onChange={(e) => handleCatalogSourceChange(e.target.value)}
-                  className={`filter-select ${catalogSource && catalogSource !== "mal" ? "is-active" : ""}`}
-                  aria-label="Select Catalog Source"
+                  value={activeFilters.tag || ""}
+                  onChange={(e) => handleFilterChange("tag", e.target.value)}
+                  className={`filter-select ${activeFilters.tag ? "is-active" : ""}`}
                 >
-                  <option value="mal">MAL</option>
-                  <option value="on:anilist">AniList</option>
-                  {type === "Manga" && (
-                    <option value="on:mangabaka">MangaBaka</option>
-                  )}
-                  {filteredProviders.map((p) => (
-                    <option key={p.table_name} value={`ext:${p.table_name}`}>
-                      {p.display_name}
+                  <option value="">All Tags</option>
+                  {localTags.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
                     </option>
                   ))}
                 </select>
               </div>
-              {/* 1. User Tags */}
+            )}
+
+            {/* 2. Genre */}
+            <div className="filter-group">
+              <label className="filter-label">Genre</label>
+              <select
+                value={activeFilters.genre || ""}
+                onChange={(e) => handleFilterChange("genre", e.target.value)}
+                className={`filter-select ${activeFilters.genre ? "is-active" : ""}`}
+              >
+                <option value="">All Genres</option>
+                {UNIVERSAL_GENRES.map((g) => (
+                  <option key={g} value={g}>
+                    {g}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* 3. Season */}
+            <div className="filter-group">
+              <label className="filter-label">Season</label>
+              <select
+                value={activeFilters.season || ""}
+                onChange={(e) => handleFilterChange("season", e.target.value)}
+                className={`filter-select ${activeFilters.season ? "is-active" : ""}`}
+              >
+                <option value="">All Seasons</option>
+                {SEASONS_LIST.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* 4. Year */}
+            <div className="filter-group">
+              <label className="filter-label">Year</label>
+              <select
+                value={activeFilters.year || ""}
+                onChange={(e) => handleFilterChange("year", e.target.value)}
+                className={`filter-select ${activeFilters.year ? "is-active" : ""}`}
+              >
+                <option value="">All Years</option>
+                {YEARS_LIST.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* MAL Watch / Reading Status */}
+            <div className="filter-group">
+              <label className="filter-label">
+                {type === "Manga" ? "MAL Reading Status" : "MAL Watch Status"}
+              </label>
+              <select
+                value={activeFilters.malStatus || ""}
+                onChange={(e) =>
+                  handleFilterChange("malStatus", e.target.value)
+                }
+                className={`filter-select ${activeFilters.malStatus ? "is-active" : ""}`}
+              >
+                {getMalStatusOptions(type).map((opt) => (
+                  <option key={opt.label} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* 8. Format / Type */}
+            <div className="filter-group">
+              <label className="filter-label">Format</label>
+              <select
+                value={activeFilters.format || ""}
+                onChange={(e) => handleFilterChange("format", e.target.value)}
+                className={`filter-select ${activeFilters.format ? "is-active" : ""}`}
+              >
+                {FORMAT_OPTIONS.map((opt) => (
+                  <option key={opt.label} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* 9. Airing / Status */}
+            <div className="filter-group">
+              <label className="filter-label">Status</label>
+              <select
+                value={activeFilters.status || ""}
+                onChange={(e) => handleFilterChange("status", e.target.value)}
+                className={`filter-select ${activeFilters.status ? "is-active" : ""}`}
+              >
+                {STATUS_OPTIONS.map((opt) => (
+                  <option key={opt.label} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* 10. Provider-native Sort (e.g. Anikoto / MangaFire sort) */}
+            {availableFilters?.sort && (
+              <div className="filter-group">
+                <label className="filter-label">Sort</label>
+                <select
+                  value={activeFilters.sort || ""}
+                  onChange={(e) => handleFilterChange("sort", e.target.value)}
+                  className={`filter-select ${activeFilters.sort ? "is-active" : ""}`}
+                >
+                  {Object.entries(availableFilters.sort.options).map(
+                    ([optLabel, optVal]) => (
+                      <option key={optLabel} value={optVal}>
+                        {optLabel}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Discover Provider-native Filter panel */}
+      {provider === "provider" && type !== "Movies" && isFilterPanelOpen && (
+        <div className="filter-panel">
+          <div className="filter-panel-header">
+            <div className="filter-panel-left">
+              <div className="filter-panel-title">
+                <SlidersHorizontal size={15} />
+                <span>Filters</span>
+                {activeFilterCount > 0 && (
+                  <span className="filter-count-label">
+                    ({activeFilterCount} active)
+                  </span>
+                )}
+              </div>
+            </div>
+            {activeFilterCount > 0 && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="filter-reset-btn"
+                title="Clear all filters"
+              >
+                <RotateCcw size={13} />
+                <span>Reset All</span>
+              </button>
+            )}
+          </div>
+          <div className="filter-grid">
+            <div className="filter-group">
+              <label className="filter-label">Downloads</label>
+              <select
+                value={activeFilters.downloadStatus || ""}
+                onChange={(e) =>
+                  handleFilterChange("downloadStatus", e.target.value)
+                }
+                className={`filter-select ${activeFilters.downloadStatus ? "is-active" : ""}`}
+              >
+                <option value="">All</option>
+                <option value="downloaded">Downloaded Only</option>
+                <option value="not_downloaded">Not Downloaded</option>
+              </select>
+            </div>
+            {availableFilters &&
+              Object.entries(availableFilters).map(([key, filter]) => (
+                <div key={key} className="filter-group">
+                  <label className="filter-label">{filter.label}</label>
+                  <select
+                    value={activeFilters[key] || ""}
+                    onChange={(e) => handleFilterChange(key, e.target.value)}
+                    className={`filter-select ${activeFilters[key] ? "is-active" : ""}`}
+                  >
+                    {Object.entries(filter.options).map(
+                      ([optLabel, optVal]) => (
+                        <option key={optLabel} value={optVal}>
+                          {optLabel}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {/* Movies & Series Filter panel */}
+      {type === "Movies" &&
+        (provider === "mal" || provider === "provider") &&
+        isFilterPanelOpen && (
+          <div className="filter-panel">
+            <div className="filter-panel-header">
+              <div className="filter-panel-left">
+                <div className="filter-panel-title">
+                  <SlidersHorizontal size={15} />
+                  <span>Filters</span>
+                  {activeFilterCount > 0 && (
+                    <span className="filter-count-label">
+                      ({activeFilterCount} active)
+                    </span>
+                  )}
+                </div>
+                {provider === "mal" && (
+                  <div className="filter-source-wrapper">
+                    <span className="filter-source-label">Source</span>
+                    <div className="catalog-source-dropdown-wrapper">
+                      <select
+                        value={catalogSource || "mal"}
+                        onChange={(e) =>
+                          handleCatalogSourceChange(e.target.value)
+                        }
+                        className="catalog-source-select"
+                        aria-label="Select Movies Catalog Source"
+                      >
+                        <option value="mal">Active Extension (Default)</option>
+                        <option value="local">My Library</option>
+                        {filteredProviders.map((p) => (
+                          <option
+                            key={p.table_name}
+                            value={`ext:${p.table_name}`}
+                          >
+                            {p.display_name}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        size={14}
+                        className="catalog-source-chevron"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+              {activeFilterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="filter-reset-btn"
+                  title="Clear all filters"
+                >
+                  <RotateCcw size={13} />
+                  <span>Reset All</span>
+                </button>
+              )}
+            </div>
+
+            <div className="filter-grid">
+              <div className="filter-group">
+                <label className="filter-label">Type</label>
+                <select
+                  value={activeFilters.format || ""}
+                  onChange={(e) => handleFilterChange("format", e.target.value)}
+                  className={`filter-select ${activeFilters.format ? "is-active" : ""}`}
+                >
+                  {MOVIE_FORMAT_OPTIONS.map((opt) => (
+                    <option key={opt.label} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label className="filter-label">Genre</label>
+                <select
+                  value={activeFilters.genre || ""}
+                  onChange={(e) => handleFilterChange("genre", e.target.value)}
+                  className={`filter-select ${activeFilters.genre ? "is-active" : ""}`}
+                >
+                  <option value="">All Genres</option>
+                  {MOVIE_GENRES.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label className="filter-label">Release Year</label>
+                <select
+                  value={activeFilters.year || ""}
+                  onChange={(e) => handleFilterChange("year", e.target.value)}
+                  className={`filter-select ${activeFilters.year ? "is-active" : ""}`}
+                >
+                  <option value="">All Years</option>
+                  {MOVIE_YEARS_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label className="filter-label">Status</label>
+                <select
+                  value={activeFilters.status || ""}
+                  onChange={(e) => handleFilterChange("status", e.target.value)}
+                  className={`filter-select ${activeFilters.status ? "is-active" : ""}`}
+                >
+                  {MOVIE_STATUS_OPTIONS.map((opt) => (
+                    <option key={opt.label} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label className="filter-label">Downloads</label>
+                <select
+                  value={activeFilters.downloadStatus || ""}
+                  onChange={(e) =>
+                    handleFilterChange("downloadStatus", e.target.value)
+                  }
+                  className={`filter-select ${activeFilters.downloadStatus ? "is-active" : ""}`}
+                >
+                  <option value="">All</option>
+                  <option value="downloaded">Downloaded Only</option>
+                  <option value="not_downloaded">Not Downloaded</option>
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label className="filter-label">Sort</label>
+                <select
+                  value={activeFilters.sort || ""}
+                  onChange={(e) => handleFilterChange("sort", e.target.value)}
+                  className={`filter-select ${activeFilters.sort ? "is-active" : ""}`}
+                >
+                  {MOVIE_SORT_OPTIONS.map((opt) => (
+                    <option key={opt.label} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {localTags.length > 0 && (
                 <div className="filter-group">
                   <label className="filter-label">Tag</label>
@@ -2421,268 +3187,32 @@ export default function Catalog({
                 </div>
               )}
 
-              {/* 2. Genre */}
-              <div className="filter-group">
-                <label className="filter-label">Genre</label>
-                <select
-                  value={activeFilters.genre || ""}
-                  onChange={(e) => handleFilterChange("genre", e.target.value)}
-                  className={`filter-select ${activeFilters.genre ? "is-active" : ""}`}
-                >
-                  <option value="">All Genres</option>
-                  {UNIVERSAL_GENRES.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
+              {availableFilters &&
+                Object.entries(availableFilters)
+                  .filter(([key]) => !MOVIE_BUILTIN_FILTER_KEYS.has(key))
+                  .map(([key, filter]) => (
+                    <div key={key} className="filter-group">
+                      <label className="filter-label">{filter.label}</label>
+                      <select
+                        value={activeFilters[key] || ""}
+                        onChange={(e) =>
+                          handleFilterChange(key, e.target.value)
+                        }
+                        className={`filter-select ${activeFilters[key] ? "is-active" : ""}`}
+                      >
+                        {Object.entries(filter.options || {}).map(
+                          ([optLabel, optVal]) => (
+                            <option key={optLabel} value={optVal}>
+                              {optLabel}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </div>
                   ))}
-                </select>
-              </div>
-
-              {/* 3. Season */}
-              <div className="filter-group">
-                <label className="filter-label">Season</label>
-                <select
-                  value={activeFilters.season || ""}
-                  onChange={(e) => handleFilterChange("season", e.target.value)}
-                  className={`filter-select ${activeFilters.season ? "is-active" : ""}`}
-                >
-                  <option value="">All Seasons</option>
-                  {SEASONS_LIST.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* 4. Year */}
-              <div className="filter-group">
-                <label className="filter-label">Year</label>
-                <select
-                  value={activeFilters.year || ""}
-                  onChange={(e) => handleFilterChange("year", e.target.value)}
-                  className={`filter-select ${activeFilters.year ? "is-active" : ""}`}
-                >
-                  <option value="">All Years</option>
-                  {YEARS_LIST.map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* MAL Watch / Reading Status */}
-              <div className="filter-group">
-                <label className="filter-label">
-                  {type === "Manga" ? "MAL Reading Status" : "MAL Watch Status"}
-                </label>
-                <select
-                  value={activeFilters.malStatus || ""}
-                  onChange={(e) =>
-                    handleFilterChange("malStatus", e.target.value)
-                  }
-                  className={`filter-select ${activeFilters.malStatus ? "is-active" : ""}`}
-                >
-                  {getMalStatusOptions(type).map((opt) => (
-                    <option key={opt.label} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* 8. Format / Type */}
-              <div className="filter-group">
-                <label className="filter-label">Format</label>
-                <select
-                  value={activeFilters.format || ""}
-                  onChange={(e) => handleFilterChange("format", e.target.value)}
-                  className={`filter-select ${activeFilters.format ? "is-active" : ""}`}
-                >
-                  {FORMAT_OPTIONS.map((opt) => (
-                    <option key={opt.label} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* 9. Airing / Status */}
-              <div className="filter-group">
-                <label className="filter-label">Status</label>
-                <select
-                  value={activeFilters.status || ""}
-                  onChange={(e) => handleFilterChange("status", e.target.value)}
-                  className={`filter-select ${activeFilters.status ? "is-active" : ""}`}
-                >
-                  {STATUS_OPTIONS.map((opt) => (
-                    <option key={opt.label} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* 10. Provider-native Sort (e.g. Anikoto / MangaFire sort) */}
-              {availableFilters?.sort && (
-                <div className="filter-group">
-                  <label className="filter-label">Sort</label>
-                  <select
-                    value={activeFilters.sort || ""}
-                    onChange={(e) => handleFilterChange("sort", e.target.value)}
-                    className={`filter-select ${activeFilters.sort ? "is-active" : ""}`}
-                  >
-                    {Object.entries(availableFilters.sort.options).map(
-                      ([optLabel, optVal]) => (
-                        <option key={optLabel} value={optVal}>
-                          {optLabel}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                </div>
-              )}
-
-              {/* 11. Mapped filter */}
-              <div className="filter-group">
-                <label className="filter-label">Mapped</label>
-                <select
-                  value={activeFilters.mapped || ""}
-                  onChange={(e) => handleFilterChange("mapped", e.target.value)}
-                  className={`filter-select ${activeFilters.mapped ? "is-active" : ""}`}
-                >
-                  <option value="">All</option>
-                  <option value="yes">Yes (Mapped)</option>
-                  <option value="no">No (Unmapped)</option>
-                </select>
-              </div>
-
-              {/* 12. Downloads filter */}
-              <div className="filter-group">
-                <label className="filter-label">Downloads</label>
-                <select
-                  value={activeFilters.downloadStatus || ""}
-                  onChange={(e) =>
-                    handleFilterChange("downloadStatus", e.target.value)
-                  }
-                  className={`filter-select ${activeFilters.downloadStatus ? "is-active" : ""}`}
-                >
-                  <option value="">All</option>
-                  <option value="not_downloaded">Hide Downloaded</option>
-                  <option value="downloaded">Downloaded Only</option>
-                </select>
-              </div>
-
-              {activeFilterCount > 0 && (
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="filter-reset-btn"
-                  title="Clear all filters"
-                  style={{ height: "34px", alignSelf: "flex-end" }}
-                >
-                  <RotateCcw size={13} />
-                  <span>Reset</span>
-                </button>
-              )}
             </div>
           </div>
         )}
-
-        {/* Discover Provider-native Filter panel */}
-        {provider === "provider" &&
-          type !== "Movies" &&
-          isFilterPanelOpen &&
-          availableFilters &&
-          Object.keys(availableFilters).length > 0 && (
-          <div className="filter-panel">
-            {activeFilterCount > 0 && (
-              <div className="filter-panel-header">
-                <div className="filter-panel-left">
-                  <span className="filter-count-label">
-                    {activeFilterCount} active
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="filter-reset-btn"
-                  title="Clear all filters"
-                >
-                  <RotateCcw size={13} />
-                  <span>Reset All</span>
-                </button>
-              </div>
-            )}
-            <div className="filter-grid">
-              {provider === "local" && (
-                <div className="filter-group">
-                  <label className="filter-label">Downloads</label>
-                  <select
-                    value={activeFilters.downloadStatus || ""}
-                    onChange={(e) =>
-                      handleFilterChange("downloadStatus", e.target.value)
-                    }
-                    className={`filter-select ${activeFilters.downloadStatus ? "is-active" : ""}`}
-                  >
-                    <option value="">All</option>
-                    <option value="downloaded">Downloaded Only</option>
-                    <option value="not_downloaded">Not Downloaded</option>
-                  </select>
-                </div>
-              )}
-              {availableFilters && Object.keys(availableFilters).length > 0 ? (
-                Object.entries(availableFilters).map(([key, filter]) => (
-                  <div key={key} className="filter-group">
-                    <label className="filter-label">{filter.label}</label>
-                    <select
-                      value={activeFilters[key] || ""}
-                      onChange={(e) => handleFilterChange(key, e.target.value)}
-                      className={`filter-select ${activeFilters[key] ? "is-active" : ""}`}
-                    >
-                      {Object.entries(filter.options).map(
-                        ([optLabel, optVal]) => (
-                          <option key={optLabel} value={optVal}>
-                            {optLabel}
-                          </option>
-                        ),
-                      )}
-                    </select>
-                  </div>
-                ))
-              ) : (
-                <div
-                  style={{
-                    gridColumn: "1 / -1",
-                    fontSize: "13px",
-                    color: "var(--text-muted, rgba(255, 255, 255, 0.6))",
-                    padding: "4px 0",
-                  }}
-                >
-                  No filters available for this provider.
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
-
-      <LibraryStats
-        type={type}
-        stats={stats}
-        provider={provider}
-        linkingMalItem={linkingMalItem}
-      />
-
-      <RecentHistory
-        type={type}
-        provider={provider}
-        linkingMalItem={linkingMalItem}
-        recentHistory={recentHistory}
-        onSelectMedia={handleSelectMediaWithCache}
-        onDismissHistory={handleDismissHistory}
-      />
 
       {/* Local Tag Filter panel */}
       {provider === "local" && !linkingMalItem && (
@@ -2753,7 +3283,7 @@ export default function Catalog({
         />
       ) : (
         <>
-          {provider === "mal" && (
+          {provider === "mal" && type !== "Movies" && (
             <div className="unique-provider-banner">
               <div className="banner-left">
                 <Clock size={14} className="banner-icon" />
