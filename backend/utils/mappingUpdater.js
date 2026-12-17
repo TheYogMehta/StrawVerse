@@ -5,7 +5,7 @@ const https = require("https");
 const mappingClient = axios.create({
   httpAgent: new http.Agent({ family: 4, keepAlive: true }),
   httpsAgent: new https.Agent({ family: 4, keepAlive: true }),
-  timeout: 60000,
+  timeout: 180000,
 });
 const { logger } = require("./AppLogger");
 const { syncDomainConcurrencyFromMappingDb } = require("./domainConcurrency");
@@ -74,7 +74,9 @@ async function ensureMappingTablesExist() {
         PRIMARY KEY (livechart_id, episode)
       );
       CREATE TABLE IF NOT EXISTS anime (
-        malid INTEGER PRIMARY KEY,
+        uid TEXT PRIMARY KEY,
+        malid INTEGER UNIQUE,
+        anilist_id INTEGER,
         title TEXT,
         type TEXT,
         episodes INTEGER,
@@ -84,10 +86,15 @@ async function ensureMappingTablesExist() {
         image_url TEXT,
         livechart_id TEXT UNIQUE,
         has_mapping INTEGER DEFAULT 0,
-        genres TEXT
+        genres TEXT,
+        score REAL DEFAULT 0,
+        popularity INTEGER DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS manga (
-        malid INTEGER PRIMARY KEY,
+        uid TEXT PRIMARY KEY,
+        malid INTEGER UNIQUE,
+        anilist_id INTEGER,
+        mangabaka_id INTEGER,
         title TEXT,
         type TEXT,
         chapters INTEGER,
@@ -95,9 +102,131 @@ async function ensureMappingTablesExist() {
         status TEXT,
         image_url TEXT,
         has_mapping INTEGER DEFAULT 0,
-        genres TEXT
+        genres TEXT,
+        score REAL DEFAULT 0,
+        popularity INTEGER DEFAULT 0
       );
+      CREATE TABLE IF NOT EXISTS anime_titles (
+        malid INTEGER,
+        anilist_id INTEGER,
+        mangabaka_id INTEGER,
+        mangaupdates_id INTEGER,
+        media_type TEXT DEFAULT 'Anime',
+        title TEXT NOT NULL,
+        normalized_title TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_anime_titles_norm ON anime_titles(normalized_title);
+      CREATE INDEX IF NOT EXISTS idx_anime_titles_mal ON anime_titles(malid);
     `);
+
+    try {
+      const idxRows =
+        (await mappingQueryAll(
+          "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='anime_titles' AND name IN ('idx_anime_titles_uniq', 'idx_anime_titles_malid', 'idx_anime_titles_normalized', 'idx_anime_titles_anilist', 'idx_anime_titles_mangabaka')",
+        )) || [];
+      if (idxRows.length > 0) {
+        for (const r of idxRows) {
+          await mappingExec(`DROP INDEX IF EXISTS "${r.name}";`);
+        }
+        await mappingExec("VACUUM;");
+        logger.info(
+          `[mappingUpdater] Dropped ${idxRows.length} redundant anime_titles index(es) and vacuumed mapping.db.`,
+        );
+      }
+    } catch (_) {}
+
+    // Migrate existing anime/manga tables to uid PK if needed so malid=NULL entries can sync
+    try {
+      const aCols = (await mappingQueryAll("PRAGMA table_info(anime)")) || [];
+      const aUidCol = aCols.find((c) => c.name === "uid");
+      if (aCols.length > 0 && (!aUidCol || aUidCol.pk !== 1)) {
+        await mappingExec(`
+          PRAGMA foreign_keys = OFF;
+          PRAGMA legacy_alter_table = ON;
+          ALTER TABLE anime RENAME TO anime_old;
+          CREATE TABLE anime (
+            uid TEXT PRIMARY KEY,
+            malid INTEGER UNIQUE,
+            anilist_id INTEGER,
+            title TEXT,
+            type TEXT,
+            episodes INTEGER,
+            status TEXT,
+            season TEXT,
+            year INTEGER,
+            image_url TEXT,
+            livechart_id TEXT UNIQUE,
+            has_mapping INTEGER DEFAULT 0,
+            genres TEXT,
+            score REAL DEFAULT 0,
+            popularity INTEGER DEFAULT 0
+          );
+          INSERT OR IGNORE INTO anime (uid, malid, title, type, episodes, status, season, year, image_url, livechart_id, has_mapping, genres)
+          SELECT COALESCE(NULLIF(uid, ''), 'mal:' || malid), malid, title, type, episodes, status, season, year, image_url, livechart_id, has_mapping, genres FROM anime_old WHERE malid IS NOT NULL OR uid IS NOT NULL;
+          DROP TABLE anime_old;
+          DELETE FROM sync_versions WHERE table_name = 'anime';
+          PRAGMA foreign_keys = ON;
+        `);
+      }
+      const mCols = (await mappingQueryAll("PRAGMA table_info(manga)")) || [];
+      const mUidCol = mCols.find((c) => c.name === "uid");
+      if (mCols.length > 0 && (!mUidCol || mUidCol.pk !== 1)) {
+        await mappingExec(`
+          PRAGMA foreign_keys = OFF;
+          PRAGMA legacy_alter_table = ON;
+          ALTER TABLE manga RENAME TO manga_old;
+          CREATE TABLE manga (
+            uid TEXT PRIMARY KEY,
+            malid INTEGER UNIQUE,
+            anilist_id INTEGER,
+            mangabaka_id INTEGER,
+            title TEXT,
+            type TEXT,
+            chapters INTEGER,
+            volumes INTEGER,
+            status TEXT,
+            image_url TEXT,
+            has_mapping INTEGER DEFAULT 0,
+            genres TEXT,
+            score REAL DEFAULT 0,
+            popularity INTEGER DEFAULT 0
+          );
+          INSERT OR IGNORE INTO manga (uid, malid, title, type, chapters, volumes, status, image_url, has_mapping, genres, score, popularity)
+          SELECT COALESCE(NULLIF(uid, ''), 'mal:' || malid), malid, title, type, chapters, volumes, status, image_url, has_mapping, genres,
+            ${mCols.some((c) => c.name === "score") ? "COALESCE(score, 0)" : "0"},
+            ${mCols.some((c) => c.name === "popularity") ? "COALESCE(popularity, 0)" : "0"}
+          FROM manga_old WHERE malid IS NOT NULL OR uid IS NOT NULL;
+          DROP TABLE manga_old;
+          DELETE FROM sync_versions WHERE table_name = 'manga';
+          PRAGMA foreign_keys = ON;
+        `);
+      }
+      const brokenChildren =
+        (await mappingQueryAll(
+          "SELECT name, sql FROM sqlite_master WHERE type='table' AND (sql LIKE '%anime_old%' OR sql LIKE '%manga_old%')",
+        )) || [];
+      for (const ct of brokenChildren) {
+        if (!ct?.name || !ct?.sql) continue;
+        const fixedSql = ct.sql
+          .replace(/anime_old/g, "anime")
+          .replace(/manga_old/g, "manga")
+          .replace(
+            new RegExp(`CREATE TABLE\\s+"?${ct.name}"?`, "i"),
+            `CREATE TABLE "${ct.name}__repair"`,
+          );
+        await mappingExec(`
+          PRAGMA foreign_keys = OFF;
+          PRAGMA legacy_alter_table = ON;
+          ${fixedSql};
+          INSERT INTO "${ct.name}__repair" SELECT * FROM "${ct.name}";
+          DROP TABLE "${ct.name}";
+          ALTER TABLE "${ct.name}__repair" RENAME TO "${ct.name}";
+        `);
+      }
+      await mappingExec(
+        "PRAGMA legacy_alter_table = OFF; PRAGMA foreign_keys = ON;",
+      );
+    } catch (_) {}
 
     try {
       await mappingExec(`
@@ -196,22 +325,52 @@ async function ensureProviderTable(providerName) {
   const cleanProv = String(providerName).toLowerCase().trim().split("/").pop();
   if (!cleanProv) return;
 
-  if (cleanProv === "pahe") {
+  if (cleanProv === "anilist_map") {
+    await mappingExec(`
+      CREATE TABLE IF NOT EXISTS anilist_map (
+        media_type TEXT NOT NULL,
+        anilist_id INTEGER NOT NULL,
+        malid INTEGER,
+        PRIMARY KEY (media_type, anilist_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_anilist_map_mal ON anilist_map(media_type, malid);
+    `);
+  } else if (cleanProv === "mangabaka_map") {
+    await mappingExec(`
+      CREATE TABLE IF NOT EXISTS mangabaka_map (
+        mangabaka_id INTEGER PRIMARY KEY,
+        malid INTEGER,
+        anilist_id INTEGER,
+        title TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_mangabaka_map_mal ON mangabaka_map(malid);
+      CREATE INDEX IF NOT EXISTS idx_mangabaka_map_al ON mangabaka_map(anilist_id);
+    `);
+  } else if (cleanProv === "pahe") {
     await mappingExec(`
       CREATE TABLE IF NOT EXISTS pahe (
         id TEXT PRIMARY KEY,
         uuid TEXT,
-        malid INTEGER
+        uid TEXT,
+        malid INTEGER,
+        anilist_id INTEGER
       );
       CREATE INDEX IF NOT EXISTS idx_pahe_malid ON pahe(malid);
+      CREATE INDEX IF NOT EXISTS idx_pahe_uid ON pahe(uid);
+      CREATE INDEX IF NOT EXISTS idx_pahe_al ON pahe(anilist_id);
     `);
   } else {
     await mappingExec(`
       CREATE TABLE IF NOT EXISTS "${cleanProv}" (
         id TEXT PRIMARY KEY,
-        malid INTEGER
+        uid TEXT,
+        malid INTEGER,
+        anilist_id INTEGER,
+        mangabaka_id INTEGER
       );
       CREATE INDEX IF NOT EXISTS "idx_${cleanProv}_malid" ON "${cleanProv}"(malid);
+      CREATE INDEX IF NOT EXISTS "idx_${cleanProv}_uid" ON "${cleanProv}"(uid);
+      CREATE INDEX IF NOT EXISTS "idx_${cleanProv}_al" ON "${cleanProv}"(anilist_id);
     `);
   }
 }
@@ -331,7 +490,34 @@ async function applySyncResponseInternal(data) {
             }
           }
 
-          const CHUNK_SIZE = 200;
+          // Pre-load existing pahe UUIDs in one query instead of N individual SELECTs
+          let paheExistingMap = null;
+          if (type !== "snapshot" && tbl === "pahe") {
+            try {
+              const allPahe = await mappingQueryAll(
+                "SELECT id, uuid FROM pahe",
+              );
+              paheExistingMap = new Map();
+              for (const p of allPahe || []) {
+                if (p?.id && p?.uuid)
+                  paheExistingMap.set(String(p.id), String(p.uuid));
+              }
+            } catch (_) {}
+          }
+
+          // Check once whether unmapped_items has any rows for this provider
+          let unmappedIdSet = null;
+          try {
+            const umRows = await mappingQueryAll(
+              "SELECT id FROM unmapped_items WHERE provider = ? OR provider LIKE ?",
+              [tbl, `%/${tbl}`],
+            );
+            if (umRows && umRows.length > 0) {
+              unmappedIdSet = new Set(umRows.map((u) => String(u.id)));
+            }
+          } catch (_) {}
+
+          const CHUNK_SIZE = 1000;
           for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
             const chunk = rows.slice(i, i + CHUNK_SIZE);
             const ops = [];
@@ -339,28 +525,23 @@ async function applySyncResponseInternal(data) {
             for (const row of chunk) {
               if (!row || typeof row !== "object") continue;
 
-              // Delta Pahe UUID rotation check
-              if (type !== "snapshot" && tbl === "pahe" && row.id && row.uuid) {
-                try {
-                  const existingPahe = await mappingQueryOne(
-                    "SELECT uuid FROM pahe WHERE id = ?",
-                    [row.id],
-                  );
-                  if (
-                    existingPahe?.uuid &&
-                    existingPahe.uuid.toLowerCase() !== row.uuid.toLowerCase()
-                  ) {
-                    paheRotations.push({
-                      oldUuid: existingPahe.uuid,
-                      newUuid: row.uuid,
-                      malid: row.malid || null,
-                    });
-                  }
-                } catch (_) {}
+              // Delta Pahe UUID rotation check (O(1) Map lookup)
+              if (paheExistingMap && row.id && row.uuid) {
+                const prevUuid = paheExistingMap.get(String(row.id));
+                if (
+                  prevUuid &&
+                  prevUuid.toLowerCase() !== String(row.uuid).toLowerCase()
+                ) {
+                  paheRotations.push({
+                    oldUuid: prevUuid,
+                    newUuid: row.uuid,
+                    malid: row.malid || null,
+                  });
+                }
               }
 
-              // Prune duplicate local mappings and unmapped items if malid provided
-              if (row.malid) {
+              // Prune duplicate local mappings and unmapped items if malid, uid, anilist_id, or mangabaka_id provided
+              if (row.malid || row.uid || row.anilist_id || row.mangabaka_id) {
                 const targetIds = [row.id, row.uuid]
                   .filter(Boolean)
                   .map(String);
@@ -382,11 +563,16 @@ async function applySyncResponseInternal(data) {
                     } catch (_) {}
                   }
                 }
-                for (const tid of targetIds) {
-                  ops.push({
-                    sql: "DELETE FROM unmapped_items WHERE (provider = ? OR provider = ? OR provider LIKE ?) AND (id = ? OR id = ?)",
-                    params: [tbl, tbl, `%/${tbl}`, tid, tid],
-                  });
+                if (unmappedIdSet) {
+                  for (const tid of targetIds) {
+                    if (unmappedIdSet.has(tid)) {
+                      unmappedIdSet.delete(tid);
+                      ops.push({
+                        sql: "DELETE FROM unmapped_items WHERE (provider = ? OR provider LIKE ?) AND id = ?",
+                        params: [tbl, `%/${tbl}`, tid],
+                      });
+                    }
+                  }
                 }
               }
 
@@ -407,8 +593,30 @@ async function applySyncResponseInternal(data) {
 
             if (ops.length > 0) {
               await batchRun("mapping", ops);
-              await new Promise((r) => setTimeout(r, 15));
+              await new Promise((r) => setTimeout(r, 20));
             }
+          }
+        }
+
+        // Handle explicit deletions in delta responses
+        const deletedIds = Array.isArray(tableData.deleted)
+          ? tableData.deleted
+          : Array.isArray(tableData.deletedIds)
+            ? tableData.deletedIds
+            : [];
+        if (deletedIds.length > 0 && type !== "snapshot") {
+          hasChanges = true;
+          const idCol =
+            tbl === "anime" || tbl === "manga" || tbl === "next_episodes"
+              ? "malid"
+              : "id";
+          const CHUNK = 200;
+          for (let i = 0; i < deletedIds.length; i += CHUNK) {
+            const ops = deletedIds.slice(i, i + CHUNK).map((delId) => ({
+              sql: `DELETE FROM "${tbl}" WHERE "${idCol}" = ?`,
+              params: [delId],
+            }));
+            await batchRun("mapping", ops);
           }
         }
 
@@ -504,6 +712,39 @@ async function applySyncResponseInternal(data) {
               await new Promise((r) => setTimeout(r, 15));
             }
           }
+        }
+
+        // Handle explicit deletions in unmapped delta responses
+        const deletedUnmapped = Array.isArray(provData.deleted)
+          ? provData.deleted
+          : Array.isArray(provData.deletedIds)
+            ? provData.deletedIds
+            : [];
+        if (deletedUnmapped.length > 0 && type !== "snapshot") {
+          hasChanges = true;
+          const CHUNK = 200;
+          for (let i = 0; i < deletedUnmapped.length; i += CHUNK) {
+            const ops = deletedUnmapped.slice(i, i + CHUNK).map((delId) => ({
+              sql: "DELETE FROM unmapped_items WHERE (provider = ? OR provider LIKE ?) AND id = ?",
+              params: [provider, `%/${provider}`, String(delId)],
+            }));
+            await batchRun("mapping", ops);
+          }
+        }
+
+        // Prune any unmapped_items that are already present in the mapped provider table
+        if (
+          rows?.length > 0 ||
+          deletedUnmapped.length > 0 ||
+          type === "snapshot"
+        ) {
+          try {
+            const pruneSql =
+              provider === "pahe"
+                ? `DELETE FROM unmapped_items WHERE (provider = ? OR provider LIKE ?) AND (id IN (SELECT id FROM "pahe") OR id IN (SELECT uuid FROM "pahe" WHERE uuid IS NOT NULL))`
+                : `DELETE FROM unmapped_items WHERE (provider = ? OR provider LIKE ?) AND id IN (SELECT id FROM "${provider}")`;
+            await mappingRun(pruneSql, [provider, `%/${provider}`]);
+          } catch (_) {}
         }
 
         if (timestamp != null) {
@@ -648,6 +889,7 @@ async function checkForMappingUpdates(force = false) {
   const tablesToSync = [
     "anime",
     "manga",
+    "anime_titles",
     "next_episodes",
     ...Array.from(installedProviders),
   ];
@@ -671,7 +913,13 @@ async function checkForMappingUpdates(force = false) {
       if (cRow?.count != null) actualCount = Number(cRow.count);
     } catch (_) {}
 
-    const effectiveTs = force || actualCount === 0 ? 0 : storedTs;
+    const isCoreTable =
+      tbl === "anime" ||
+      tbl === "manga" ||
+      tbl === "anime_titles" ||
+      tbl === "next_episodes";
+    const effectiveTs =
+      actualCount === 0 || (force && !isCoreTable) ? 0 : storedTs;
     reqTables[tbl] = {
       timestamp: effectiveTs,
       count: actualCount,
@@ -707,19 +955,23 @@ async function checkForMappingUpdates(force = false) {
 
   const osName = getOSName();
 
+  const syncHeaders = {
+    os: osName,
+    "Accept-Encoding": "gzip",
+  };
+
+  const mainTables = { ...reqTables };
+  const animeTitlesReq = mainTables.anime_titles;
+  delete mainTables.anime_titles;
+
   try {
     const res = await mappingClient.post(
       `${MAPPING_API_BASE}/api/mapping/sync`,
       {
-        tables: reqTables,
+        tables: mainTables,
         unmapped: reqUnmapped,
       },
-      {
-        headers: {
-          os: osName,
-          "Accept-Encoding": "gzip",
-        },
-      },
+      { headers: syncHeaders },
     );
 
     if (res.data) {
@@ -740,9 +992,88 @@ async function checkForMappingUpdates(force = false) {
       }
     }
   } catch (err) {
-    logger.error(
-      `[mappingUpdater] Failed to sync mapping database: ${err.message}`,
-    );
+    const st = err?.response?.status;
+    const msgLower = String(err?.message || "").toLowerCase();
+    const shouldFallbackPerTable =
+      st === 500 ||
+      st === 502 ||
+      st === 504 ||
+      err?.code === "ECONNABORTED" ||
+      err?.code === "ECONNRESET" ||
+      msgLower.includes("aborted") ||
+      msgLower.includes("timeout");
+    if (shouldFallbackPerTable) {
+      // One unsupported/huge table on the server can fail or abort the whole batch;
+      // fall back to per-table sync so all other supported tables still update.
+      let anyChanged = false;
+      for (const tbl of tablesToSync) {
+        if (tbl === "anime_titles") continue;
+        try {
+          const singlePayload = {
+            tables: { [tbl]: reqTables[tbl] },
+            unmapped: reqUnmapped[tbl] ? { [tbl]: reqUnmapped[tbl] } : {},
+          };
+          const singleRes = await mappingClient.post(
+            `${MAPPING_API_BASE}/api/mapping/sync`,
+            singlePayload,
+            { headers: syncHeaders },
+          );
+          if (
+            singleRes.data &&
+            !(
+              singleRes.data.upToDate &&
+              (!singleRes.data.tables ||
+                Object.keys(singleRes.data.tables).length === 0)
+            )
+          ) {
+            const changed = await applySyncResponse(singleRes.data);
+            if (changed) anyChanged = true;
+          }
+        } catch (singleErr) {
+          logger.warn(
+            `[mappingUpdater] Skipping table '${tbl}' during sync fallback: ${singleErr.message}`,
+          );
+        }
+      }
+      if (anyChanged) {
+        logger.info(
+          "[mappingUpdater] Mapping database sync completed successfully (partial).",
+        );
+      } else {
+        logger.info("[mappingUpdater] Mapping database is up to date.");
+      }
+    } else {
+      logger.error(
+        `[mappingUpdater] Failed to sync mapping database: ${err.message}`,
+      );
+    }
+  }
+
+  if (animeTitlesReq) {
+    try {
+      const titlesRes = await mappingClient.post(
+        `${MAPPING_API_BASE}/api/mapping/sync`,
+        {
+          tables: { anime_titles: animeTitlesReq },
+          unmapped: {},
+        },
+        { headers: syncHeaders },
+      );
+      if (
+        titlesRes.data &&
+        !(
+          titlesRes.data.upToDate &&
+          (!titlesRes.data.tables ||
+            Object.keys(titlesRes.data.tables).length === 0)
+        )
+      ) {
+        await applySyncResponse(titlesRes.data);
+      }
+    } catch (titlesErr) {
+      logger.warn(
+        `[mappingUpdater] Skipping anime_titles sync: ${titlesErr.message}`,
+      );
+    }
   }
 
   try {
@@ -845,7 +1176,64 @@ async function applyDeltaUpdates(updates, _latestVersion, _storedTag) {
   );
 }
 
+async function healProviderEntries(providerName, oldId, newId) {
+  const cleanProv = String(providerName || "")
+    .toLowerCase()
+    .split("/")
+    .pop()
+    .trim();
+  const oldVal = String(oldId || "").trim();
+  const newVal = String(newId || "").trim();
+  if (
+    !cleanProv ||
+    !oldVal ||
+    !newVal ||
+    oldVal.toLowerCase() === newVal.toLowerCase()
+  ) {
+    return { updated: 0 };
+  }
+
+  let updated = 0;
+  try {
+    const r1 = await run(
+      "UPDATE Anime SET id = ? WHERE LOWER(provider) = ? AND LOWER(id) = LOWER(?)",
+      [newVal, cleanProv, oldVal],
+    );
+    updated += r1?.changes || 0;
+  } catch (_) {}
+  try {
+    const r2 = await run(
+      "UPDATE WatchHistory SET anime_id = ? WHERE LOWER(provider) = ? AND LOWER(anime_id) = LOWER(?)",
+      [newVal, cleanProv, oldVal],
+    );
+    updated += r2?.changes || 0;
+  } catch (_) {}
+  try {
+    const r3 = await run(
+      "UPDATE Manga SET id = ? WHERE LOWER(provider) = ? AND LOWER(id) = LOWER(?)",
+      [newVal, cleanProv, oldVal],
+    );
+    updated += r3?.changes || 0;
+  } catch (_) {}
+  try {
+    const r4 = await run(
+      "UPDATE MangaReadHistory SET manga_id = ? WHERE LOWER(provider) = ? AND LOWER(manga_id) = LOWER(?)",
+      [newVal, cleanProv, oldVal],
+    );
+    updated += r4?.changes || 0;
+  } catch (_) {}
+
+  if (updated > 0) {
+    logger.info(
+      `[mappingUpdater] Healed ${updated} ${cleanProv} library/history row(s): ${oldVal} -> ${newVal}`,
+    );
+  }
+  return { updated };
+}
+
 global.checkForMappingUpdates = checkForMappingUpdates;
+global.syncExtensionMapping = syncExtensionMapping;
+global.healProviderEntries = healProviderEntries;
 
 async function syncLibraryIdsWithMapping() {
   try {
@@ -1333,5 +1721,6 @@ module.exports = {
   checkForMappingUpdates,
   applyDeltaUpdates,
   syncExtensionMapping,
+  healProviderEntries,
   cleanupExtensionMapping,
 };

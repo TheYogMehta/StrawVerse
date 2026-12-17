@@ -14,6 +14,7 @@ try {
   const esbuildCmd = [
     "npx esbuild main.js",
     "--bundle",
+    "--minify",
     "--platform=node",
     "--target=node18",
     "--external:bridge",

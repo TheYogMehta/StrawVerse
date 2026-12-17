@@ -17,6 +17,13 @@ test("parseMasterPlaylistHeights extracts unique sorted variant heights", () => 
 360.m3u8`;
 
   assert.deepStrictEqual(parseMasterPlaylistHeights(m3u8), [360, 720, 1080]);
+
+  const m3u8WithIframeTrack = `#EXTM3U
+#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=2455578,RESOLUTION=1920x1080
+index-f1-v1-a1.m3u8
+#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=42386,RESOLUTION=640x360,URI="iframes-f3-v1-a1.m3u8"`;
+  assert.deepStrictEqual(parseMasterPlaylistHeights(m3u8WithIframeTrack), [1080]);
+
   assert.deepStrictEqual(
     parseMasterPlaylistHeights("#EXTM3U\n#EXTINF:4.0,\nseg0.ts"),
     [],

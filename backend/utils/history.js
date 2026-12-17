@@ -1,6 +1,8 @@
 const { queryOne, queryAll, run } = require("./db");
 const { logger } = require("./AppLogger");
 const { autoTrackMAL } = require("./mal");
+const { autoTrackAniList } = require("./anilist");
+const { autoTrackMangaBaka } = require("./mangabaka");
 
 const MAX_VIDEO_DURATION_SECONDS = 86400;
 
@@ -418,7 +420,12 @@ async function updateHistory({
   const notifyCompletion = async () => {
     let synced = false;
     if (type === "Anime" || type === "Manga") {
-      synced = await autoTrackMAL(type, mediaId, parsedNum);
+      const [malOk, alOk, mbOk] = await Promise.all([
+        autoTrackMAL(type, mediaId, parsedNum).catch(() => false),
+        autoTrackAniList(type, mediaId, parsedNum).catch(() => false),
+        autoTrackMangaBaka(type, mediaId, parsedNum).catch(() => false),
+      ]);
+      synced = Boolean(malOk || alOk || mbOk);
     }
     if (!synced) {
       const seasonInfo =
@@ -433,7 +440,9 @@ async function updateHistory({
     }
   };
 
+  let cumulativeTimeSpent = tSpent;
   if (record) {
+    cumulativeTimeSpent = (Number(record.time_spent) || 0) + tSpent;
     const nextComp =
       isCompleted === false ? 0 : record.is_completed === 1 ? 1 : isComp;
     const compAt =
@@ -524,6 +533,24 @@ async function updateHistory({
       }
     }
   }
+
+  try {
+    const { queueWatchedSync } = require("./cloudSync");
+    queueWatchedSync({
+      mediaType: type,
+      provider: provider || "local",
+      id: mediaId,
+      malid: malid || null,
+      episode: parsedNum,
+      season: parsedSeason,
+      progress: curVal,
+      duration: totVal,
+      timeSpent: cumulativeTimeSpent,
+      subDub: langSubDub || "sub",
+      isCompleted: isComp === 1,
+      hidden: false,
+    });
+  } catch (_) {}
 
   if (process.versions?.electron && !skipRpc) {
     try {

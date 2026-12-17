@@ -105,6 +105,40 @@ function getEffectiveDownloadLocation(type, config) {
   return config.CustomDownloadLocationManga || null;
 }
 
+function getEffectiveLibraryPaths(type, config) {
+  const norm = String(type || "").toLowerCase();
+  let raw = null;
+  if (config) {
+    if (norm === "anime") raw = config.LibraryPathsAnime;
+    else if (
+      norm === "movies" ||
+      norm === "movies-tvshows" ||
+      norm === "moviesseries"
+    )
+      raw = config.LibraryPathsMovies;
+    else raw = config.LibraryPathsManga;
+  }
+
+  const seen = new Set();
+  const cleaned = (Array.isArray(raw) ? raw : [])
+    .map((p) => (typeof p === "string" ? p.trim() : ""))
+    .filter((p) => {
+      if (!p || seen.has(p)) return false;
+      seen.add(p);
+      return true;
+    });
+
+  if (cleaned.length > 0) {
+    return { paths: cleaned, isCustomLibrary: true };
+  }
+
+  const dl = getEffectiveDownloadLocation(type, config);
+  return {
+    paths: [dl || getDownloadsFolder()],
+    isCustomLibrary: false,
+  };
+}
+
 // Dir GET
 async function GetDir(title, customdir, Type, mediaId = null, create = false) {
   const Directory = await getTypeDir(customdir, Type, create);
@@ -160,7 +194,13 @@ async function MovieDir(title, customdir, mediaId = null) {
  * Coerces non-integer or negative season values safely to 1 to prevent path traversal.
  */
 async function MovieSeriesDir(title, season, customdir, mediaId = null) {
-  const seriesDir = await GetDir(title, customdir, "MoviesSeries", mediaId, true);
+  const seriesDir = await GetDir(
+    title,
+    customdir,
+    "MoviesSeries",
+    mediaId,
+    true,
+  );
   const parsed =
     season !== undefined && season !== null ? parseInt(season, 10) : NaN;
   const seasonNum = Number.isInteger(parsed) && parsed >= 0 ? parsed : 1;
@@ -210,4 +250,5 @@ module.exports = {
   GetDir,
   getTypeDir,
   getEffectiveDownloadLocation,
+  getEffectiveLibraryPaths,
 };

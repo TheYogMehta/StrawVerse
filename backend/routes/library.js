@@ -36,6 +36,8 @@ const {
   selectLatestProgressRecord,
 } = require("../utils/history");
 const { autoTrackMAL } = require("../utils/mal");
+const { autoTrackAniList } = require("../utils/anilist");
+const { autoTrackMangaBaka } = require("../utils/mangabaka");
 const {
   getKeyValue,
   setKeyValue,
@@ -46,7 +48,7 @@ const {
 } = require("../utils/db");
 const { switchProviderMetadata } = require("../utils/providerSwitch");
 const { exec } = require("child_process");
-const { GetDir } = require("../utils/DirectoryMaker");
+const { GetDir, getEffectiveLibraryPaths } = require("../utils/DirectoryMaker");
 const ImageCacheManager = require("../utils/ImageCacheManager");
 const { resolveMalIdFromMapping } = require("../utils/mappingResolver");
 
@@ -72,6 +74,27 @@ function normalizeLibraryType(rawType, id = null) {
     return "Manga";
   }
   return "Anime";
+}
+
+async function resolveFolderAcrossBases(type, id, subdub = null) {
+  const config = await settingfetch();
+  const { paths: libPaths } = getEffectiveLibraryPaths(type, config);
+  const dlDir = await getBaseDownloadDir(type);
+  const bases = [];
+  for (const b of [...libPaths, dlDir]) {
+    if (typeof b === "string" && b.trim() && !bases.includes(b.trim())) {
+      bases.push(b.trim());
+    }
+  }
+  let fallback = null;
+  for (const base of bases) {
+    const candidate = await resolveDownloadFolder(type, id, subdub, base);
+    if (!fallback) fallback = candidate;
+    if (candidate && fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return fallback;
 }
 
 // View tags for Anime/Manga/Movies in custom user order
@@ -205,6 +228,12 @@ router.post("/api/local/tags/reorder", async (req, res) => {
     }
 
     await setKeyValue("Settings", `tag_order_${type}`, tags);
+    try {
+      require("../utils/cloudSync").queueListSync(
+        `tag_order_${type}`,
+        JSON.stringify(tags),
+      );
+    } catch (_) {}
     return res.json({
       error: false,
       message: "Tag order saved successfully",
@@ -238,6 +267,12 @@ router.post("/api/local/tags/toggle-visibility", async (req, res) => {
     }
 
     await setKeyValue("Settings", `hidden_tags_${type}`, hiddenTags);
+    try {
+      require("../utils/cloudSync").queueListSync(
+        `hidden_tags_${type}`,
+        JSON.stringify(hiddenTags),
+      );
+    } catch (_) {}
     return res.json({
       error: false,
       message: `Tag "${trimmed}" ${hidden ? "hidden" : "unhidden"} successfully`,
@@ -550,8 +585,7 @@ router.post("/api/local/tags/add", async (req, res) => {
       (CustomTag !== undefined && (tagValue === "" || tagValue === "[]"))
     ) {
       try {
-        const baseDir = await getBaseDownloadDir(type);
-        const typeDir = await resolveDownloadFolder(type, id, null, baseDir);
+        const typeDir = await resolveFolderAcrossBases(type, id, null);
         if (typeDir && fs.existsSync(typeDir)) {
           await fs.promises.rm(typeDir, { recursive: true, force: true });
           logger.info(`[tags/add] Deleted download folder: ${typeDir}`);
@@ -604,6 +638,22 @@ router.post("/api/local/tags/add", async (req, res) => {
       logger.error(`Error invalidating cache for ${type} ${id}: ${e.message}`);
     }
 
+    try {
+      const updatedRec = await global.db
+        .prepare(`SELECT * FROM ${type} WHERE id = ?`)
+        .get(id);
+      if (updatedRec) {
+        require("../utils/cloudSync").queueLibrarySync({
+          mediaType: type,
+          provider: updatedRec.provider || "local",
+          id: updatedRec.id,
+          malid: updatedRec.MalID ? parseInt(updatedRec.MalID, 10) : null,
+          status: "saved",
+          tags: updatedRec.CustomTag || "",
+        });
+      }
+    } catch (_) {}
+
     return res.json({
       error: false,
       message: "Successfully updated library item",
@@ -621,8 +671,7 @@ router.post("/api/local/tags/remove", async (req, res) => {
     if (!id || !type) throw new Error("ID or Type is missing");
     type = normalizeLibraryType(type, id);
 
-    const baseDir = await getBaseDownloadDir(type);
-    let typeDir = await resolveDownloadFolder(type, id, null, baseDir);
+    let typeDir = await resolveFolderAcrossBases(type, id, null);
 
     let dbRecord = null;
     try {
@@ -645,6 +694,14 @@ router.post("/api/local/tags/remove", async (req, res) => {
       !(dbRecord && dbRecord?.MalID && dbRecord?.MalID !== "")
     ) {
       await MetadataRemove(type, id);
+      try {
+        require("../utils/cloudSync").queueLibrarySync({
+          mediaType: type,
+          provider: dbRecord?.provider || "local",
+          id,
+          deleted: true,
+        });
+      } catch (_) {}
     }
 
     return res.json({ error: false, message: "Deleted successfully" });
@@ -711,8 +768,7 @@ router.post("/api/local/delete", async (req, res) => {
       throw new Error("Missing or invalid parameters");
     }
 
-    const baseDir = await getBaseDownloadDir(type);
-    let typeDir = await resolveDownloadFolder(type, id, subdub, baseDir);
+    let typeDir = await resolveFolderAcrossBases(type, id, subdub);
 
     if (!fs.existsSync(typeDir)) {
       throw new Error(`${type} folder not found on disk`);
@@ -986,11 +1042,13 @@ router.post("/api/local/open", async (req, res) => {
     let targetPath = customPath || "";
 
     if (!targetPath) {
-      const baseDir = await getBaseDownloadDir(type);
+      const config = await settingfetch();
+      const { paths: libPaths } = getEffectiveLibraryPaths(type, config);
+      const baseDir = libPaths[0] || (await getBaseDownloadDir(type));
       if (!id) {
         targetPath = baseDir;
       } else {
-        targetPath = await resolveDownloadFolder(type, id, subdub, baseDir);
+        targetPath = await resolveFolderAcrossBases(type, id, subdub);
         let searchDir = targetPath;
         if (season) {
           const sPad = String(season).padStart(2, "0");
@@ -1190,7 +1248,12 @@ router.post("/api/history/mark-read", async (req, res) => {
 
       if ((type === "Anime" || type === "Manga") && maxNum !== null) {
         try {
-          synced = await autoTrackMAL(type, mediaId, maxNum);
+          const [malOk, alOk, mbOk] = await Promise.all([
+            autoTrackMAL(type, mediaId, maxNum).catch(() => false),
+            autoTrackAniList(type, mediaId, maxNum).catch(() => false),
+            autoTrackMangaBaka(type, mediaId, maxNum).catch(() => false),
+          ]);
+          synced = Boolean(malOk || alOk || mbOk);
         } catch (_) {}
       }
 
@@ -1703,6 +1766,7 @@ router.get("/api/history/stats", async (req, res) => {
       distinctManga: readStats?.distinct_manga || 0,
       distinctMovies:
         distinctMovies || movieStats?.distinct_movies_watched || 0,
+      distinctMoviesWatched: movieStats?.distinct_movies_watched || 0,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1722,6 +1786,10 @@ async function resolveHistoryCoverImage(
   const urlsToCheck = [rawMalImg, rawScraperImg].filter(Boolean);
   for (const url of urlsToCheck) {
     try {
+      if (ImageCacheManager.getLibraryImagePath(url)) {
+        localSrc = `/api/image?url=${encodeURIComponent(url)}`;
+        break;
+      }
       const cached = queryOne("SELECT filename FROM ImageCache WHERE url = ?", [
         url,
       ]);
@@ -1978,6 +2046,150 @@ router.get("/api/history/list", async (req, res) => {
     }
 
     res.json(combined);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ==================== Quick Add to Watching / Reading Prompt ====================
+
+router.get("/api/library/prompt-watch-status", async (req, res) => {
+  try {
+    const { checkWatchPrompt } = require("../utils/watchPrompt");
+    const result = await checkWatchPrompt({
+      type: req.query?.type || "Anime",
+      id: req.query?.id,
+      malid: req.query?.malid,
+      anilistId: req.query?.anilistId,
+      mangabakaId: req.query?.mangabakaId,
+    });
+    res.json(result);
+  } catch (err) {
+    res.json({ shouldPrompt: false });
+  }
+});
+
+router.post("/api/library/quick-add-watching", async (req, res) => {
+  try {
+    const { acceptWatchPrompt } = require("../utils/watchPrompt");
+    const result = await acceptWatchPrompt(req.body || {});
+    res.json(result);
+  } catch (err) {
+    const status = err.message === "id is required" ? 400 : 500;
+    res.status(status).json({ error: err.message });
+  }
+});
+
+// ==================== Custom Library Folder Sources (Jellyfin-style) ====================
+
+router.get("/api/library/folder-sources", async (req, res) => {
+  try {
+    const raw = await getKeyValue("Settings", "library_folder_sources");
+    let sources = [];
+    if (raw) {
+      const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (Array.isArray(parsed)) sources = parsed;
+    }
+    res.json({ sources });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/api/library/folder-sources", async (req, res) => {
+  try {
+    const folderPath = String(req.body?.path || "").trim();
+    const rawType = String(req.body?.mediaType || "Anime").trim();
+    const mediaType =
+      rawType === "Movies" ? "Movies" : rawType === "Manga" ? "Manga" : "Anime";
+    const tag = String(req.body?.tag || "").trim();
+
+    if (!folderPath) {
+      return res.status(400).json({ error: "Folder path is required" });
+    }
+    if (!tag) {
+      return res.status(400).json({ error: "Custom tag is required" });
+    }
+    if (!fs.existsSync(folderPath)) {
+      return res
+        .status(400)
+        .json({ error: "Folder path does not exist on disk" });
+    }
+
+    const raw = await getKeyValue("Settings", "library_folder_sources");
+    let sources = [];
+    if (raw) {
+      try {
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (Array.isArray(parsed)) sources = parsed;
+      } catch (_) {}
+    }
+
+    const dup = sources.some(
+      (s) =>
+        path.resolve(s.path) === path.resolve(folderPath) &&
+        s.mediaType === mediaType &&
+        String(s.tag || "").toLowerCase() === tag.toLowerCase(),
+    );
+    if (dup) {
+      return res
+        .status(409)
+        .json({ error: "This location and tag mapping already exists" });
+    }
+
+    const newSource = {
+      id: `src_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      path: path.resolve(folderPath),
+      mediaType,
+      tag,
+    };
+    sources.push(newSource);
+    await setKeyValue(
+      "Settings",
+      "library_folder_sources",
+      JSON.stringify(sources),
+    );
+
+    // Ensure the tag exists in custom_tags_<mediaType> so it shows up in the UI tabs
+    const tagsKey = `custom_tags_${mediaType}`;
+    try {
+      const rawTags = await getKeyValue("Settings", tagsKey);
+      let tagList = [];
+      if (rawTags) {
+        const parsedTags =
+          typeof rawTags === "string" ? JSON.parse(rawTags) : rawTags;
+        if (Array.isArray(parsedTags)) tagList = parsedTags;
+      }
+      if (!tagList.some((t) => String(t).toLowerCase() === tag.toLowerCase())) {
+        tagList.push(tag);
+        await setKeyValue("Settings", tagsKey, JSON.stringify(tagList));
+      }
+    } catch (_) {}
+
+    res.json({ ok: true, source: newSource, sources });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete("/api/library/folder-sources/:id", async (req, res) => {
+  try {
+    const targetId = String(req.params.id || "").trim();
+    const raw = await getKeyValue("Settings", "library_folder_sources");
+    let sources = [];
+    if (raw) {
+      try {
+        const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (Array.isArray(parsed)) sources = parsed;
+      } catch (_) {}
+    }
+    const next = sources.filter((s) => s.id !== targetId);
+    await setKeyValue(
+      "Settings",
+      "library_folder_sources",
+      JSON.stringify(next),
+    );
+    res.json({ ok: true, sources: next });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

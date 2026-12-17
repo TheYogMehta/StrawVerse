@@ -396,6 +396,14 @@ function pageLooksLikeError(title, html, domain = "") {
   }
   const lowerTitle = (title || "").toLowerCase();
   const lowerHtml = (html || "").toLowerCase();
+  if (
+    lowerHtml.includes("embed only") ||
+    lowerHtml.includes("direct url access is not allowed") ||
+    lowerHtml.includes("within an authorised iframe") ||
+    lowerHtml.includes("within an authorized iframe")
+  ) {
+    return true;
+  }
   if (html && html.length > 300) {
     return (
       lowerTitle.includes("403") ||
@@ -642,8 +650,65 @@ function createScrapperWindow() {
   });
 
   global.ScrapperWindow.on("closed", () => {
+    clearScrapperIdleTimer();
     global.ScrapperWindow = null;
   });
+}
+
+const SCRAPPER_IDLE_DESTROY_MS = 60000;
+let scrapperIdleTimer = null;
+
+function clearScrapperIdleTimer() {
+  if (scrapperIdleTimer) {
+    clearTimeout(scrapperIdleTimer);
+    scrapperIdleTimer = null;
+  }
+}
+
+function scheduleScrapperIdleDestroy() {
+  clearScrapperIdleTimer();
+  if (
+    !isElectron ||
+    !BrowserWindow ||
+    !global.ScrapperWindow ||
+    global.ScrapperWindow.isDestroyed() ||
+    typeof global.ScrapperWindow.destroy !== "function"
+  ) {
+    return;
+  }
+  scrapperIdleTimer = setTimeout(() => {
+    scrapperIdleTimer = null;
+    if (
+      bypassBusy ||
+      bypassQueue.length > 0 ||
+      !global.ScrapperWindow ||
+      global.ScrapperWindow.isDestroyed()
+    ) {
+      return;
+    }
+    if (
+      typeof global.ScrapperWindow.isVisible === "function" &&
+      global.ScrapperWindow.isVisible()
+    ) {
+      scheduleScrapperIdleDestroy();
+      return;
+    }
+    try {
+      global.ScrapperWindow.destroy();
+      global.ScrapperWindow = null;
+    } catch (_) {}
+  }, SCRAPPER_IDLE_DESTROY_MS);
+  if (scrapperIdleTimer && typeof scrapperIdleTimer.unref === "function") {
+    scrapperIdleTimer.unref();
+  }
+}
+
+function ensureScrapperWindow() {
+  clearScrapperIdleTimer();
+  if (!global.ScrapperWindow || global.ScrapperWindow.isDestroyed()) {
+    createScrapperWindow();
+  }
+  return global.ScrapperWindow;
 }
 
 const INTERACTIVE_CHALLENGE_GRACE_ITERATIONS = 3;
@@ -728,7 +793,13 @@ const BYPASS_TASK_TIMEOUT_MS = 90000;
 let currentBypassTaskId = 0;
 
 async function processBypassQueue() {
-  if (bypassBusy || bypassQueue.length === 0) return;
+  if (bypassBusy || bypassQueue.length === 0) {
+    if (!bypassBusy && bypassQueue.length === 0) {
+      scheduleScrapperIdleDestroy();
+    }
+    return;
+  }
+  clearScrapperIdleTimer();
   bypassBusy = true;
   const taskId = ++currentBypassTaskId;
   const { runBypass, resolve, reject } = bypassQueue.shift();
@@ -790,7 +861,7 @@ async function hasValidClearance(domain) {
 }
 
 global.cloudflarebypass = async (targetUrl, force = false, referer = null) => {
-  if (!global.ScrapperWindow)
+  if (!ensureScrapperWindow())
     throw new Error("Global ScrapperWindow is not initialized");
 
   const domain = getDomain(targetUrl);
@@ -924,8 +995,11 @@ global.cloudflarebypass = async (targetUrl, force = false, referer = null) => {
         const isHttpBlocked =
           global.LastScrapperResponseCode === 403 ||
           global.LastScrapperResponseCode === 503;
+        const isNonChallengeError =
+          !isChallenge && pageLooksLikeError(title, html, domain);
 
         if (
+          !isNonChallengeError &&
           shouldRevealScrapperWindow({
             iteration: i,
             isChallenge,
@@ -955,16 +1029,39 @@ global.cloudflarebypass = async (targetUrl, force = false, referer = null) => {
 
         const isExtLoaded = isPageLoadedForDomain(domain, title, html);
 
+        if (
+          isNonChallengeError &&
+          isNotInitialShell &&
+          !isWindowLoading &&
+          i >= 2
+        ) {
+          console.warn(
+            `[Bypass] Non-challenge error encountered on ${navUrl} ("${title}"). Aborting bypass.`,
+          );
+          hideScrapperWindow();
+          break;
+        }
+
         if (!isChallenge && !isHttpBlocked) {
           if (hasFreshClearance || clearanceCookie) {
             console.log(
               `[Bypass] Solved challenge and obtained cf_clearance for ${domain}: "${title}"`,
             );
+            hideScrapperWindow();
             for (let settle = 0; settle < 6; settle++) {
+              const stillLoading =
+                global.ScrapperWindow?.webContents?.isLoading();
+              const curTitle = global.ScrapperWindow?.getTitle() || "";
+              const hasContent =
+                isExtLoaded ||
+                (html &&
+                  (html.length > 500 ||
+                    html.includes("<pre") ||
+                    html.trim().startsWith("{") ||
+                    html.trim().startsWith("[")));
               if (
-                !global.ScrapperWindow?.webContents?.isLoading() &&
-                global.ScrapperWindow?.getTitle() !==
-                  "StrawVerse - Verification"
+                !stillLoading &&
+                (curTitle !== "StrawVerse - Verification" || hasContent)
               ) {
                 break;
               }
@@ -982,6 +1079,7 @@ global.cloudflarebypass = async (targetUrl, force = false, referer = null) => {
               !pageLooksLikeError(title, html, domain))
           ) {
             console.log(`[Bypass] Destination page ready: "${title}"`);
+            hideScrapperWindow();
             break;
           }
 
@@ -1051,12 +1149,15 @@ global.cloudflarebypass = async (targetUrl, force = false, referer = null) => {
     await activeBypasses[domain];
   } finally {
     delete activeBypasses[domain];
+    if (!bypassBusy && bypassQueue.length === 0) {
+      scheduleScrapperIdleDestroy();
+    }
   }
 };
 
 global.scrapperFetch = (url, options = {}) => {
   return queueBypass(async () => {
-    if (!global.ScrapperWindow || global.ScrapperWindow.isDestroyed()) {
+    if (!ensureScrapperWindow() || global.ScrapperWindow.isDestroyed()) {
       throw new Error("ScrapperWindow is not initialized");
     }
     const fetchOptions = { ...options, credentials: "include" };
@@ -1192,6 +1293,7 @@ global.scrapperFetch = (url, options = {}) => {
 
 global.scrapperFetchDataUrl = (url) => {
   return queueBypass(async () => {
+    ensureScrapperWindow();
     try {
       const resolvedHeaders = getHeaders(url);
       const res = await net.fetch(url, {
@@ -1259,7 +1361,7 @@ global.scrapperFetchDataUrl = (url) => {
 
 global.scrapperLoad = (url, referer = null) => {
   return queueBypass(async () => {
-    if (!global.ScrapperWindow || global.ScrapperWindow.isDestroyed()) {
+    if (!ensureScrapperWindow() || global.ScrapperWindow.isDestroyed()) {
       throw new Error("ScrapperWindow is not initialized");
     }
     try {
@@ -1294,6 +1396,7 @@ global.scrapperLoad = (url, referer = null) => {
 };
 
 async function ExitScrapperWindow() {
+  clearScrapperIdleTimer();
   if (global.ScrapperWindow && !global.ScrapperWindow.isDestroyed()) {
     isQuitting = true;
     global.ScrapperWindow.close();
@@ -1967,6 +2070,117 @@ global.axios.interceptors.response.use(
     return Promise.reject(error);
   },
 );
+
+let comixApiLock = Promise.resolve();
+global.comixApiRequest = async (apiPath, paramsObj = {}) => {
+  if (
+    typeof apiPath !== "string" ||
+    !apiPath.startsWith("/") ||
+    apiPath.includes("://") ||
+    apiPath.includes("..")
+  ) {
+    throw new Error("Invalid Comix API path");
+  }
+  if (!ensureScrapperWindow()) {
+    throw new Error("Global ScrapperWindow is not initialized");
+  }
+  const prev = comixApiLock;
+  let release;
+  comixApiLock = new Promise((res) => {
+    release = res;
+  });
+  await prev;
+  try {
+    const win = global.ScrapperWindow;
+    const comixOrigin = "https://comix.li";
+    const currentUrl = win.webContents.getURL() || "";
+    if (!currentUrl.startsWith(comixOrigin)) {
+      await win.loadURL(`${comixOrigin}/browse`);
+    }
+    const safePath = JSON.stringify(apiPath);
+    const safeParams = JSON.stringify(
+      paramsObj && typeof paramsObj === "object" ? paramsObj : {},
+    );
+    return await win.webContents.executeJavaScript(
+      `
+      (async () => {
+        if (!window.__comixReqV2) {
+          const link = document.querySelector('link[rel="modulepreload"][href*="secure-"]');
+          if (!link) throw new Error("secure module not found");
+          const mod = await import(link.href);
+          let reqHook = null, resHook = null;
+          const mockAx = {
+            interceptors: {
+              request: { use: (f) => { reqHook = f; } },
+              response: { use: (f) => { resHook = f; } },
+            },
+          };
+          mod.r(mockAx, () => {});
+          window.__comixReqV2 = async (p, paramsIn) => {
+            let cfg = {
+              method: "get",
+              baseURL: location.origin + "/api/v1",
+              url: p,
+              params: paramsIn || {},
+              headers: {},
+            };
+            if (reqHook) cfg = await reqHook(cfg);
+            const u = new URL(location.origin + "/api/v1" + cfg.url);
+            function appendParam(prefix, value) {
+              if (value === null || value === undefined) return;
+              if (Array.isArray(value)) {
+                for (const item of value) u.searchParams.append(prefix + "[]", item);
+              } else if (typeof value === "object") {
+                for (const k of Object.keys(value)) appendParam(prefix + "[" + k + "]", value[k]);
+              } else {
+                u.searchParams.append(prefix, String(value));
+              }
+            }
+            for (const [k, v] of Object.entries(cfg.params || {})) {
+              appendParam(k, v);
+            }
+            const resp = await fetch(u.toString(), {
+              headers: {
+                accept: "application/json",
+                "x-requested-with": "XMLHttpRequest",
+                ...(cfg.headers || {}),
+              },
+            });
+            const hdrObj = {};
+            resp.headers.forEach((val, key) => { hdrObj[key.toLowerCase()] = val; });
+            const contentType = hdrObj["content-type"] || "";
+            let data;
+            if (hdrObj["x-enc"] === "3" || contentType.includes("octet-stream")) {
+              data = await resp.arrayBuffer();
+            } else {
+              const text = await resp.text();
+              try {
+                data = JSON.parse(text);
+              } catch (_) {
+                data = new TextEncoder().encode(text).buffer;
+              }
+            }
+            const fakeRes = { data, headers: hdrObj, status: resp.status, config: cfg };
+            const out = resHook ? await resHook(fakeRes) : fakeRes;
+            const finalData = out && out.data !== undefined ? out.data : out;
+            if (!resp.ok) {
+              throw new Error("Comix API HTTP " + resp.status + ": " + JSON.stringify(finalData));
+            }
+            return finalData;
+          };
+        }
+        return await window.__comixReqV2(${safePath}, ${safeParams});
+      })();
+      `,
+      true,
+    );
+  } finally {
+    if (typeof scheduleScrapperIdleDestroy === "function") {
+      scheduleScrapperIdleDestroy();
+    }
+    release();
+  }
+};
 
 module.exports = {
   createScrapperWindow,

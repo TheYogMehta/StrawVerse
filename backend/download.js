@@ -7,7 +7,10 @@ const {
   fetchChapters,
 } = require("./utils/AnimeManga");
 const { providerFetch, settingfetch } = require("./utils/settings");
-const { getDownloadsFolder } = require("./utils/DirectoryMaker");
+const {
+  getDownloadsFolder,
+  getEffectiveLibraryPaths,
+} = require("./utils/DirectoryMaker");
 const { logger } = require("./utils/AppLogger");
 const { queryOne, queryAll, run } = require("./utils/db");
 const {
@@ -340,12 +343,13 @@ async function downloadAnimeSingle(
     }
 
     try {
-      let animeMapping = await FindMapping(
-        "Anime",
-        animeid,
-        null,
-        config?.CustomDownloadLocationAnime,
-      );
+      const checkPaths = [
+        ...getEffectiveLibraryPaths("Anime", config).paths,
+        ...(config?.CustomDownloadLocationAnime
+          ? [config.CustomDownloadLocationAnime]
+          : []),
+      ];
+      let animeMapping = await FindMapping("Anime", animeid, null, checkPaths);
       if (animeMapping && animeMapping.DownloadedEpisodes) {
         const num = parseFloat(number);
         const downloadedList = Array.isArray(animeMapping.DownloadedEpisodes)
@@ -550,12 +554,13 @@ async function downloadMovieSingle(
     }
 
     try {
-      let movieMapping = await FindMapping(
-        "Movies",
-        movieid,
-        null,
-        config?.CustomDownloadLocationMovies,
-      );
+      const checkPaths = [
+        ...getEffectiveLibraryPaths("Movies", config).paths,
+        ...(config?.CustomDownloadLocationMovies
+          ? [config.CustomDownloadLocationMovies]
+          : []),
+      ];
+      let movieMapping = await FindMapping("Movies", movieid, null, checkPaths);
       if (movieMapping && movieMapping.DownloadedEpisodes) {
         const num = parseFloat(number);
         const downloadedList = Array.isArray(movieMapping.DownloadedEpisodes)
@@ -786,12 +791,13 @@ async function downloadMangaSingle(
     }
 
     try {
-      let mangaMapping = await FindMapping(
-        "Manga",
-        mangaid,
-        null,
-        config?.CustomDownloadLocationManga,
-      );
+      const checkPaths = [
+        ...getEffectiveLibraryPaths("Manga", config).paths,
+        ...(config?.CustomDownloadLocationManga
+          ? [config.CustomDownloadLocationManga]
+          : []),
+      ];
+      let mangaMapping = await FindMapping("Manga", mangaid, null, checkPaths);
       if (mangaMapping && mangaMapping.DownloadedChapters) {
         const num = parseFloat(number);
         if (mangaMapping.DownloadedChapters.map(Number).includes(num)) {

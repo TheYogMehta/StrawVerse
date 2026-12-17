@@ -25,6 +25,9 @@ class HLSLogger {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...(global.APP_ACCESS_TOKEN
+          ? { "x-strawverse-app-token": global.APP_ACCESS_TOKEN }
+          : {}),
       },
       body: JSON.stringify({
         caption: this.caption,

@@ -8,24 +8,36 @@ android {
         applicationId "app.strawverse.android"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 31
-        versionName "12.1.1"
+        versionCode 38
+        versionName "13.0.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        ndk {
+            // Match fetch-ffmpeg.mjs default (arm64-v8a) and avoid bundling unused ABIs
+            abiFilters 'arm64-v8a'
+        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
             // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // True when a release keystore + password are available; else debug-sign.
-    def ksPath = System.getenv("STRAWVERSE_KEYSTORE_FILE")
-    def hasReleaseKeystore = ksPath != null && new File(ksPath).exists() && System.getenv("STRAWVERSE_KEYSTORE_PASSWORD")
+    // Load release keystore from env vars (CI) or local gitignored keystore.properties
+    def ksProps = new Properties()
+    def ksPropsFile = rootProject.file("keystore.properties")
+    if (ksPropsFile.exists()) {
+        ksPropsFile.withInputStream { ksProps.load(it) }
+    }
+    def ksPath = System.getenv("STRAWVERSE_KEYSTORE_FILE") ?: (ksProps.getProperty("storeFile") ? rootProject.file(ksProps.getProperty("storeFile")).absolutePath : null)
+    def ksPass = System.getenv("STRAWVERSE_KEYSTORE_PASSWORD") ?: ksProps.getProperty("storePassword")
+    def ksAlias = System.getenv("STRAWVERSE_KEY_ALIAS") ?: ksProps.getProperty("keyAlias") ?: "strawverse"
+    def ksKeyPass = System.getenv("STRAWVERSE_KEY_PASSWORD") ?: ksProps.getProperty("keyPassword") ?: ksPass
+    def hasReleaseKeystore = ksPath != null && new File(ksPath).exists() && ksPass != null && !ksPass.isEmpty()
     signingConfigs {
         release {
             storeFile ksPath ? file(ksPath) : null
-            storePassword System.getenv("STRAWVERSE_KEYSTORE_PASSWORD")
-            keyAlias System.getenv("STRAWVERSE_KEY_ALIAS") ?: "strawverse"
-            keyPassword System.getenv("STRAWVERSE_KEY_PASSWORD") ?: System.getenv("STRAWVERSE_KEYSTORE_PASSWORD")
+            storePassword ksPass
+            keyAlias ksAlias
+            keyPassword ksKeyPass
         }
     }
     buildTypes {

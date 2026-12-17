@@ -977,6 +977,7 @@ function parseMasterPlaylistHeights(body) {
   const heights = new Set();
   const lines = body.split("\n");
   for (const line of lines) {
+    if (!line.trim().startsWith("#EXT-X-STREAM-INF:")) continue;
     const resMatch = line.match(/RESOLUTION=\d+x(\d+)/i);
     if (resMatch) {
       const h = parseInt(resMatch[1], 10);

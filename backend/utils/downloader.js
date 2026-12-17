@@ -1455,9 +1455,7 @@ class downloader {
           throw err;
 
         const status =
-          err?.response?.statusCode ??
-          err?.response?.status ??
-          err?.statusCode;
+          err?.response?.statusCode ?? err?.response?.status ?? err?.statusCode;
         if (status === 404 || status === 403 || status === 410) {
           hasTokenExpiredErrors = true;
         }
@@ -1579,8 +1577,7 @@ class downloader {
                     ? rollingBytes / rollingDurationSec
                     : 0;
 
-                const isWarmup =
-                  now - dlStartTime < 8000 || freshCount < 6;
+                const isWarmup = now - dlStartTime < 8000 || freshCount < 6;
 
                 if (!isWarmup && rollingDurationSec >= 5 && rollingBps > 0) {
                   if (rollingBps < targetSpeedFloorBps) {
@@ -1593,8 +1590,7 @@ class downloader {
                       );
                       enqueueNext();
                     } else if (now - boostStartTime >= 12000) {
-                      const remaining =
-                        segments.length - completedCount;
+                      const remaining = segments.length - completedCount;
                       if (remaining > 8) {
                         let slowHost = domainName;
                         try {
@@ -1676,8 +1672,7 @@ class downloader {
           host = new URL(trackUrl).hostname;
         } catch (_) {}
         const isExpired =
-          hasTokenExpiredErrors &&
-          (completedCount > 0 || segments.length > 20);
+          hasTokenExpiredErrors && (completedCount > 0 || segments.length > 20);
         const abortErr = new Error(
           isExpired
             ? `SCRAPER_TEMPORARY_ERROR: stream session or token expired for ${host} (${failedIndices.length}/${segments.length} segments failed)`
@@ -1727,8 +1722,7 @@ class downloader {
           host = new URL(trackUrl).hostname;
         } catch (_) {}
         const isExpired =
-          hasTokenExpiredErrors &&
-          (completedCount > 0 || segments.length > 20);
+          hasTokenExpiredErrors && (completedCount > 0 || segments.length > 20);
         const finalErr = new Error(
           isExpired
             ? `SCRAPER_TEMPORARY_ERROR: stream session or token expired for ${host} (${failedIndices.length} segment(s) failed after retries)`
@@ -1808,7 +1802,7 @@ class downloader {
         this.streamUrl,
       );
 
-// 2. Download Audio Track if present
+      // 2. Download Audio Track if present
       if (
         this.AudioSegments &&
         this.AudioSegments.length > 0 &&
@@ -2013,7 +2007,11 @@ class downloader {
     }
   }
 
-  async resolveHlsSubtitlePlaylist(playlistContent, baseUrl, visited = new Set()) {
+  async resolveHlsSubtitlePlaylist(
+    playlistContent,
+    baseUrl,
+    visited = new Set(),
+  ) {
     if (!playlistContent || visited.has(baseUrl) || visited.size >= 4) {
       return playlistContent;
     }
@@ -2030,7 +2028,11 @@ class downloader {
       const variantUrl = resolveUrl(variantLine, baseUrl);
       const variantText = await this.fetchSubtitleText(variantUrl);
       if (variantText && variantText.trim().startsWith("#EXTM3U")) {
-        return this.resolveHlsSubtitlePlaylist(variantText, variantUrl, visited);
+        return this.resolveHlsSubtitlePlaylist(
+          variantText,
+          variantUrl,
+          visited,
+        );
       }
       return variantText;
     }
@@ -2385,6 +2387,9 @@ class downloader {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...(global.APP_ACCESS_TOKEN
+          ? { "x-strawverse-app-token": global.APP_ACCESS_TOKEN }
+          : {}),
       },
       body: JSON.stringify({
         caption: caption,
@@ -2396,11 +2401,19 @@ class downloader {
         downloadSpeed: speedStr || this._lastSpeedStr || null,
         eta: etaStr || this._lastEtaStr || null,
       }),
-    }).catch((err) => {
-      logger.error("Error updating download progress");
-      logger.error(`Error message: ${err.message}`);
-      logger.error(`Stack trace: ${err.stack}`);
-    });
+    })
+      .then((res) => {
+        if (!res.ok) {
+          logger.error(
+            `Error updating download progress: HTTP ${res.status} from /api/logger`,
+          );
+        }
+      })
+      .catch((err) => {
+        logger.error("Error updating download progress");
+        logger.error(`Error message: ${err.message}`);
+        logger.error(`Stack trace: ${err.stack}`);
+      });
   }
 
   async CleanEverything(everything = false) {

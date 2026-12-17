@@ -10,6 +10,9 @@ const DownloadsTracker = lazy(() => import("./components/DownloadsTracker"));
 const LogsView = lazy(() => import("./components/LogsView"));
 const SettingsView = lazy(() => import("./components/settings/SettingsView"));
 const Marketplace = lazy(() => import("./components/Marketplace"));
+const MissingExtensionsModal = lazy(
+  () => import("./components/settings/MissingExtensionsModal"),
+);
 
 const ViewLoading = () => (
   <div
@@ -85,6 +88,13 @@ export default function App() {
       removeToastAction(id);
     }, 300);
   };
+
+  const [missingExtensions, setMissingExtensions] = useState([]);
+  const [missingBannerDismissed, setMissingBannerDismissed] = useState(false);
+  const [showMissingExtsModal, setShowMissingExtsModal] = useState(false);
+  const [watchPrompt, setWatchPrompt] = useState(null);
+  const promptedWatchRef = useRef(new Set());
+  const watchPromptTimerRef = useRef(null);
 
   const current = history[history.length - 1] || {
     view: "home",
@@ -324,8 +334,34 @@ export default function App() {
         });
     }
 
+    // Check for missing synced extensions on startup & after sync updates
+    const checkMissingExtensions = () => {
+      fetch("/api/cloud-sync/missing-extensions")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (Array.isArray(data?.extensions)) {
+            setMissingExtensions(data.extensions);
+            if (data.extensions.length > 0) {
+              setMissingBannerDismissed(false);
+            }
+          }
+        })
+        .catch(() => {});
+    };
+
+    const missingTimer = setTimeout(checkMissingExtensions, 3000);
+
     // Listen to MAL connection events from main thread
     if (window.sharedStateAPI && window.sharedStateAPI.on) {
+      window.sharedStateAPI.on("cloud-sync-missing-extensions", (data) => {
+        if (Array.isArray(data?.extensions) && data.extensions.length > 0) {
+          setMissingExtensions(data.extensions);
+          setMissingBannerDismissed(false);
+        }
+      });
+      window.sharedStateAPI.on("cloud-sync-update", () => {
+        checkMissingExtensions();
+      });
       window.sharedStateAPI.on("mal", (data) => {
         setMalLoggedIn(data?.LoggedIn || false);
       });
@@ -384,6 +420,61 @@ export default function App() {
         updateHistoryParamsByMediaId(data.oldId, data.newId);
       });
     }
+
+    const onWatchPrompt = (ev) => {
+      const detail = ev?.detail || {};
+      const mType =
+        detail.type === "Manga"
+          ? "Manga"
+          : detail.type === "Anime"
+            ? "Anime"
+            : null;
+      const mId = detail.id ? String(detail.id) : "";
+      if (!mType || !mId) return;
+      const key = `${mType}:${mId}`;
+      if (promptedWatchRef.current.has(key)) return;
+      promptedWatchRef.current.add(key);
+
+      const malidParam = detail.malid
+        ? `&malid=${encodeURIComponent(String(detail.malid))}`
+        : "";
+      fetch(
+        `/api/library/prompt-watch-status?type=${encodeURIComponent(mType)}&id=${encodeURIComponent(mId)}${malidParam}`,
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!data?.shouldPrompt) return;
+          if (watchPromptTimerRef.current) {
+            clearTimeout(watchPromptTimerRef.current);
+          }
+          setWatchPrompt({
+            type: mType,
+            id: mId,
+            title: detail.title || data.title || mType,
+            provider: detail.provider || "",
+            malid: data.malid || detail.malid || "",
+            anilistId: data.anilistId || detail.anilistId || "",
+            mangabakaId: data.mangabakaId || detail.mangabakaId || "",
+            trackersToAdd: Array.isArray(data.trackersToAdd)
+              ? data.trackersToAdd
+              : [],
+            targetTag:
+              data.targetTag || (mType === "Manga" ? "Reading" : "Watching"),
+          });
+          watchPromptTimerRef.current = setTimeout(() => {
+            setWatchPrompt(null);
+          }, 8000);
+        })
+        .catch(() => {});
+    };
+
+    window.addEventListener("strawverse-watch-prompt", onWatchPrompt);
+    return () => {
+      clearTimeout(missingTimer);
+      if (watchPromptTimerRef.current)
+        clearTimeout(watchPromptTimerRef.current);
+      window.removeEventListener("strawverse-watch-prompt", onWatchPrompt);
+    };
   }, []);
 
   useEffect(() => {
@@ -568,6 +659,9 @@ export default function App() {
             onSearchFallback={(title) => {
               setRootView("discover", { searchQuery: title });
             }}
+            onOpenMedia={(mediaParams) => {
+              navigateTo("info", mediaParams);
+            }}
             onIdChange={(oldId, newId) => {
               updateHistoryParamsByMediaId(oldId, newId);
             }}
@@ -608,9 +702,11 @@ export default function App() {
               const isMovieItem =
                 current.params.type === "Movies" ||
                 (typeof animeId === "string" &&
-                  (animeId.startsWith("tv:") || animeId.startsWith("movie:"))) ||
+                  (animeId.startsWith("tv:") ||
+                    animeId.startsWith("movie:"))) ||
                 (typeof epIdOrNum === "string" &&
-                  (epIdOrNum.startsWith("tv:") || epIdOrNum.startsWith("movie:")));
+                  (epIdOrNum.startsWith("tv:") ||
+                    epIdOrNum.startsWith("movie:")));
               const detectedType = isMovieItem
                 ? "Movies"
                 : current.params.type || contentType;
@@ -906,6 +1002,183 @@ export default function App() {
             </div>
           ))}
         </div>
+      )}
+      {watchPrompt && (
+        <div
+          style={{
+            position: "fixed",
+            right: 16,
+            bottom:
+              missingExtensions.length > 0 && !missingBannerDismissed
+                ? 156
+                : 84,
+            zIndex: 9600,
+            maxWidth: "min(380px, calc(100vw - 32px))",
+            background: "var(--bg-secondary, #18181b)",
+            border: "1px solid var(--border, rgba(255,255,255,0.14))",
+            borderRadius: 12,
+            padding: "12px 14px",
+            boxShadow: "0 12px 32px rgba(0,0,0,0.5)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+          }}
+        >
+          <div style={{ fontSize: 13, color: "#fff", lineHeight: 1.35 }}>
+            Add <strong>{watchPrompt.title}</strong> to{" "}
+            <strong>{watchPrompt.targetTag}</strong>
+            {Array.isArray(watchPrompt.trackersToAdd) &&
+            watchPrompt.trackersToAdd.length > 0 ? (
+              <>
+                {" "}
+                on{" "}
+                <strong>
+                  {watchPrompt.trackersToAdd
+                    .map((t) =>
+                      t === "mal"
+                        ? "MAL"
+                        : t === "anilist"
+                          ? "AniList"
+                          : t === "mangabaka"
+                            ? "MangaBaka"
+                            : t,
+                    )
+                    .join(", ")}
+                </strong>
+              </>
+            ) : (
+              " list"
+            )}
+            ?
+          </div>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => {
+                if (watchPromptTimerRef.current) {
+                  clearTimeout(watchPromptTimerRef.current);
+                }
+                setWatchPrompt(null);
+              }}
+              style={{
+                background: "rgba(255,255,255,0.08)",
+                color: "#fff",
+                border: "1px solid var(--border, rgba(255,255,255,0.12))",
+                borderRadius: 8,
+                padding: "6px 12px",
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              No
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const payload = watchPrompt;
+                if (watchPromptTimerRef.current) {
+                  clearTimeout(watchPromptTimerRef.current);
+                }
+                setWatchPrompt(null);
+                try {
+                  await fetch("/api/library/quick-add-watching", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload),
+                  });
+                  window.refreshCatalogHistory?.();
+                } catch (_) {}
+              }}
+              style={{
+                background: "var(--primary-accent, #8b5cf6)",
+                color: "#fff",
+                border: "none",
+                borderRadius: 8,
+                padding: "6px 14px",
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: "pointer",
+              }}
+            >
+              Yes
+            </button>
+          </div>
+        </div>
+      )}
+      {missingExtensions.length > 0 && !missingBannerDismissed && (
+        <div
+          style={{
+            position: "fixed",
+            right: 16,
+            bottom: 84,
+            zIndex: 9500,
+            maxWidth: "calc(100vw - 32px)",
+            background: "var(--bg-secondary, #18181b)",
+            border: "1px solid var(--border, rgba(255,255,255,0.12))",
+            borderRadius: 12,
+            padding: "12px 14px",
+            boxShadow: "0 10px 30px rgba(0,0,0,0.45)",
+            display: "flex",
+            alignItems: "center",
+            gap: 12,
+          }}
+        >
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 700, fontSize: 13, color: "#fff" }}>
+              Missing Synced Extensions
+            </div>
+            <div style={{ fontSize: 12, color: "var(--text-muted, #a1a1aa)" }}>
+              {missingExtensions.length} extension
+              {missingExtensions.length === 1 ? "" : "s"} missing from your
+              device
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowMissingExtsModal(true)}
+            style={{
+              background: "var(--accent, #2563eb)",
+              color: "#fff",
+              border: "none",
+              borderRadius: 8,
+              padding: "7px 14px",
+              fontWeight: 600,
+              fontSize: 12,
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+            }}
+          >
+            View
+          </button>
+          <button
+            type="button"
+            onClick={() => setMissingBannerDismissed(true)}
+            aria-label="Dismiss missing extensions notice"
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "var(--text-muted, #a1a1aa)",
+              fontSize: 18,
+              lineHeight: 1,
+              cursor: "pointer",
+              padding: "2px 6px",
+              flexShrink: 0,
+            }}
+          >
+            &times;
+          </button>
+        </div>
+      )}
+      {showMissingExtsModal && missingExtensions.length > 0 && (
+        <Suspense fallback={null}>
+          <MissingExtensionsModal
+            extensions={missingExtensions}
+            onClose={() => setShowMissingExtsModal(false)}
+            onUpdated={(rem) => setMissingExtensions(rem)}
+          />
+        </Suspense>
       )}
     </div>
   );

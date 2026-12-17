@@ -7,12 +7,7 @@ const { getKeyValue, queryOne, queryAll, run, exec } = require("./db");
 const { getHeaders } = require("./proxyHeaders");
 const { getUserDataPath } = require("./constants");
 
-function getImageCacheDir() {
-  const baseDir = getUserDataPath();
-  const folderName = process.env.NODEJS_MOBILE_DATA_DIR
-    ? ".cache"
-    : "image_cache";
-  const dir = path.join(baseDir, folderName);
+function ensureDir(dir) {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
@@ -25,6 +20,48 @@ function getImageCacheDir() {
     }
   }
   return dir;
+}
+
+function getImageCacheDir() {
+  const baseDir = getUserDataPath();
+  const folderName = process.env.NODEJS_MOBILE_DATA_DIR
+    ? ".cache"
+    : "image_cache";
+  return ensureDir(path.join(baseDir, folderName));
+}
+
+function getLibraryImageDir() {
+  return ensureDir(path.join(getUserDataPath(), "library_images"));
+}
+
+function getExtensionFromUrl(url) {
+  try {
+    const pathname = new URL(url).pathname;
+    const matchedExt = pathname.match(/\.(jpg|jpeg|png|gif|webp|svg|ico)$/i);
+    if (matchedExt) return matchedExt[1].toLowerCase();
+  } catch (_) {}
+  return "jpg";
+}
+
+function getLibraryImagePath(url) {
+  if (
+    !url ||
+    url.startsWith("data:") ||
+    url.startsWith("file://") ||
+    url.startsWith("/")
+  ) {
+    return null;
+  }
+  const libDir = getLibraryImageDir();
+  const hash = getHash(url);
+  const candidates = Array.from(
+    new Set([getExtensionFromUrl(url), "jpg", "jpeg", "png", "webp", "gif"]),
+  );
+  for (const ext of candidates) {
+    const p = path.join(libDir, `${hash}.${ext}`);
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
 }
 
 function getHash(url) {
@@ -76,16 +113,7 @@ async function cacheImage(url, buffer = null) {
     }
 
     const hash = getHash(url);
-    let ext = "jpg";
-    try {
-      const u = new URL(url);
-      const pathname = u.pathname;
-      const matchedExt = pathname.match(/\.(jpg|jpeg|png|gif|webp|svg|ico)$/i);
-      if (matchedExt) {
-        ext = matchedExt[1].toLowerCase();
-      }
-    } catch (_) {}
-
+    const ext = getExtensionFromUrl(url);
     const filename = `${hash}.${ext}`;
     const cacheDir = getImageCacheDir();
     const filePath = path.join(cacheDir, filename);
@@ -124,6 +152,40 @@ async function cacheImage(url, buffer = null) {
     return filename;
   } catch (e) {
     logger.error(`Failed to cache image for ${url}: ${e.message}`);
+    return null;
+  }
+}
+
+async function saveLibraryImage(url, buffer = null) {
+  try {
+    if (
+      !url ||
+      url.startsWith("data:") ||
+      url.startsWith("file://") ||
+      url.startsWith("/")
+    ) {
+      return null;
+    }
+
+    const hash = getHash(url);
+    const ext = getExtensionFromUrl(url);
+    const filename = `${hash}.${ext}`;
+    const filePath = path.join(getLibraryImageDir(), filename);
+
+    let imageBuffer = buffer;
+    if (!imageBuffer) {
+      const response = await global.axios.get(url, {
+        headers: getHeaders(url),
+        responseType: "arraybuffer",
+        timeout: 10000,
+      });
+      imageBuffer = Buffer.from(response.data);
+    }
+
+    await fs.promises.writeFile(filePath, imageBuffer);
+    return filename;
+  } catch (e) {
+    logger.error(`Failed to save library image for ${url}: ${e.message}`);
     return null;
   }
 }
@@ -173,11 +235,37 @@ async function enforceLimit() {
   }
 }
 
+async function migrateExistingLibraryImages() {
+  const cacheDir = getImageCacheDir();
+  const libDir = getLibraryImageDir();
+  for (const table of ["Anime", "Manga", "Movies"]) {
+    try {
+      const rows = await queryAll(
+        `SELECT DISTINCT image_url FROM ${table} WHERE image_url IS NOT NULL AND image_url != ''`,
+      );
+      for (const row of rows) {
+        const url = row?.image_url;
+        if (!url || getLibraryImagePath(url)) continue;
+        const cached = await queryOne(
+          "SELECT filename FROM ImageCache WHERE url = ?",
+          [url],
+        );
+        if (!cached?.filename) continue;
+        const src = path.join(cacheDir, cached.filename);
+        if (fs.existsSync(src)) {
+          await fs.promises.copyFile(src, path.join(libDir, cached.filename));
+        }
+      }
+    } catch (_) {}
+  }
+}
+
 async function runStartupCleanup() {
   logger.info("Running startup image cache cleanup...");
   try {
-    const cacheDir = getImageCacheDir();
+    await migrateExistingLibraryImages();
 
+    const cacheDir = getImageCacheDir();
     const cutoff = Date.now() - 518400000;
     const expiredItems = await queryAll(
       "SELECT url, filename FROM ImageCache WHERE last_accessed < ?",
@@ -341,13 +429,29 @@ async function removeCachedImage(url) {
   }
 }
 
+async function removeLibraryImage(url) {
+  try {
+    const libPath = getLibraryImagePath(url);
+    if (libPath && fs.existsSync(libPath)) {
+      await fs.promises.unlink(libPath);
+    }
+  } catch (e) {
+    logger.error(`Failed to remove library image for ${url}: ${e.message}`);
+  }
+  await removeCachedImage(url);
+}
+
 module.exports = {
   getImageCacheDir,
+  getLibraryImageDir,
+  getLibraryImagePath,
   getHash,
   getCacheStats,
   clearCache,
   cacheImage,
+  saveLibraryImage,
   removeCachedImage,
+  removeLibraryImage,
   runStartupCleanup,
   migrateDatabaseBase64Images,
 };

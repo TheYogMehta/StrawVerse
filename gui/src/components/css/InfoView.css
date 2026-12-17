@@ -18,9 +18,7 @@
   justify-content: space-between;
   align-items: center;
   padding: 16px 30px;
-  background-color: rgba(10, 10, 12, 0.85);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background-color: rgba(10, 10, 12, 0.95);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
@@ -1138,7 +1136,8 @@
   height: 380px;
   background-size: cover;
   background-position: center;
-  filter: blur(28px) brightness(0.35);
+  filter: blur(12px) brightness(0.32);
+  transform: translateZ(0);
   opacity: 0.7;
   z-index: 0;
   pointer-events: none;
@@ -1376,9 +1375,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  background-color: rgba(0, 0, 0, 0.92);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background-color: rgba(0, 0, 0, 0.94);
   z-index: 10000;
   display: flex;
   align-items: center;
@@ -1405,7 +1402,6 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  backdrop-filter: blur(16px);
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
   transition: all 0.2s ease;
 }
@@ -1592,8 +1588,7 @@
 .infoview-cast-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(10px);
+  background: rgba(0, 0, 0, 0.78);
   z-index: 99999;
   display: flex;
   align-items: center;
@@ -1603,8 +1598,12 @@
 }
 
 @keyframes castFadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 .infoview-cast-modal {
@@ -1621,8 +1620,14 @@
 }
 
 @keyframes castModalSlide {
-  from { transform: translateY(12px) scale(0.97); opacity: 0; }
-  to { transform: translateY(0) scale(1); opacity: 1; }
+  from {
+    transform: translateY(12px) scale(0.97);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
 }
 
 .infoview-cast-header {
@@ -1705,7 +1710,9 @@
 }
 
 @keyframes castSpin {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .infoview-cast-rescan-btn {
@@ -1826,7 +1833,9 @@
   padding: 9px 12px;
   font-size: 13px;
   outline: none;
-  transition: border-color 0.2s, background 0.2s;
+  transition:
+    border-color 0.2s,
+    background 0.2s;
   cursor: pointer;
 }
 
@@ -1887,8 +1896,14 @@
 }
 
 @keyframes castDockSlide {
-  from { transform: translate(-50%, 20px); opacity: 0; }
-  to { transform: translate(-50%, 0); opacity: 1; }
+  from {
+    transform: translate(-50%, 20px);
+    opacity: 0;
+  }
+  to {
+    transform: translate(-50%, 0);
+    opacity: 1;
+  }
 }
 
 .infoview-cast-dock-info {
@@ -1903,9 +1918,19 @@
 }
 
 @keyframes castPulseGlow {
-  0% { transform: scale(1); opacity: 0.85; }
-  50% { transform: scale(1.1); opacity: 1; filter: drop-shadow(0 0 10px #38bdf8); }
-  100% { transform: scale(1); opacity: 0.85; }
+  0% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 1;
+    filter: drop-shadow(0 0 10px #38bdf8);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
 }
 
 .infoview-cast-dock-text h4 {
@@ -1961,4 +1986,201 @@
 .infoview-cast-dock-disconnect:hover {
   background: rgba(239, 68, 68, 0.35);
   color: #ffffff;
+}
+
+/* Relations & Watch Order */
+.relations-section {
+  margin-top: 24px;
+  padding: 0 30px;
+}
+
+.relations-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.relations-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: none;
+  outline: none;
+  box-shadow: none;
+  color: var(--text-main);
+  font-size: 0.92rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+}
+
+.relations-toggle-btn:focus,
+.relations-toggle-btn:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.relations-count-pill {
+  font-size: 0.74rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+}
+
+.relations-nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.relations-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-main);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+.relations-nav-btn:hover {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.relations-nav-btn.is-next {
+  border-color: var(--accent);
+  background: rgba(225, 29, 72, 0.16);
+}
+
+.relations-nav-btn.is-next:hover {
+  background: rgba(225, 29, 72, 0.26);
+}
+
+.relations-expanded-body {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.relations-group-title {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+}
+
+.relations-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+}
+
+.relation-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+  min-width: 0;
+}
+
+.relation-card:hover {
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.relation-card.is-current {
+  border-color: var(--accent);
+  background: rgba(225, 29, 72, 0.14);
+  cursor: default;
+}
+
+.relation-card.is-watched {
+  border-color: rgba(34, 197, 94, 0.45);
+}
+
+.relation-card-img {
+  width: 46px;
+  height: 66px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.relation-card-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.relation-card-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.3;
+}
+
+.relation-card.is-current .relation-card-title {
+  font-weight: 700;
+}
+
+.relation-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 5px;
+  font-size: 0.71rem;
+  color: var(--text-muted);
+}
+
+.relation-provider-pill {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+}
+
+.relation-provider-pill.is-mapped {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+}
+
+@media (max-width: 768px) {
+  .relations-section {
+    padding: 0 16px;
+  }
+  .relations-grid {
+    grid-template-columns: 1fr;
+  }
 }

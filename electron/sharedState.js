@@ -203,10 +203,7 @@ function registerSharedStateHandlers() {
     }
 
     let url = null;
-    if (
-      !Array.isArray(keys) &&
-      (!setting.mal_on_off || setting.mal_on_off === null)
-    ) {
+    if (!Array.isArray(keys) && !global.MalLoggedIn) {
       url = await MalCreateUrl();
     }
 

@@ -202,7 +202,9 @@ async function downloadPosterIfMissing(imageUrl, destPath) {
       await fs.promises.writeFile(destPath, imageBuffer);
       logger.info(`[MediaServer] Saved poster: ${destPath}`);
       try {
-        ImageCacheManager.cacheImage(imageUrl, imageBuffer).catch(() => {});
+        ImageCacheManager.saveLibraryImage(imageUrl, imageBuffer).catch(
+          () => {},
+        );
       } catch (_) {}
     }
   } catch (err) {

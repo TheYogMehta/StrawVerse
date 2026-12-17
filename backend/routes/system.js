@@ -209,6 +209,12 @@ router.post("/api/marketplace/repos", async (req, res) => {
     const { addExtensionRepo } = require("../utils/settings");
     const url = req.body?.url || req.body?.args?.[0];
     const result = await addExtensionRepo(url);
+    try {
+      require("../utils/cloudSync").queueRepoSync(
+        result?.repo?.url || result?.repo?.marketplaceUrl || url,
+        false,
+      );
+    } catch (_) {}
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -231,6 +237,9 @@ router.delete("/api/marketplace/repos", async (req, res) => {
     const target =
       req.query.id || req.query.url || req.body?.id || req.body?.url;
     const result = await removeExtensionRepo(target);
+    try {
+      require("../utils/cloudSync").queueRepoSync(target, true);
+    } catch (_) {}
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -242,6 +251,12 @@ router.delete("/api/marketplace/repos/:owner/:repo", async (req, res) => {
     const { removeExtensionRepo } = require("../utils/settings");
     const target = `${req.params.owner}/${req.params.repo}`;
     const result = await removeExtensionRepo(target);
+    try {
+      require("../utils/cloudSync").queueRepoSync(
+        `https://github.com/${target}`,
+        true,
+      );
+    } catch (_) {}
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -267,9 +282,36 @@ router.delete("/api/marketplace/repos/:identifier", async (req, res) => {
 // Extensions API (Add / Delete / Reload)
 router.post("/api/extensions", async (req, res) => {
   try {
-    const { HandleExtensions } = require("../utils/settings");
+    const {
+      HandleExtensions,
+      getExtensionRepos,
+    } = require("../utils/settings");
     const args = Array.isArray(req.body?.args) ? req.body.args : [];
     const result = await HandleExtensions(...args);
+    try {
+      const [taskType, mediaType, extName, repoOwner, repoBaseUrl] = args;
+      if (
+        (taskType === "add" ||
+          taskType === "delete" ||
+          taskType === "remove") &&
+        extName &&
+        result?.type !== "error"
+      ) {
+        const matchedRepo = getExtensionRepos().find(
+          (r) =>
+            (r.owner || "").toLowerCase() ===
+              String(repoOwner || "TheYogMehta").toLowerCase() ||
+            (repoBaseUrl && r.rawBaseUrl === repoBaseUrl),
+        );
+        require("../utils/cloudSync").queueExtensionSync({
+          mediaType,
+          repoOwner: repoOwner || "TheYogMehta",
+          extName,
+          repoUrl: matchedRepo?.url || matchedRepo?.marketplaceUrl || null,
+          deleted: taskType === "delete" || taskType === "remove",
+        });
+      }
+    } catch (_) {}
     res.json({ ok: true, result });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
@@ -345,7 +387,9 @@ router.get("/api/system/ffmpeg", async (req, res) => {
 router.post("/api/system/ffmpeg/recheck", async (req, res) => {
   try {
     const customPath =
-      typeof req.body?.customPath === "string" ? req.body.customPath.trim() : "";
+      typeof req.body?.customPath === "string"
+        ? req.body.customPath.trim()
+        : "";
     if (customPath) {
       if (isAndroidRuntime()) {
         return res.status(400).json({
@@ -354,7 +398,9 @@ router.post("/api/system/ffmpeg/recheck", async (req, res) => {
       }
       const check = await validateFfmpegBinary(customPath);
       if (!check.valid) {
-        return res.status(400).json({ error: check.error || "Invalid FFmpeg binary path" });
+        return res
+          .status(400)
+          .json({ error: check.error || "Invalid FFmpeg binary path" });
       }
     }
 

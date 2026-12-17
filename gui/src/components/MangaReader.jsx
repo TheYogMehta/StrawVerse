@@ -258,6 +258,22 @@ export default function MangaReader({
   const [errorMsg, setErrorMsg] = useState("");
   const containerRef = useRef(null);
 
+  useEffect(() => {
+    if (id) {
+      window.dispatchEvent(
+        new CustomEvent("strawverse-watch-prompt", {
+          detail: {
+            type: "Manga",
+            id,
+            title: mangaTitle || "",
+            provider: provider || "",
+            malid: malid || "",
+          },
+        }),
+      );
+    }
+  }, [id]);
+
   // Loaded chapters cache (chapterObj.id strings)
   const [loadedChapters, setLoadedChapters] = useState([]);
 

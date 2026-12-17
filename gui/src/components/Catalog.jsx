@@ -1,5 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps, no-unused-vars */
 import {
+  Fragment,
   useState,
   useEffect,
   useLayoutEffect,
@@ -28,6 +29,7 @@ import AiringCalendar from "./catalog/AiringCalendar";
 import CatalogGrid from "./catalog/CatalogGrid";
 import TagPickerModal from "./catalog/TagPickerModal";
 import { useUIStore } from "../state/uiStore";
+import ProviderSearchModal from "./ProviderSearchModal";
 
 const UNIVERSAL_GENRES = [
   "Action",
@@ -690,6 +692,7 @@ export default function Catalog({
   const [errorMsg, setErrorMsg] = useState(() => cache?.errorMsg || "");
   const [localTags, setLocalTags] = useState([]);
   const [tagModalMedia, setTagModalMedia] = useState(null);
+  const [providerSearchItem, setProviderSearchItem] = useState(null);
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(() => {
     if (persistedCatalog?.isFilterPanelOpen !== undefined) {
       return persistedCatalog.isFilterPanelOpen;
@@ -736,9 +739,14 @@ export default function Catalog({
             const match = res.providers.find(
               (p) =>
                 p.media_type === type &&
-                `unique:${p.table_name}` === catalogSource,
+                p.table_name === targetName &&
+                (isExt
+                  ? p.has_mapped || p.has_unmapped
+                  : isMapped
+                    ? p.has_mapped
+                    : p.has_unmapped !== false),
             );
-            if (!match) {
+            if (!match && !(targetName === "mangabaka" && type === "Manga")) {
               setCatalogSource("mal");
               setCatalogState(persistedKey, { source: "mal" });
             }
@@ -781,10 +789,41 @@ export default function Catalog({
     [data, displayResults],
   );
 
+  const persistDiscoverFilters = (
+    nextFilters,
+    siteOverride,
+    sourceOverride,
+  ) => {
+    if (type === "Movies") return;
+    if (provider === "provider") {
+      fetch(`/api/discover-filters/${type}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filters: nextFilters || {},
+          site: siteOverride || data?.site || undefined,
+        }),
+      }).catch(() => {});
+    } else if (provider === "mal") {
+      fetch(`/api/catalog-filters/${type}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source:
+            sourceOverride !== undefined
+              ? sourceOverride
+              : catalogSource || "mal",
+          filters: nextFilters || {},
+        }),
+      }).catch(() => {});
+    }
+  };
+
   const handleResetFilters = () => {
     setActiveFilters({});
     setCatalogState(persistedKey, { filters: {}, currentPage: 1 });
     setCurrentPage(1);
+    persistDiscoverFilters({});
     fetchData(1, {});
   };
 
@@ -1133,7 +1172,9 @@ export default function Catalog({
     scrollDebounceRef.current = setTimeout(() => {
       if (wrapperRef.current) {
         const cards = wrapperRef.current.querySelectorAll(".media-card");
-        const headerEl = wrapperRef.current.querySelector(".catalog-header");
+        const headerEl =
+          wrapperRef.current.querySelector(".catalog-sticky-top") ||
+          wrapperRef.current.querySelector(".catalog-header");
         const headerHeight = headerEl ? headerEl.offsetHeight : 80;
         const visibleTop =
           (wrapperRef.current ? wrapperRef.current.scrollTop : scrollTop) +
@@ -1450,132 +1491,15 @@ export default function Catalog({
     setDragOverIndex(null);
   };
 
-  // Per-provider Discover filters. The panel renders one dropdown per key
-  // and sends the chosen value as filters[key] to /api/list. Only providers
-  // listed here show filters (no studio/producer/licensor facets by design).
+  // Built-in local MAL catalog filters; extension providers supply their own `filters` object.
   const siteFilterDefs = {
-    anikoto: {
-      genre: {
-        label: "Genre",
-        options: {
-          All: "",
-          Action: "1",
-          Adventure: "2",
-          Comedy: "8",
-          Demons: "119",
-          Drama: "62",
-          Ecchi: "214",
-          Fantasy: "3",
-          Game: "180",
-          Harem: "215",
-          Historical: "70",
-          Horror: "222",
-          Isekai: "74",
-          Josei: "404",
-          Kids: "46",
-          Magic: "203",
-          "Martial Arts": "114",
-          Mecha: "123",
-          Military: "125",
-          Music: "242",
-          Mystery: "57",
-          Parody: "162",
-          Police: "136",
-          Psychological: "73",
-          Romance: "28",
-          Samurai: "163",
-          School: "14",
-          "Sci-Fi": "12",
-          Seinen: "50",
-          Shoujo: "252",
-          Shounen: "15",
-          "Slice of Life": "35",
-          Space: "124",
-          Sports: "29",
-          "Super Power": "16",
-          Supernatural: "9",
-          Suspense: "2316",
-          Thriller: "54",
-          Vampire: "58",
-        },
-      },
-      status: {
-        label: "Status",
-        options: {
-          All: "",
-          Ongoing: "currently-airing",
-          Completed: "finished-airing",
-        },
-      },
-      type: {
-        label: "Type",
-        options: {
-          All: "",
-          TV: "TV",
-          Movie: "Movie",
-          ONA: "ONA",
-          OVA: "OVA",
-          Special: "Special",
-        },
-      },
+    mal: {
       sort: {
         label: "Sort",
         options: {
-          Latest: "latest-updated",
-          Popular: "most-viewed",
-          Score: "score",
-          "Name A-Z": "name-az",
-        },
-      },
-    },
-    mangafire: {
-      genre: {
-        label: "Genre",
-        options: {
-          All: "",
-          Action: "391b0423-d847-456f-aff0-8b0cfc03066b",
-          Adventure: "87cc87cd-a395-47af-b27a-93258283bbc6",
-          Comedy: "4d32cc48-9f00-4cca-9b5a-a839f0764984",
-          Crime: "5ca48985-9a9d-4bd8-be29-80dc0303db72",
-          Drama: "b9af3a63-f058-46de-a9a0-e0c13906197a",
-          Fantasy: "cdc58593-87dd-415e-bbc0-2ec27bf404cc",
-          Harem: "aafb99c1-7f60-43fa-b75f-fc9502ce29c7",
-          Historical: "33771934-028e-4cb3-8744-691e866a923e",
-          Horror: "cdad7e68-1419-41dd-bdce-27753074a640",
-          Isekai: "ace04997-f6bd-436e-b261-779182193d3d",
-          "Martial Arts": "799c202e-7daa-44eb-9cf7-8a3c0441531e",
-          Mecha: "50880a9d-5440-4732-9afb-8f457127e836",
-          Medical: "c8cbe35b-1b2b-4a3f-9c37-db84c4514856",
-          Music: "f42fbf9e-188a-447b-9fdc-f19dc1e4d685",
-          Mystery: "ee968100-4191-4968-93d3-f82d72be7e46",
-          Philosophical: "b1e97889-25b4-4258-b28b-cd7f4d28ea9b",
-          Psychological: "3b60b75c-a2d7-4860-ab56-05f391bb889c",
-          Romance: "423e2eae-a7a2-4a8b-ac03-a8351462d71d",
-          "School Life": "caaa44eb-cd40-4177-b930-79d3ef2afe87",
-          "Sci-Fi": "256c8bd9-4904-4360-bf4f-508a76d67183",
-          "Slice of Life": "e5301a23-ebd9-49dd-a0cb-2add944c7fe9",
-          Sports: "69964a64-2f90-4d33-beeb-f3ed2875eb4c",
-          Supernatural: "eabc5b4c-6aff-42f3-b657-3e90cbd00b75",
-          Thriller: "07251805-a27e-4d59-b488-f0bfbec15168",
-          Tragedy: "f8f62932-27da-4fe4-8ee1-6779a8c5edba",
-        },
-      },
-      status: {
-        label: "Status",
-        options: {
-          All: "",
-          Ongoing: "ongoing",
-          Completed: "completed",
-          Hiatus: "hiatus",
-          Cancelled: "cancelled",
-        },
-      },
-      sort: {
-        label: "Sort",
-        options: {
-          Latest: "latest-updated",
-          "Most Followed": "most-followed",
-          Rating: "rating",
+          Latest: "",
+          "Top Rated": "score",
+          "Most Popular": "popularity",
           "Title A-Z": "title-az",
         },
       },
@@ -1601,6 +1525,14 @@ export default function Catalog({
     if (source && source.startsWith("unique:")) {
       const p = source.split(":")[1];
       return `/api/list/${type}/unique_${p}`;
+    }
+    if (
+      source &&
+      (source.startsWith("on:") ||
+        source.startsWith("mapped:") ||
+        source.startsWith("ext:"))
+    ) {
+      return `/api/list/${type}/${source}`;
     }
     return `/api/list/${type}/mal`;
   };
@@ -1680,6 +1612,7 @@ export default function Catalog({
     setFetchedPages({});
     setLoadedPageStart(1);
     setLoadedPageEnd(1);
+    persistDiscoverFilters(activeFilters, undefined, newSource);
     fetchData(1, activeFilters, null, undefined, false, newSource);
   };
 
@@ -1741,25 +1674,15 @@ export default function Catalog({
         mappedFilters.keyword = activeSearch;
       }
       const activeSite = data?.site || provider;
-      if (siteFilterDefs[activeSite]) {
-        const defs = siteFilterDefs[activeSite];
-        if (
-          currentFilters.genre &&
-          defs.genre?.options?.[currentFilters.genre]
-        ) {
-          mappedFilters.genre = defs.genre.options[currentFilters.genre];
-        }
-        if (
-          currentFilters.status &&
-          defs.status?.options?.[currentFilters.status]
-        ) {
-          mappedFilters.status = defs.status.options[currentFilters.status];
-        }
-        if (currentFilters.type && defs.type?.options?.[currentFilters.type]) {
-          mappedFilters.type = defs.type.options[currentFilters.type];
-        }
-        if (currentFilters.sort && defs.sort?.options?.[currentFilters.sort]) {
-          mappedFilters.sort = defs.sort.options[currentFilters.sort];
+      const defs =
+        availableFilters ||
+        siteFilterDefs[activeSite] ||
+        siteFilterDefs[provider];
+      if (defs) {
+        for (const [fKey, fDef] of Object.entries(defs)) {
+          if (currentFilters[fKey] && fDef?.options?.[currentFilters[fKey]]) {
+            mappedFilters[fKey] = fDef.options[currentFilters[fKey]];
+          }
         }
       }
 
@@ -1833,6 +1756,17 @@ export default function Catalog({
             results: [...(prevData?.results || []), ...sortedResults],
           }));
         } else {
+          if (
+            page > 1 &&
+            sortedResults.length === 0 &&
+            resData?.totalPages > 0 &&
+            page > resData.totalPages
+          ) {
+            const clampedPage = resData.totalPages;
+            setCurrentPage(clampedPage);
+            fetchData(clampedPage, currentFilters, query, null);
+            return;
+          }
           setFetchedPages({ [page]: sortedResults });
           setLoadedPageStart(page);
           setLoadedPageEnd(page);
@@ -1843,7 +1777,12 @@ export default function Catalog({
             results: sortedResults,
           });
 
-          if (infiniteScroll && page > 1) {
+          if (
+            infiniteScroll &&
+            page > 1 &&
+            catalogSource !== "unique:anilist" &&
+            catalogSource !== "unique:mangabaka"
+          ) {
             preloadPagesAround(page, currentFilters);
           }
         }
@@ -1855,6 +1794,8 @@ export default function Catalog({
           setAvailableFilters(resData.availableFilters);
         } else if (resData?.site && siteFilterDefs[resData.site]) {
           setAvailableFilters(siteFilterDefs[resData.site]);
+        } else if (provider === "mal" && siteFilterDefs.mal) {
+          setAvailableFilters(siteFilterDefs.mal);
         } else {
           setAvailableFilters(null);
         }
@@ -2453,6 +2394,15 @@ export default function Catalog({
           ? item.type
           : type;
 
+    if (item.isMapped === false && !item.isUnmapped && itemType !== "Movies") {
+      setProviderSearchItem({
+        title: item.title || "",
+        mediaType: itemType,
+        backText,
+      });
+      return;
+    }
+
     if (resolvedProv) {
       handleSelectMediaWithCache(
         item.id,
@@ -2551,6 +2501,7 @@ export default function Catalog({
     setActiveFilters(nextFilters);
     setCatalogState(persistedKey, { filters: nextFilters, currentPage: 1 });
     setCurrentPage(1);
+    persistDiscoverFilters(nextFilters);
     fetchData(1, nextFilters);
   };
 
@@ -3455,6 +3406,26 @@ export default function Catalog({
           onClose={() => setTagModalMedia(null)}
         />
       )}
+
+      <ProviderSearchModal
+        open={!!providerSearchItem}
+        initialTitle={providerSearchItem?.title || ""}
+        mediaType={providerSearchItem?.mediaType || type}
+        onClose={() => setProviderSearchItem(null)}
+        onSelectResult={(res) => {
+          const backText = providerSearchItem?.backText || "Back to Filters";
+          const mediaType = providerSearchItem?.mediaType || type;
+          handleSelectMediaWithCache(
+            res.id,
+            res.provider,
+            backText,
+            false,
+            undefined,
+            undefined,
+            mediaType,
+          );
+        }}
+      />
     </div>
   );
 }

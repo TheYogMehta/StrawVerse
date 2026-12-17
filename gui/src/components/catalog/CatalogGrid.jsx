@@ -221,6 +221,7 @@ export default function CatalogGrid({
                 alt={item.title}
                 className="media-img"
                 loading="lazy"
+                decoding="async"
                 draggable={false}
                 onError={(e) => {
                   e.target.onerror = null;
@@ -272,22 +273,24 @@ export default function CatalogGrid({
 
               {/* Indicator badges for downloaded, schedule, watched progress, or completed */}
               <div className="card-badges-container">
-                {item.Downloaded && item.Downloaded.length > 0 && (() => {
-                  const isSingleMovieCard =
-                    type === "Movies" &&
-                    (item.isSingleMovie === true ||
-                      (item.isSingleMovie !== false &&
-                        String(item.type || "").toLowerCase() === "movie" &&
-                        item.Downloaded.length === 1));
-                  return (
-                    <div className="indicator-badge">
-                      <Download size={12} className="u-style-16" />
-                      {isSingleMovieCard
-                        ? "Movie"
-                        : `${item.Downloaded.length} ${type === "Manga" ? "Chs" : "Eps"}`}
-                    </div>
-                  );
-                })()}
+                {item.Downloaded &&
+                  item.Downloaded.length > 0 &&
+                  (() => {
+                    const isSingleMovieCard =
+                      type === "Movies" &&
+                      (item.isSingleMovie === true ||
+                        (item.isSingleMovie !== false &&
+                          String(item.type || "").toLowerCase() === "movie" &&
+                          item.Downloaded.length === 1));
+                    return (
+                      <div className="indicator-badge">
+                        <Download size={12} className="u-style-16" />
+                        {isSingleMovieCard
+                          ? "Movie"
+                          : `${item.Downloaded.length} ${type === "Manga" ? "Chs" : "Eps"}`}
+                      </div>
+                    );
+                  })()}
 
                 {item.nextEpisodeIn && (
                   <div
@@ -454,7 +457,9 @@ export default function CatalogGrid({
             <button
               onClick={() => handlePageChange(currentPage + 1)}
               disabled={
-                !data.hasNextPage && currentPage >= (data.totalPages || 999)
+                data.totalPages > 0
+                  ? !data.hasNextPage && currentPage >= data.totalPages
+                  : !data.hasNextPage
               }
               className="btn-page"
               title="Next Page"

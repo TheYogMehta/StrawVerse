@@ -29,6 +29,8 @@ const tables = {
     image_url: "TEXT",
     last_updated: "DATE",
     MalID: "TEXT",
+    AnilistID: "TEXT",
+    MangaBakaID: "TEXT",
     CustomTag: "TEXT",
   },
   SkipTimes: {
@@ -50,6 +52,8 @@ const tables = {
     image_url: "TEXT",
     last_updated: "DATE",
     MalID: "TEXT",
+    AnilistID: "TEXT",
+    MangaBakaID: "TEXT",
     CustomTag: "TEXT",
   },
   Movies: {
@@ -89,6 +93,50 @@ const tables = {
     status: "TEXT",
     sortOrder: "INTEGER",
     updated_at: "TEXT",
+  },
+  AniListAnime: {
+    id: "TEXT UNIQUE",
+    malid: "INTEGER",
+    title: "TEXT",
+    image: "TEXT",
+    totalEpisodes: "INTEGER",
+    watched: "INTEGER",
+    status: "TEXT",
+    score: "REAL",
+    updated_at: "TEXT",
+  },
+  AniListManga: {
+    id: "TEXT UNIQUE",
+    malid: "INTEGER",
+    title: "TEXT",
+    image: "TEXT",
+    totalChapters: "INTEGER",
+    read: "INTEGER",
+    status: "TEXT",
+    score: "REAL",
+    updated_at: "TEXT",
+  },
+  MangaBakaList: {
+    id: "TEXT UNIQUE",
+    malid: "INTEGER",
+    title: "TEXT",
+    image: "TEXT",
+    totalChapters: "INTEGER",
+    read: "INTEGER",
+    status: "TEXT",
+    score: "REAL",
+    updated_at: "TEXT",
+  },
+  AdaptationMap: {
+    id: "TEXT PRIMARY KEY",
+    source_type: "TEXT NOT NULL",
+    source_id: "TEXT NOT NULL",
+    target_type: "TEXT NOT NULL",
+    target_malid: "TEXT",
+    target_anilist_id: "TEXT",
+    target_mangabaka_id: "TEXT",
+    target_title: "TEXT",
+    target_image: "TEXT",
   },
   Settings: {
     key: "TEXT PRIMARY KEY",
@@ -354,6 +402,30 @@ function migrateNumericColumns(dbInstance) {
       return "";
     }
   };
+
+  if (
+    checkCol("AdaptationMap", "source_type") &&
+    !checkCol("AdaptationMap", "id")
+  ) {
+    try {
+      dbInstance.exec(`DROP TABLE IF EXISTS AdaptationMap;`);
+    } catch (_) {}
+  }
+  try {
+    dbInstance.exec(`
+      CREATE TABLE IF NOT EXISTS AdaptationMap (
+        id TEXT PRIMARY KEY,
+        source_type TEXT NOT NULL,
+        source_id TEXT NOT NULL,
+        target_type TEXT NOT NULL,
+        target_malid TEXT,
+        target_anilist_id TEXT,
+        target_mangabaka_id TEXT,
+        target_title TEXT,
+        target_image TEXT
+      );
+    `);
+  } catch (_) {}
 
   if (checkCol("SkipTimes", "episode_number") === "REAL") {
     dbInstance.exec(`

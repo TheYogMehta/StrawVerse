@@ -16,6 +16,7 @@ import {
   Check,
   FolderOpen,
   RotateCcw,
+  X,
 } from "lucide-react";
 import { swalSuccess, swalError, swalConfirm } from "../../utils/swal";
 import { isMobileApp } from "../../utils/nativeBridge";
@@ -25,8 +26,11 @@ import {
   isReservedTag,
   MAL_STATUSES,
   getMalStatusLabel,
+  formatProviderLabel,
 } from "../../utils/common";
 import SettingsRow from "./SettingsRow";
+import CloudSyncCard from "./CloudSyncCard";
+import TrackerSyncCards from "./TrackerSyncCards";
 import Dropdown from "../common/Dropdown";
 import { useUIStore } from "../../state/uiStore";
 import "../css/SettingsView.css";
@@ -165,10 +169,14 @@ export default function SettingsView({
   const [imageCacheSizeLimit, setImageCacheSizeLimit] = useState(5);
   const [developerMode, setDeveloperMode] = useState(false);
   const [enableCast, setEnableCast] = useState(false);
+  const [enableDiscordRPC, setEnableDiscordRPC] = useState(false);
   const [downloadNotification, setDownloadNotification] = useState(true);
   const [animeDownloadLocation, setAnimeDownloadLocation] = useState("");
   const [mangaDownloadLocation, setMangaDownloadLocation] = useState("");
   const [moviesDownloadLocation, setMoviesDownloadLocation] = useState("");
+  const [animeLibraryPaths, setAnimeLibraryPaths] = useState([]);
+  const [mangaLibraryPaths, setMangaLibraryPaths] = useState([]);
+  const [moviesLibraryPaths, setMoviesLibraryPaths] = useState([]);
   const [mangaAutoScrollSpeed, setMangaAutoScrollSpeed] = useState(2);
   const [browsingFolder, setBrowsingFolder] = useState(false);
   const [animeNamingScheme, setAnimeNamingScheme] = useState("default");
@@ -333,6 +341,130 @@ export default function SettingsView({
       else setMangaDownloadLocation(customPath.trim());
     }
   };
+
+  const handleAddLibraryPath = async (type) => {
+    const isMovies = type === "Movies";
+    const isAnime = type === "Anime";
+    const setter = isMovies
+      ? setMoviesLibraryPaths
+      : isAnime
+        ? setAnimeLibraryPaths
+        : setMangaLibraryPaths;
+
+    let chosenPath = "";
+    if (window.sharedStateAPI?.selectDirectory && !isMobileApp()) {
+      setBrowsingFolder(true);
+      try {
+        const result = await window.sharedStateAPI.selectDirectory("");
+        if (!result?.success || !result.path) return;
+        chosenPath = result.path.trim();
+      } catch (err) {
+        swalError("Could Not Pick Folder", err.message);
+        return;
+      } finally {
+        setBrowsingFolder(false);
+      }
+    } else {
+      const { value: customPath } = await Swal.fire({
+        background: "var(--bg-secondary)",
+        color: "var(--text-main)",
+        title: `Add ${isMovies ? "Movies & Series" : type} Library Path`,
+        input: "text",
+        inputPlaceholder: "/path/to/master/library",
+        text: `Enter folder path to read ${isMovies ? "movies and series" : type.toLowerCase()} from:`,
+        showCancelButton: true,
+        confirmButtonText: "Add Path",
+        confirmButtonColor: "var(--primary-accent)",
+      });
+      if (!customPath || !customPath.trim()) return;
+      chosenPath = customPath.trim();
+    }
+
+    if (chosenPath) {
+      setter((prev) =>
+        prev.includes(chosenPath) ? prev : [...prev, chosenPath],
+      );
+    }
+  };
+
+  const handleRemoveLibraryPath = (type, index) => {
+    const setter =
+      type === "Movies"
+        ? setMoviesLibraryPaths
+        : type === "Anime"
+          ? setAnimeLibraryPaths
+          : setMangaLibraryPaths;
+    setter((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const renderLibraryPathsControl = (type, paths) => (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: 8,
+        width: "100%",
+        maxWidth: 460,
+      }}
+    >
+      {paths.length === 0 ? (
+        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+          Reading from Download Location (default)
+        </span>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {paths.map((p, idx) => (
+            <div
+              key={`${p}-${idx}`}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "6px 10px",
+                borderRadius: 8,
+                background: "rgba(255,255,255,0.04)",
+                border: "1px solid var(--border, rgba(255,255,255,0.1))",
+              }}
+            >
+              <FolderOpen size={14} style={{ flexShrink: 0, opacity: 0.7 }} />
+              <span
+                style={{
+                  flex: 1,
+                  fontSize: 12.5,
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+                title={p}
+              >
+                {p}
+              </span>
+              <button
+                type="button"
+                className="tag-delete-btn"
+                onClick={() => handleRemoveLibraryPath(type, idx)}
+                title="Remove library path"
+                aria-label="Remove library path"
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      <div>
+        <button
+          type="button"
+          className="settings-market-btn download-location-btn"
+          onClick={() => handleAddLibraryPath(type)}
+          disabled={browsingFolder}
+        >
+          <Plus size={14} />
+          {browsingFolder ? "Browsing..." : "Add Library Path"}
+        </button>
+      </div>
+    </div>
+  );
 
   useEffect(() => {
     if (!window.sharedStateAPI || !window.sharedStateAPI.on) return;
@@ -560,9 +692,7 @@ export default function SettingsView({
       const res = await fetch("/api/system/ffmpeg/recheck", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          pathToCheck ? { customPath: pathToCheck } : {},
-        ),
+        body: JSON.stringify(pathToCheck ? { customPath: pathToCheck } : {}),
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
@@ -589,7 +719,10 @@ export default function SettingsView({
     const ok = await handleRecheckFfmpeg(trimmed);
     if (ok) {
       setFfmpegCustomPath(trimmed);
-      swalSuccess("FFmpeg Verified", "Custom FFmpeg binary path verified and saved.");
+      swalSuccess(
+        "FFmpeg Verified",
+        "Custom FFmpeg binary path verified and saved.",
+      );
     }
   };
 
@@ -725,6 +858,76 @@ export default function SettingsView({
   const [creatingTag, setCreatingTag] = useState(false);
   const [draggedTagIndex, setDraggedTagIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
+  const [folderSources, setFolderSources] = useState([]);
+
+  const fetchFolderSources = async () => {
+    try {
+      const res = await fetch("/api/library/folder-sources");
+      if (res.ok) {
+        const data = await res.json();
+        setFolderSources(Array.isArray(data.sources) ? data.sources : []);
+      }
+    } catch (_) {}
+  };
+
+  const handleAddTagFolder = async (tagName) => {
+    let chosenPath = "";
+    if (window.sharedStateAPI?.selectDirectory && !isMobileApp()) {
+      try {
+        const result = await window.sharedStateAPI.selectDirectory("");
+        if (!result?.success || !result.path) return;
+        chosenPath = result.path;
+      } catch (e) {
+        swalError("Browse Failed", e.message);
+        return;
+      }
+    } else {
+      const { value } = await Swal.fire({
+        title: `Add Folder for "${tagName}"`,
+        input: "text",
+        inputPlaceholder: "/path/to/media/folder",
+        showCancelButton: true,
+        confirmButtonText: "Add Folder",
+      });
+      if (!value || !value.trim()) return;
+      chosenPath = value.trim();
+    }
+
+    try {
+      const res = await fetch("/api/library/folder-sources", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          path: chosenPath.trim(),
+          mediaType: tagType,
+          tag: tagName,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to add folder");
+      setFolderSources(Array.isArray(data.sources) ? data.sources : []);
+      swalSuccess(
+        "Folder Added",
+        `Items in this folder will appear under "${tagName}".`,
+      );
+    } catch (e) {
+      swalError("Add Folder Failed", e.message);
+    }
+  };
+
+  const handleRemoveTagFolder = async (sourceId) => {
+    try {
+      const res = await fetch(
+        `/api/library/folder-sources/${encodeURIComponent(sourceId)}`,
+        { method: "DELETE" },
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to remove folder");
+      setFolderSources(Array.isArray(data.sources) ? data.sources : []);
+    } catch (e) {
+      swalError("Remove Failed", e.message);
+    }
+  };
 
   const fetchTags = async (type = tagType) => {
     setTagsLoading(true);
@@ -748,6 +951,7 @@ export default function SettingsView({
   useEffect(() => {
     if (activeTab === "tags") {
       fetchTags(tagType);
+      fetchFolderSources();
     }
   }, [activeTab, tagType]);
 
@@ -954,12 +1158,22 @@ export default function SettingsView({
         setImageCacheSizeLimit(s.imageCacheSizeLimit || 5);
         setDeveloperMode(s.developerMode);
         setEnableCast(Boolean(s.enableCast));
+        setEnableDiscordRPC(Boolean(s.enableDiscordRPC));
         setDownloadNotification(
           s.downloadNotification !== undefined ? s.downloadNotification : true,
         );
         setAnimeDownloadLocation(s.CustomDownloadLocationAnime || "");
         setMangaDownloadLocation(s.CustomDownloadLocationManga || "");
         setMoviesDownloadLocation(s.CustomDownloadLocationMovies || "");
+        setAnimeLibraryPaths(
+          Array.isArray(s.LibraryPathsAnime) ? s.LibraryPathsAnime : [],
+        );
+        setMangaLibraryPaths(
+          Array.isArray(s.LibraryPathsManga) ? s.LibraryPathsManga : [],
+        );
+        setMoviesLibraryPaths(
+          Array.isArray(s.LibraryPathsMovies) ? s.LibraryPathsMovies : [],
+        );
         setMangaAutoScrollSpeed(
           s.mangaAutoScrollSpeed !== undefined
             ? parseInt(s.mangaAutoScrollSpeed, 10) || 2
@@ -1226,6 +1440,8 @@ export default function SettingsView({
       dirty.developerMode = developerMode;
     if (enableCast !== Boolean(settings.enableCast))
       dirty.enableCast = enableCast;
+    if (enableDiscordRPC !== Boolean(settings.enableDiscordRPC))
+      dirty.enableDiscordRPC = enableDiscordRPC;
     if (
       downloadNotification !==
       (settings.downloadNotification !== undefined
@@ -1233,6 +1449,8 @@ export default function SettingsView({
         : true)
     )
       dirty.downloadNotification = downloadNotification;
+    const arraysEqual = (a = [], b = []) =>
+      a.length === b.length && a.every((v, i) => v === b[i]);
     if (animeDownloadLocation !== (settings.CustomDownloadLocationAnime || ""))
       dirty.CustomDownloadLocationAnime = animeDownloadLocation;
     if (mangaDownloadLocation !== (settings.CustomDownloadLocationManga || ""))
@@ -1241,6 +1459,12 @@ export default function SettingsView({
       moviesDownloadLocation !== (settings.CustomDownloadLocationMovies || "")
     )
       dirty.CustomDownloadLocationMovies = moviesDownloadLocation;
+    if (!arraysEqual(animeLibraryPaths, settings.LibraryPathsAnime || []))
+      dirty.LibraryPathsAnime = animeLibraryPaths;
+    if (!arraysEqual(mangaLibraryPaths, settings.LibraryPathsManga || []))
+      dirty.LibraryPathsManga = mangaLibraryPaths;
+    if (!arraysEqual(moviesLibraryPaths, settings.LibraryPathsMovies || []))
+      dirty.LibraryPathsMovies = moviesLibraryPaths;
     if (mangaAutoScrollSpeed !== (settings.mangaAutoScrollSpeed || 2))
       dirty.mangaAutoScrollSpeed = mangaAutoScrollSpeed;
     if (animeNamingScheme !== (settings.animeNamingScheme || "default"))
@@ -1416,6 +1640,7 @@ export default function SettingsView({
           : "") ||
       developerMode !== settings.developerMode ||
       enableCast !== Boolean(settings.enableCast) ||
+      enableDiscordRPC !== Boolean(settings.enableDiscordRPC) ||
       downloadNotification !==
         (settings.downloadNotification !== undefined
           ? settings.downloadNotification
@@ -1424,6 +1649,12 @@ export default function SettingsView({
       mangaDownloadLocation !== (settings.CustomDownloadLocationManga || "") ||
       moviesDownloadLocation !==
         (settings.CustomDownloadLocationMovies || "") ||
+      JSON.stringify(animeLibraryPaths) !==
+        JSON.stringify(settings.LibraryPathsAnime || []) ||
+      JSON.stringify(mangaLibraryPaths) !==
+        JSON.stringify(settings.LibraryPathsManga || []) ||
+      JSON.stringify(moviesLibraryPaths) !==
+        JSON.stringify(settings.LibraryPathsMovies || []) ||
       mangaAutoScrollSpeed !== (settings.mangaAutoScrollSpeed || 2) ||
       animeNamingScheme !== (settings.animeNamingScheme || "default") ||
       mangaNamingScheme !== (settings.mangaNamingScheme || "default") ||
@@ -1467,7 +1698,9 @@ export default function SettingsView({
   }, [
     animeProvider,
     quality,
+    minDownloadSpeed,
     mangaProvider,
+    moviesProvider,
     autoLoadNextChapter,
     pagination,
     malStatus,
@@ -1481,14 +1714,24 @@ export default function SettingsView({
     subBorderSize,
     subBgColor,
     playerSpeed,
+    downloadContainer,
+    remuxConcurrency,
+    castHwEncoder,
+    ffmpegCustomPath,
     developerMode,
     enableCast,
+    enableDiscordRPC,
     downloadNotification,
     animeDownloadLocation,
     mangaDownloadLocation,
+    moviesDownloadLocation,
+    animeLibraryPaths,
+    mangaLibraryPaths,
+    moviesLibraryPaths,
     mangaAutoScrollSpeed,
     animeNamingScheme,
     mangaNamingScheme,
+    moviesNamingScheme,
     jellyfinCompatibility,
     externalLogEnabled,
     maxLogFiles,
@@ -1731,6 +1974,22 @@ export default function SettingsView({
                     minWidth={200}
                   />
                 </SettingsRow>
+                {!isMobileApp() && (
+                  <SettingsRow
+                    label="Discord Rich Presence"
+                    desc="Show your current StrawVerse watching/reading activity on Discord."
+                  >
+                    <Dropdown
+                      value={String(enableDiscordRPC)}
+                      onChange={(val) => setEnableDiscordRPC(val === "true")}
+                      options={[
+                        { value: "true", label: "Enabled" },
+                        { value: "false", label: "Disabled" },
+                      ]}
+                      minWidth={200}
+                    />
+                  </SettingsRow>
+                )}
                 <SettingsRow
                   label="Pagination Controls"
                   desc="Toggle between numbered pages or infinite scroll loading."
@@ -1746,121 +2005,14 @@ export default function SettingsView({
                   />
                 </SettingsRow>
               </div>
-              {/* MyAnimeList Connection */}
-              <div className="settings-section glass-panel">
-                <h2 className="settings-section-title">
-                  MyAnimeList Integration
-                </h2>
-
-                {malLoggedIn ? (
-                  <>
-                    <div className="settings-row-item">
-                      <div className="settings-row-info">
-                        <div className="settings-row-label">
-                          Connection Status
-                        </div>
-                        <div className="settings-row-hint">
-                          Syncs watch/read status automatically to your MAL
-                          profile.
-                        </div>
-                      </div>
-                      <div className="settings-row-control">
-                        <div className="u-style-78">
-                          <CheckCircle size={18} />
-                          <span>Connected</span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="settings-row-item">
-                      <div className="settings-row-info">
-                        <div className="settings-row-label">
-                          Auto-update Status
-                        </div>
-                        <div className="settings-row-hint">
-                          Default status applied to media when starting or
-                          completing.
-                        </div>
-                      </div>
-                      <div className="settings-row-control">
-                        <Dropdown
-                          value={malStatus}
-                          onChange={setMalStatus}
-                          options={MAL_STATUSES.Anime.map((s) => ({
-                            value: s,
-                            label: getMalStatusLabel(s),
-                          }))}
-                          minWidth={200}
-                        />
-                      </div>
-                    </div>
-                    <div className="settings-row-item">
-                      <div className="settings-row-info">
-                        <div className="settings-row-label">
-                          Account Options
-                        </div>
-                        <div className="settings-row-hint">
-                          Disconnect and remove MyAnimeList credentials from
-                          StrawVerse.
-                        </div>
-                      </div>
-                      <div className="settings-row-control">
-                        <button
-                          type="button"
-                          onClick={handleMalLogout}
-                          className="settings-logout-btn u-style-11"
-                        >
-                          <LogOut size={16} />
-                          <span>Disconnect Account</span>
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <div className="settings-row-item">
-                    <div className="settings-row-info">
-                      <div className="settings-row-label">
-                        MyAnimeList Progress Sync
-                      </div>
-                      <div className="settings-row-hint">
-                        Connect your account to synchronize your watch and read
-                        progress automatically.
-                      </div>
-                    </div>
-                    <div className="settings-row-control">
-                      {url ? (
-                        <a
-                          href={url}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            if (
-                              window.Capacitor &&
-                              window.Capacitor.Plugins &&
-                              window.Capacitor.Plugins.CloudflareBypass
-                            ) {
-                              window.Capacitor.Plugins.CloudflareBypass.openSystemBrowser(
-                                { url },
-                              ).catch(() => {
-                                window.open(url, "_blank");
-                              });
-                            } else {
-                              window.open(url, "_blank");
-                            }
-                          }}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="settings-connect-link u-style-81"
-                        >
-                          <LinkIcon size={16} />
-                          <span>Authenticate Account</span>
-                        </a>
-                      ) : (
-                        <span className="u-style-82">OAuth URL Error</span>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
+              {/* Unified Tracker Integrations (MAL, AniList, MangaBaka) */}
+              <TrackerSyncCards
+                malLoggedIn={malLoggedIn}
+                malAuthUrl={url}
+                onMalLogout={handleMalLogout}
+              />
+              {/* Instant Cross-Device Cloud Sync */}
+              <CloudSyncCard />
               {/* Catalog Layout & Appearance */}
               <div className="settings-section glass-panel">
                 <h2 className="settings-section-title">
@@ -2370,7 +2522,10 @@ export default function SettingsView({
                         { value: "", label: "None selected" },
                         ...(settings?.providers?.Anime || []).map((name) => ({
                           value: name,
-                          label: name,
+                          label: formatProviderLabel(
+                            name,
+                            settings?.providers?.Anime,
+                          ),
                           icon: getProviderIcon(name, "Anime"),
                         })),
                       ]}
@@ -2456,6 +2611,13 @@ export default function SettingsView({
                       </button>
                     )}
                   </div>
+                </SettingsRow>
+
+                <SettingsRow
+                  label="Anime Library Paths"
+                  desc="Folders StrawVerse reads your Anime library from. Leave empty to read from your Anime Download Location. Add one or more paths to keep a master library separate from where new downloads are saved."
+                >
+                  {renderLibraryPathsControl("Anime", animeLibraryPaths)}
                 </SettingsRow>
 
                 <SettingsRow
@@ -2564,7 +2726,10 @@ export default function SettingsView({
                         { value: "", label: "None selected" },
                         ...(settings?.providers?.Manga || []).map((name) => ({
                           value: name,
-                          label: name,
+                          label: formatProviderLabel(
+                            name,
+                            settings?.providers?.Manga,
+                          ),
                           icon: getProviderIcon(name, "Manga"),
                         })),
                       ]}
@@ -2739,6 +2904,13 @@ export default function SettingsView({
                 </SettingsRow>
 
                 <SettingsRow
+                  label="Manga Library Paths"
+                  desc="Folders StrawVerse reads your Manga library from. Leave empty to read from your Manga Download Location. Add one or more paths to keep a master library separate from where new downloads are saved."
+                >
+                  {renderLibraryPathsControl("Manga", mangaLibraryPaths)}
+                </SettingsRow>
+
+                <SettingsRow
                   label="Manga Download Naming"
                   desc="Naming format for downloaded manga chapter archives (.cbz files)."
                 >
@@ -2788,7 +2960,10 @@ export default function SettingsView({
                         { value: "", label: "None selected" },
                         ...(settings?.providers?.Movies || []).map((name) => ({
                           value: name,
-                          label: name,
+                          label: formatProviderLabel(
+                            name,
+                            settings?.providers?.Movies,
+                          ),
                           icon: getProviderIcon(name, "Movies"),
                         })),
                       ]}
@@ -2848,6 +3023,13 @@ export default function SettingsView({
                 </SettingsRow>
 
                 <SettingsRow
+                  label="Movies & Series Library Paths"
+                  desc="Folders StrawVerse reads your Movies & Series library from. Leave empty to read from your Movies & Series Download Location. Add one or more paths to keep a master library separate from where new downloads are saved."
+                >
+                  {renderLibraryPathsControl("Movies", moviesLibraryPaths)}
+                </SettingsRow>
+
+                <SettingsRow
                   label="Video Download Naming Scheme"
                   desc="Naming scheme for downloaded movie and series video files. Single movies are saved as Title.mp4 (or Title (Year) with Plex/Jellyfin)."
                 >
@@ -2861,7 +3043,8 @@ export default function SettingsView({
                       },
                       {
                         value: "title_s01e01",
-                        label: "Plex / Jellyfin (Title.mp4 / Title - S01E01.mp4)",
+                        label:
+                          "Plex / Jellyfin (Title.mp4 / Title - S01E01.mp4)",
                       },
                       {
                         value: "title_ep",
@@ -3489,7 +3672,10 @@ export default function SettingsView({
                         marginBottom: "16px",
                       }}
                     >
-                      <h2 className="settings-section-title" style={{ margin: 0 }}>
+                      <h2
+                        className="settings-section-title"
+                        style={{ margin: 0 }}
+                      >
                         Video Engine &amp; FFmpeg
                       </h2>
                       <button
@@ -3504,7 +3690,9 @@ export default function SettingsView({
                         ) : (
                           <RefreshCw size={14} />
                         )}
-                        <span>{ffmpegDiagLoading ? "Checking..." : "Recheck"}</span>
+                        <span>
+                          {ffmpegDiagLoading ? "Checking..." : "Recheck"}
+                        </span>
                       </button>
                     </div>
 
@@ -3514,7 +3702,8 @@ export default function SettingsView({
                         ffmpegDiagnostics
                           ? ffmpegDiagnostics.available
                             ? `FFmpeg ${ffmpegDiagnostics.version || "detected"} (${ffmpegDiagnostics.source}) · Active Cast Encoder: ${ffmpegDiagnostics.encoders?.active || "software"} · Path: ${ffmpegDiagnostics.path || "auto"}`
-                            : ffmpegDiagnostics.error || "FFmpeg binary unavailable"
+                            : ffmpegDiagnostics.error ||
+                              "FFmpeg binary unavailable"
                           : ffmpegDiagLoading
                             ? "Probing FFmpeg binary and hardware encoders..."
                             : "Diagnostics unavailable"
@@ -3529,7 +3718,9 @@ export default function SettingsView({
                           background: ffmpegDiagnostics?.available
                             ? "rgba(34, 197, 94, 0.16)"
                             : "rgba(239, 68, 68, 0.16)",
-                          color: ffmpegDiagnostics?.available ? "#4ade80" : "#f87171",
+                          color: ffmpegDiagnostics?.available
+                            ? "#4ade80"
+                            : "#f87171",
                         }}
                       >
                         {ffmpegDiagnostics?.available
@@ -3547,7 +3738,10 @@ export default function SettingsView({
                         onChange={setDownloadContainer}
                         options={[
                           { value: "mp4", label: "MP4 (.mp4) — Default" },
-                          { value: "mkv", label: "Matroska (.mkv) — Native Subs" },
+                          {
+                            value: "mkv",
+                            label: "Matroska (.mkv) — Native Subs",
+                          },
                         ]}
                         minWidth={220}
                       />
@@ -3650,7 +3844,9 @@ export default function SettingsView({
                             )}
                           </div>
                           {ffmpegDiagError && (
-                            <span style={{ color: "#f87171", fontSize: "12px" }}>
+                            <span
+                              style={{ color: "#f87171", fontSize: "12px" }}
+                            >
                               {ffmpegDiagError}
                             </span>
                           )}
@@ -3675,19 +3871,34 @@ export default function SettingsView({
                   <div className="settings-stats-grid">
                     <div className="settings-stat-card glass-panel">
                       <span className="settings-stat-card-title">
-                        Total Watch Time
+                        Anime Watch Time
                       </span>
                       <h3 className="settings-stat-card-val">
-                        {stats?.watchHours || 0}{" "}
+                        {stats?.animeWatchHours ?? stats?.watchHours ?? 0}{" "}
                         <span className="settings-stat-unit">hrs</span>
                       </h3>
                       <p className="settings-stat-card-sub">
-                        {stats?.completedEpisodes || 0} episodes / movies
-                        watched ({stats?.distinctAnime || 0} Anime
-                        {stats?.distinctMovies
-                          ? `, ${stats.distinctMovies} Movies & Series`
-                          : ""}
-                        )
+                        {stats?.completedAnimeEpisodes ??
+                          stats?.completedEpisodes ??
+                          0}{" "}
+                        episodes watched ({stats?.distinctAnime || 0} Anime)
+                      </p>
+                    </div>
+                    <div className="settings-stat-card glass-panel">
+                      <span className="settings-stat-card-title">
+                        Movies & Series Watch Time
+                      </span>
+                      <h3 className="settings-stat-card-val">
+                        {stats?.movieWatchHours ?? 0}{" "}
+                        <span className="settings-stat-unit">hrs</span>
+                      </h3>
+                      <p className="settings-stat-card-sub">
+                        {stats?.completedMovieEpisodes ?? 0} episodes / movies
+                        watched (
+                        {stats?.distinctMoviesWatched ??
+                          stats?.distinctMovies ??
+                          0}{" "}
+                        Movies & Series)
                       </p>
                     </div>
                     <div className="settings-stat-card glass-panel">
@@ -3952,6 +4163,12 @@ export default function SettingsView({
                     const isHidden =
                       typeof tagObj === "object" ? !!tagObj.hidden : false;
                     const isReserved = isReservedTag(tagName, tagType);
+                    const tagFolders = folderSources.filter(
+                      (s) =>
+                        s.mediaType === tagType &&
+                        String(s.tag || "").toLowerCase() ===
+                          tagName.toLowerCase(),
+                    );
 
                     return (
                       <div
@@ -3966,8 +4183,12 @@ export default function SettingsView({
                         } ${dragOverIndex === index ? "drag-over" : ""} ${
                           isHidden ? "tag-hidden-card" : ""
                         }`}
+                        style={{ flexWrap: "wrap", rowGap: "8px" }}
                       >
-                        <div className="tag-item-left">
+                        <div
+                          className="tag-item-left"
+                          style={{ flexWrap: "wrap" }}
+                        >
                           <span
                             className="tag-drag-handle"
                             title="Drag to reorder"
@@ -3987,9 +4208,77 @@ export default function SettingsView({
                               Hidden
                             </span>
                           )}
+                          {tagFolders.map((src) => (
+                            <span
+                              key={src.id}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "6px",
+                                padding: "2px 8px",
+                                borderRadius: "6px",
+                                fontSize: "0.75rem",
+                                background: "rgba(255,255,255,0.06)",
+                                border: "1px solid rgba(255,255,255,0.12)",
+                                color: "var(--text-muted)",
+                                maxWidth: "360px",
+                              }}
+                              title={src.path}
+                            >
+                              <FolderOpen size={12} style={{ flexShrink: 0 }} />
+                              <span
+                                style={{
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                }}
+                              >
+                                {src.path}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleRemoveTagFolder(src.id);
+                                }}
+                                style={{
+                                  background: "none",
+                                  border: "none",
+                                  color: "inherit",
+                                  cursor: "pointer",
+                                  padding: 0,
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                }}
+                                title="Remove folder"
+                              >
+                                <X size={12} />
+                              </button>
+                            </span>
+                          ))}
                         </div>
 
                         <div className="tag-item-actions">
+                          {!isReserved && (
+                            <button
+                              type="button"
+                              onClick={() => handleAddTagFolder(tagName)}
+                              className="tag-action-btn"
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "5px",
+                                width: "auto",
+                                padding: "0 10px",
+                                fontSize: "0.76rem",
+                                fontWeight: 600,
+                              }}
+                              title={`Add local folder to "${tagName}"`}
+                            >
+                              <FolderOpen size={14} />
+                              <span>+ Folder</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() =>
