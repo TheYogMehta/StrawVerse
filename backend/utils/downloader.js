@@ -2499,10 +2499,12 @@ async function download(args) {
     if (err.message === "Queue Paused") {
       throw err;
     }
-    const isSlow =
+    const preserveTemp =
       err?.isSlowMirror ||
-      (err?.message && err.message.includes("SLOW_MIRROR_FAILOVER"));
-    await obj.CleanEverything(!isSlow);
+      (err?.message &&
+        (err.message.includes("SLOW_MIRROR_FAILOVER") ||
+          err.message.includes("SCRAPER_TEMPORARY_ERROR")));
+    await obj.CleanEverything(!preserveTemp);
     if (err.message === "Episode Cancelled") {
       throw err;
     }

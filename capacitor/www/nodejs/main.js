@@ -737,6 +737,16 @@ async function boot() {
     );
   };
 
+  const isAllowedOrigin = (origin) => {
+    if (!origin) return true;
+    return (
+      origin === "http://localhost" ||
+      origin === "http://127.0.0.1" ||
+      origin === `http://localhost:${PORT}` ||
+      origin === `http://127.0.0.1:${PORT}`
+    );
+  };
+
   appExpress.use((req, res, next) => {
     const remoteIp = req.socket?.remoteAddress || req.ip;
     if (!isCastMediaPath(req.path)) {
@@ -748,17 +758,7 @@ async function boot() {
       }
       if (!isOAuthCallbackPath(req.path)) {
         const origin = req.headers.origin;
-        if (
-          origin &&
-          origin !== "http://localhost" &&
-          origin !== "http://127.0.0.1"
-        ) {
-          return res.status(403).json({
-            error:
-              "Access denied. StrawVerse is only accessible from the native app.",
-          });
-        }
-        if (req.path === "/" || req.path === "/index.html") {
+        if (!isAllowedOrigin(origin)) {
           return res.status(403).json({
             error:
               "Access denied. StrawVerse is only accessible from the native app.",
@@ -768,7 +768,7 @@ async function boot() {
     }
 
     const origin = req.headers.origin;
-    if (origin === "http://localhost" || origin === "http://127.0.0.1") {
+    if (origin && isAllowedOrigin(origin)) {
       res.header("Access-Control-Allow-Origin", origin);
     }
     res.header(

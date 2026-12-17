@@ -168,7 +168,7 @@ async function getDomainConcurrency(domain, defaultInitial = 4) {
 
 function setDomainErrorCap(domain, failedAtConcurrency) {
   if (!domain) return;
-  const cap = Math.max(2, failedAtConcurrency - 1);
+  const cap = Math.max(2, Math.floor(failedAtConcurrency / 2));
   const shouldLog = !domainMaxCap[domain] || cap < domainMaxCap[domain];
   if (!domainMaxCap[domain] || cap < domainMaxCap[domain]) {
     domainMaxCap[domain] = cap;

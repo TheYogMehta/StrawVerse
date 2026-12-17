@@ -929,8 +929,12 @@ async function searchLocalMetadata({
     // 3. Relaxed apostrophe-insensitive / token match if exact substring found nothing
     if (rows.length === 0 && !isNumeric) {
       const stripped = lower.replace(/['’`]/g, "");
+      // Avoid \p{L}/\p{N} Unicode property escapes: nodejs-mobile builds without ICU
       const tokens = stripped
-        .replace(/[^\p{L}\p{N}\s]/gu, " ")
+        .replace(
+          /[\x00-\x1F\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7F\u2000-\u206F\u2600-\u27BF\u2E00-\u2E7F\u3000-\u303F\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF65]/g,
+          " ",
+        )
         .split(/\s+/)
         .filter((w) => w.length >= 2)
         .slice(0, 6);
