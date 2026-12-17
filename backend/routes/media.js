@@ -1,6 +1,7 @@
 const express = require("express");
 const fs = require("fs");
 const path = require("path");
+const axios = require("axios");
 const JSZip = require("jszip");
 const { logger } = require("../utils/AppLogger");
 const {
@@ -52,11 +53,22 @@ const {
   getUserDataPath,
   getEpisodeNumberFromFilename,
   getChapterNumberFromFilename,
+  isVideoFile,
   isMangaFile,
+  SEASON_FOLDER_RE,
   rankMovieCandidates,
   detectIsSingleMovie,
 } = require("../utils/constants");
-const { getDownloadsFolder } = require("../utils/DirectoryMaker");
+const {
+  extractItemYear,
+  filterMovieResults,
+  sortMovieResults,
+} = require("../utils/movieFilter");
+const {
+  getDownloadsFolder,
+  getEffectiveLibraryPaths,
+} = require("../utils/DirectoryMaker");
+const { getMediaEnrichment } = require("../utils/mediaEnrichment");
 
 const router = express.Router();
 
@@ -710,7 +722,8 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
     return results;
   }
   const isAnime = AnimeManga === "Anime";
-  const mediaTable = isAnime ? "Anime" : "Manga";
+  const isMovies = AnimeManga === "Movies";
+  const mediaTable = isAnime ? "Anime" : isMovies ? "Movies" : "Manga";
 
   try {
     const config = await settingfetch();
@@ -790,15 +803,18 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
           );
           params.push(...titleArr);
         }
-        if (malArr.length > 0) {
+        if (!isMovies && malArr.length > 0) {
           conditions.push(`MalID IN (${malArr.map(() => "?").join(",")})`);
           params.push(...malArr);
         }
 
         if (conditions.length > 0) {
+          const selectCols = isMovies
+            ? "id, title, folder_name"
+            : "id, title, MalID, folder_name";
           const rows = await global.db
             .prepare(
-              `SELECT id, title, MalID, folder_name FROM ${mediaTable} WHERE ${conditions.join(" OR ")}`,
+              `SELECT ${selectCols} FROM ${mediaTable} WHERE ${conditions.join(" OR ")}`,
             )
             .all(...params);
           for (const r of rows) {
@@ -931,7 +947,7 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
 
       if (allDownloaded.length > 0) {
         item.Downloaded = allDownloaded;
-        if (isAnime) {
+        if (isAnime || isMovies) {
           item.DownloadedEpisodes = allDownloaded;
         } else {
           item.DownloadedChapters = allDownloaded;
@@ -2770,6 +2786,7 @@ router.post(
           let resolvedId = null;
           let resolvedProvider = null;
           let resolvedMalId = null;
+          let fallbackTitle = null;
 
           if (global.db && id) {
             try {
@@ -2781,7 +2798,6 @@ router.post(
               }
             } catch (_) {}
 
-            let fallbackTitle = null;
             if (!resolvedMalId) {
               try {
                 let localRow = await global.db
@@ -2927,8 +2943,7 @@ router.post(
             const activeProvName =
               setting?.Moviesprovider ||
               (await reconcileActiveProvider("Movies"));
-            resolvedId = id;
-            resolvedProvider = activeProvName || "provider";
+            const resolvedProvider = activeProvName || "provider";
             LocalMalProvider = resolvedProvider;
             provider = resolvedProvider;
             data.id = String(id);
@@ -5840,6 +5855,7 @@ async function linkMediaItem({ oldId, malId, type, title, image }) {
     }
   }
   if (!selectedProvider) {
+    const setting = (await settingfetch()) || {};
     selectedProvider =
       itemType === "Anime"
         ? setting?.Animeprovider ||

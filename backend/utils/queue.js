@@ -1,7 +1,14 @@
 // libs
 const path = require("path");
 const axios = require("axios");
-const { getKeyValue, setKeyValue, queryAll, run, batchRun } = require("./db");
+const {
+  getKeyValue,
+  setKeyValue,
+  queryOne,
+  queryAll,
+  run,
+  batchRun,
+} = require("./db");
 const { logger } = require("./AppLogger");
 const { download } = require("./downloader");
 const {

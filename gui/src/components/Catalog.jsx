@@ -735,7 +735,15 @@ export default function Catalog({
               setCatalogSource("mal");
               setCatalogState(persistedKey, { source: "mal" });
             }
-          } else if (catalogSource && catalogSource.startsWith("unique:")) {
+          } else if (
+            catalogSource &&
+            (catalogSource.startsWith("unique:") ||
+              catalogSource.startsWith("mapped:") ||
+              catalogSource.startsWith("ext:"))
+          ) {
+            const targetName = catalogSource.split(":")[1];
+            const isMapped = catalogSource.startsWith("mapped:");
+            const isExt = catalogSource.startsWith("ext:");
             const match = res.providers.find(
               (p) =>
                 p.media_type === type &&
@@ -1764,7 +1772,7 @@ export default function Catalog({
           ) {
             const clampedPage = resData.totalPages;
             setCurrentPage(clampedPage);
-            fetchData(clampedPage, currentFilters, query, null);
+            fetchData(clampedPage, currentFilters, activeSearch || null, null);
             return;
           }
           setFetchedPages({ [page]: sortedResults });

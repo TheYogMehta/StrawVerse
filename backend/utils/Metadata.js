@@ -7,6 +7,7 @@ const {
   tables,
   queryAll,
   queryOne,
+  getKeyValue,
   run,
   batchRun,
   mappingQueryAll,

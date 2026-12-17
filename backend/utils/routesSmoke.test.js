@@ -31,4 +31,14 @@ test("backend routes load cleanly without syntax or module errors", (t) => {
       layer.handle.stack.some((sub) => sub.route?.path === "/api/info/items"),
   );
   assert.strictEqual(hasInfoItemsRoute, true);
+
+  const hasEnrichmentRoute = router.stack.some(
+    (layer) =>
+      layer.name === "router" &&
+      Array.isArray(layer.handle?.stack) &&
+      layer.handle.stack.some(
+        (sub) => sub.route?.path === "/api/media/enrichment",
+      ),
+  );
+  assert.strictEqual(hasEnrichmentRoute, true);
 });
