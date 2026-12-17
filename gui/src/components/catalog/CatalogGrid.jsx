@@ -37,6 +37,29 @@ const getProxiedImageUrl = (url, item) => {
   return `/api/image?${query}`;
 };
 
+const getCardReleaseYear = (item) => {
+  if (!item || typeof item !== "object") return null;
+  const candidates = [
+    item.releaseYear,
+    item.year,
+    item.released,
+    item.releaseDate,
+    item.release_date,
+    item.first_air_date,
+    item.aired,
+  ];
+  for (const val of candidates) {
+    if (val === null || val === undefined) continue;
+    const match = String(val).match(/\b(19\d{2}|20\d{2})\b/);
+    if (match) return match[1];
+  }
+  if (typeof item.title === "string") {
+    const titleMatch = item.title.match(/\(\s*(19\d{2}|20\d{2})\s*\)\s*$/);
+    if (titleMatch) return titleMatch[1];
+  }
+  return null;
+};
+
 export default function CatalogGrid({
   loading,
   data,
@@ -337,6 +360,25 @@ export default function CatalogGrid({
                   return null;
                 })()}
               </div>
+
+              {(() => {
+                const isMovieOrSeries =
+                  type === "Movies" ||
+                  (typeof item.id === "string" &&
+                    (item.id.startsWith("movie:") || item.id.startsWith("tv:")));
+                const releaseYear = isMovieOrSeries
+                  ? getCardReleaseYear(item)
+                  : null;
+                if (!releaseYear) return null;
+                return (
+                  <div
+                    className="indicator-badge release-year-badge"
+                    title={`Released ${releaseYear}`}
+                  >
+                    {releaseYear}
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="card-info">

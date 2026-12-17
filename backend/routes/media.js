@@ -48,6 +48,11 @@ const {
   rankMovieCandidates,
   detectIsSingleMovie,
 } = require("../utils/constants");
+const {
+  extractItemYear,
+  filterMovieResults,
+  sortMovieResults,
+} = require("../utils/movieFilter");
 const { getDownloadsFolder } = require("../utils/DirectoryMaker");
 const { getMediaEnrichment } = require("../utils/mediaEnrichment");
 
@@ -1580,6 +1585,33 @@ router.get("/api/providers/metadata", async (_, res) => {
       }
     }
 
+    // 4. Include installed Movies extensions
+    for (const [key, p] of Object.entries(global.Movies_providers || {})) {
+      if (!p?.name) continue;
+      const cleanName = String(p.name)
+        .toLowerCase()
+        .split("/")
+        .pop()
+        .replace(/^@/, "");
+      const mapKey = `Movies:${cleanName}`;
+      const canonicalKey = p.uniqueId || p.name || key;
+      const existing = providerMap.get(mapKey);
+      if (existing && key !== canonicalKey) {
+        continue;
+      }
+      const displayName =
+        p.displayName ||
+        p.display_name ||
+        cleanName.charAt(0).toUpperCase() + cleanName.slice(1);
+      providerMap.set(mapKey, {
+        table_name: key,
+        media_type: "Movies",
+        primary_key_field: "id",
+        display_name: displayName,
+        last_fetched: null,
+      });
+    }
+
     const providers = Array.from(providerMap.values()).sort((a, b) =>
       a.display_name.localeCompare(b.display_name),
     );
@@ -1800,6 +1832,15 @@ router.post(
               }
             }
             data = { ...data, site: siteName };
+            const extFilters =
+              pObj?.provider?.availableFilters || pObj?.provider?.filters;
+            if (
+              extFilters &&
+              typeof extFilters === "object" &&
+              !Array.isArray(extFilters)
+            ) {
+              data.availableFilters = extFilters;
+            }
           }
         } else {
           const activeProvName =
@@ -1826,6 +1867,15 @@ router.post(
             }
           }
           data = { ...data, site: siteName };
+          const extFilters =
+            pObj?.provider?.availableFilters || pObj?.provider?.filters;
+          if (
+            extFilters &&
+            typeof extFilters === "object" &&
+            !Array.isArray(extFilters)
+          ) {
+            data.availableFilters = extFilters;
+          }
         }
       }
 
@@ -1848,7 +1898,16 @@ router.post(
           }
         } catch (_) {}
 
-        if (filters?.downloadStatus && Array.isArray(data.results)) {
+        if (AnimeManga === "Movies" && Array.isArray(data.results)) {
+          if (provider !== "local") {
+            data.results = filterMovieResults(data.results, filters);
+            data.results = sortMovieResults(data.results, filters?.sort);
+          } else if (filters?.downloadStatus) {
+            data.results = filterMovieResults(data.results, {
+              downloadStatus: filters.downloadStatus,
+            });
+          }
+        } else if (filters?.downloadStatus && Array.isArray(data.results)) {
           const dlStatus = String(filters.downloadStatus).toLowerCase();
           if (dlStatus === "downloaded") {
             data.results = data.results.filter(
@@ -1895,6 +1954,10 @@ router.post(
           if (item) {
             delete item.MalID;
             item.malid = null;
+            if (item.releaseYear == null) {
+              const yr = extractItemYear(item);
+              if (yr !== null) item.releaseYear = yr;
+            }
           }
         }
       }

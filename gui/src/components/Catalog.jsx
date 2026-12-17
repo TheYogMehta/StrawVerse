@@ -125,6 +125,249 @@ const FORMAT_OPTIONS = [
   { label: "Manhua", value: "Manhua" },
 ];
 
+const MOVIE_GENRES = [
+  "Action",
+  "Adventure",
+  "Animation",
+  "Comedy",
+  "Crime",
+  "Documentary",
+  "Drama",
+  "Family",
+  "Fantasy",
+  "History",
+  "Horror",
+  "Music",
+  "Mystery",
+  "Romance",
+  "Sci-Fi",
+  "Thriller",
+  "War",
+  "Western",
+];
+
+const MOVIE_FORMAT_OPTIONS = [
+  { label: "All", value: "" },
+  { label: "Movie", value: "movie" },
+  { label: "TV Series", value: "tv" },
+];
+
+const MOVIE_STATUS_OPTIONS = [
+  { label: "All", value: "" },
+  { label: "Ongoing / Returning", value: "airing" },
+  { label: "Released / Ended", value: "completed" },
+  { label: "Upcoming", value: "upcoming" },
+];
+
+const MOVIE_SORT_OPTIONS = [
+  { label: "Default", value: "" },
+  { label: "Title A-Z", value: "title_asc" },
+  { label: "Title Z-A", value: "title_desc" },
+  { label: "Year (Newest)", value: "year_desc" },
+  { label: "Year (Oldest)", value: "year_asc" },
+  { label: "Rating (Highest)", value: "rating_desc" },
+];
+
+const MOVIE_YEARS_OPTIONS = [
+  ...[
+    2027, 2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017, 2016,
+    2015, 2014, 2013, 2012, 2011, 2010,
+  ].map((y) => ({ label: String(y), value: String(y) })),
+  { label: "2000s", value: "2000s" },
+  { label: "1990s", value: "1990s" },
+  { label: "1980s", value: "1980s" },
+  { label: "Before 1980", value: "pre_1980" },
+];
+
+const MOVIE_BUILTIN_FILTER_KEYS = new Set([
+  "format",
+  "genre",
+  "year",
+  "status",
+  "downloadStatus",
+  "sort",
+  "tag",
+]);
+
+function normalizeMovieKindClient(val) {
+  const norm = String(val || "").toLowerCase().trim();
+  if (!norm) return null;
+  if (norm === "movie" || norm === "movies" || norm === "film") return "movie";
+  if (
+    norm === "tv" ||
+    norm === "series" ||
+    norm === "tv series" ||
+    norm === "tv-series" ||
+    norm === "show" ||
+    norm === "tv show" ||
+    norm === "mini-series" ||
+    norm === "miniseries"
+  ) {
+    return "tv";
+  }
+  return null;
+}
+
+function resolveMovieKindClient(item) {
+  if (!item || typeof item !== "object") return null;
+  const byType = normalizeMovieKindClient(item.type);
+  if (byType) return byType;
+  if (item.id !== null && item.id !== undefined) {
+    const idStr = String(item.id).trim();
+    if (/^movie:/i.test(idStr)) return "movie";
+    if (/^tv:/i.test(idStr)) return "tv";
+  }
+  if (typeof item.isSingleMovie === "boolean") {
+    return item.isSingleMovie ? "movie" : "tv";
+  }
+  return null;
+}
+
+function extractMovieYearClient(item) {
+  if (!item || typeof item !== "object") return null;
+  const candidates = [
+    item.releaseYear,
+    item.year,
+    item.released,
+    item.releaseDate,
+    item.release_date,
+    item.first_air_date,
+    item.aired,
+  ];
+  for (const val of candidates) {
+    if (val === null || val === undefined) continue;
+    const m = String(val).match(/\b(19\d{2}|20\d{2})\b/);
+    if (m) {
+      const yr = parseInt(m[1], 10);
+      if (Number.isFinite(yr)) return yr;
+    }
+  }
+  if (typeof item.title === "string") {
+    const titleMatch = item.title.match(/\(\s*(19\d{2}|20\d{2})\s*\)\s*$/);
+    if (titleMatch) {
+      const yr = parseInt(titleMatch[1], 10);
+      if (Number.isFinite(yr)) return yr;
+    }
+  }
+  return null;
+}
+
+function matchesMovieYearClient(itemYear, filterYear) {
+  if (filterYear === null || filterYear === undefined) return true;
+  const target = String(filterYear).trim();
+  if (!target || target.toLowerCase() === "all") return true;
+  if (itemYear === null || itemYear === undefined) return false;
+
+  const yearNum = Number(itemYear);
+  if (!Number.isFinite(yearNum)) return false;
+
+  if (target === "Older") return yearNum < 2010;
+  if (target === "pre_1980") return yearNum < 1980;
+
+  const decadeMatch = target.match(/^(\d{4})s$/i);
+  if (decadeMatch) {
+    const decadeStart = parseInt(decadeMatch[1], 10);
+    return yearNum >= decadeStart && yearNum <= decadeStart + 9;
+  }
+
+  const targetNum = Number(target);
+  if (Number.isFinite(targetNum)) {
+    return yearNum === targetNum;
+  }
+
+  return false;
+}
+
+function normalizeGenresClient(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw
+      .map((g) => {
+        if (typeof g === "string") return g.trim().toLowerCase();
+        if (g && typeof g === "object" && g.name) {
+          return String(g.name).trim().toLowerCase();
+        }
+        return "";
+      })
+      .filter(Boolean);
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith("[")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return normalizeGenresClient(parsed);
+      } catch (_) {}
+    }
+    return trimmed
+      .split(",")
+      .map((g) => g.trim().toLowerCase())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function sortMovieItemsClient(items, sortKey) {
+  if (!Array.isArray(items)) return [];
+  const list = items.slice();
+  if (!sortKey) return list;
+
+  const parseRating = (item) => {
+    const raw =
+      item?.rating !== undefined && item?.rating !== null
+        ? item.rating
+        : item?.score;
+    if (raw === null || raw === undefined || raw === "") return null;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+  };
+
+  switch (sortKey) {
+    case "title_asc":
+      return list.sort((a, b) =>
+        String(a?.title || "").localeCompare(String(b?.title || ""), undefined, {
+          sensitivity: "base",
+        }),
+      );
+    case "title_desc":
+      return list.sort((a, b) =>
+        String(b?.title || "").localeCompare(String(a?.title || ""), undefined, {
+          sensitivity: "base",
+        }),
+      );
+    case "year_desc":
+      return list.sort((a, b) => {
+        const ya = extractMovieYearClient(a);
+        const yb = extractMovieYearClient(b);
+        if (ya === null && yb === null) return 0;
+        if (ya === null) return 1;
+        if (yb === null) return -1;
+        return yb - ya;
+      });
+    case "year_asc":
+      return list.sort((a, b) => {
+        const ya = extractMovieYearClient(a);
+        const yb = extractMovieYearClient(b);
+        if (ya === null && yb === null) return 0;
+        if (ya === null) return 1;
+        if (yb === null) return -1;
+        return ya - yb;
+      });
+    case "rating_desc":
+      return list.sort((a, b) => {
+        const ra = parseRating(a);
+        const rb = parseRating(b);
+        if (ra === null && rb === null) return 0;
+        if (ra === null) return 1;
+        if (rb === null) return -1;
+        return rb - ra;
+      });
+    default:
+      return list;
+  }
+}
+
 function matchSeasonYearClient(airedStr, season, year) {
   if (!airedStr && (season || year)) return false;
   if (!season && !year) return true;
@@ -160,8 +403,9 @@ function matchSeasonYearClient(airedStr, season, year) {
   return true;
 }
 
-function matchItemFilters(item, filters) {
+function matchItemFilters(item, filters, mediaType = "", options = {}) {
   if (!item || !filters || Object.keys(filters).length === 0) return true;
+  const isMovies = mediaType === "Movies";
 
   // 1. Tag filter
   if (filters.tag && filters.tag !== "All" && filters.tag !== "") {
@@ -257,7 +501,19 @@ function matchItemFilters(item, filters) {
 
   // 4. Genre filter
   if (filters.genre && filters.genre !== "All" && filters.genre !== "") {
-    if (item.genres) {
+    if (isMovies) {
+      const genreList = normalizeGenresClient(item.genres);
+      if (genreList.length > 0) {
+        const targetGenre = String(filters.genre).trim().toLowerCase();
+        const aliases =
+          targetGenre === "sci-fi" || targetGenre === "science fiction"
+            ? ["sci-fi", "science fiction"]
+            : [targetGenre];
+        if (!genreList.some((g) => aliases.some((a) => g.includes(a)))) {
+          return false;
+        }
+      }
+    } else if (item.genres) {
       const targetGenre = String(filters.genre).toLowerCase();
       if (!String(item.genres).toLowerCase().includes(targetGenre))
         return false;
@@ -266,7 +522,14 @@ function matchItemFilters(item, filters) {
 
   // 5. Season & Year
   if (filters.season || filters.year) {
-    if (item.aired) {
+    if (isMovies && filters.year && filters.year !== "All" && filters.year !== "") {
+      if (options.anyMovieHasYear) {
+        const itemYear = extractMovieYearClient(item);
+        if (!matchesMovieYearClient(itemYear, filters.year)) {
+          return false;
+        }
+      }
+    } else if (item.aired) {
       if (!matchSeasonYearClient(item.aired, filters.season, filters.year)) {
         return false;
       }
@@ -282,7 +545,13 @@ function matchItemFilters(item, filters) {
 
   // 7. Format / Type filter
   if (filters.format && filters.format !== "All" && filters.format !== "") {
-    if (item.type) {
+    if (isMovies) {
+      const targetKind = normalizeMovieKindClient(filters.format);
+      const itemKind = resolveMovieKindClient(item);
+      if (targetKind && itemKind && itemKind !== targetKind) {
+        return false;
+      }
+    } else if (item.type) {
       if (
         String(item.type).toLowerCase() !== String(filters.format).toLowerCase()
       ) {
@@ -297,13 +566,32 @@ function matchItemFilters(item, filters) {
       const targetStatus = String(filters.status).toLowerCase();
       const itemStatus = String(item.status).toLowerCase();
       if (targetStatus === "airing" || targetStatus === "ongoing") {
-        if (!itemStatus.includes("airing") && !itemStatus.includes("ongoing")) {
+        const matchesAiring = isMovies
+          ? itemStatus.includes("airing") ||
+            itemStatus.includes("ongoing") ||
+            itemStatus.includes("returning") ||
+            itemStatus.includes("in production") ||
+            itemStatus.includes("continuing")
+          : itemStatus.includes("airing") || itemStatus.includes("ongoing");
+        if (!matchesAiring) {
           return false;
         }
       } else if (targetStatus === "completed" || targetStatus === "finished") {
+        const matchesCompleted = isMovies
+          ? itemStatus.includes("completed") ||
+            itemStatus.includes("finished") ||
+            itemStatus.includes("released") ||
+            itemStatus.includes("ended")
+          : itemStatus.includes("completed") || itemStatus.includes("finished");
+        if (!matchesCompleted) {
+          return false;
+        }
+      } else if (isMovies && targetStatus === "upcoming") {
         if (
-          !itemStatus.includes("completed") &&
-          !itemStatus.includes("finished")
+          !itemStatus.includes("upcoming") &&
+          !itemStatus.includes("planned") &&
+          !itemStatus.includes("post production") &&
+          !itemStatus.includes("not yet")
         ) {
           return false;
         }
@@ -406,7 +694,7 @@ export default function Catalog({
     if (persistedCatalog?.isFilterPanelOpen !== undefined) {
       return persistedCatalog.isFilterPanelOpen;
     }
-    return provider === "mal" && type !== "Movies";
+    return provider === "mal";
   });
   const [providerMetadataList, setProviderMetadataList] = useState([]);
   const [catalogSource, setCatalogSource] = useState(() => {
@@ -429,7 +717,22 @@ export default function Catalog({
         );
         if (res?.providers && Array.isArray(res.providers)) {
           setProviderMetadataList(res.providers);
-          if (catalogSource && catalogSource.startsWith("unique:")) {
+          if (type === "Movies") {
+            const isValidMovieSource =
+              catalogSource === "mal" ||
+              catalogSource === "local" ||
+              (catalogSource &&
+                catalogSource.startsWith("ext:") &&
+                res.providers.some(
+                  (p) =>
+                    p.media_type === "Movies" &&
+                    `ext:${p.table_name}` === catalogSource,
+                ));
+            if (catalogSource && !isValidMovieSource) {
+              setCatalogSource("mal");
+              setCatalogState(persistedKey, { source: "mal" });
+            }
+          } else if (catalogSource && catalogSource.startsWith("unique:")) {
             const match = res.providers.find(
               (p) =>
                 p.media_type === type &&
@@ -454,10 +757,21 @@ export default function Catalog({
     }).length;
   }, [activeFilters]);
 
+  const rawResults = data?.results;
   const displayResults = useMemo(() => {
-    if (!data?.results || !Array.isArray(data.results)) return [];
-    return data.results.filter((item) => matchItemFilters(item, activeFilters));
-  }, [data?.results, activeFilters]);
+    if (!Array.isArray(rawResults)) return [];
+    const anyMovieHasYear =
+      type === "Movies" &&
+      Boolean(activeFilters.year) &&
+      rawResults.some((i) => extractMovieYearClient(i) !== null);
+    const filtered = rawResults.filter((item) =>
+      matchItemFilters(item, activeFilters, type, { anyMovieHasYear }),
+    );
+    if (type === "Movies" && activeFilters.sort) {
+      return sortMovieItemsClient(filtered, activeFilters.sort);
+    }
+    return filtered;
+  }, [rawResults, activeFilters, type]);
 
   const displayData = useMemo(
     () => ({
@@ -469,6 +783,7 @@ export default function Catalog({
 
   const handleResetFilters = () => {
     setActiveFilters({});
+    setCatalogState(persistedKey, { filters: {}, currentPage: 1 });
     setCurrentPage(1);
     fetchData(1, {});
   };
@@ -1274,6 +1589,15 @@ export default function Catalog({
     if (provider === "provider") {
       return `/api/list/${type}/provider`;
     }
+    if (type === "Movies") {
+      if (source === "local") {
+        return "/api/list/Movies/local";
+      }
+      if (source && source.startsWith("ext:")) {
+        return `/api/list/Movies/${encodeURIComponent(source.slice(4))}`;
+      }
+      return "/api/list/Movies/provider";
+    }
     if (source && source.startsWith("unique:")) {
       const p = source.split(":")[1];
       return `/api/list/${type}/unique_${p}`;
@@ -1390,7 +1714,7 @@ export default function Catalog({
         endpoint = getApiEndpoint(activeSource);
       }
 
-      if (provider === "mal" && !isAppend && page === 1) {
+      if (provider === "mal" && type !== "Movies" && !isAppend && page === 1) {
         const countEndpoint = `/api/count/${type}/${activeSource || "mal"}`;
         fetch(countEndpoint, {
           method: "POST",
@@ -1523,7 +1847,13 @@ export default function Catalog({
             preloadPagesAround(page, currentFilters);
           }
         }
-        if (resData?.site && siteFilterDefs[resData.site]) {
+        if (
+          resData?.availableFilters &&
+          typeof resData.availableFilters === "object" &&
+          !Array.isArray(resData.availableFilters)
+        ) {
+          setAvailableFilters(resData.availableFilters);
+        } else if (resData?.site && siteFilterDefs[resData.site]) {
           setAvailableFilters(siteFilterDefs[resData.site]);
         } else {
           setAvailableFilters(null);
@@ -1743,7 +2073,16 @@ export default function Catalog({
         }
       };
     } else {
-      setLocalTags([]);
+      if (provider === "mal" && type === "Movies") {
+        fetch(`/api/local/tags/view/Movies`)
+          .then((res) => res.json())
+          .then((tData) => {
+            if (Array.isArray(tData)) setLocalTags(tData);
+          })
+          .catch(() => setLocalTags([]));
+      } else {
+        setLocalTags([]);
+      }
       setStats(null);
       setRecentHistory([]);
     }
@@ -2096,7 +2435,13 @@ export default function Catalog({
         ? item.provider
         : catalogSource?.startsWith("unique:")
           ? catalogSource.replace(/^unique[:_]/, "")
-          : null;
+          : type === "Movies" && provider === "mal"
+            ? catalogSource === "local"
+              ? "local"
+              : catalogSource?.startsWith("ext:")
+                ? catalogSource.slice(4)
+                : null
+            : null;
 
     const itemType =
       typeof item.id === "string" &&
@@ -2406,6 +2751,7 @@ export default function Catalog({
   return (
     <div ref={wrapperRef} onScroll={handleScroll} className="catalog-wrapper">
       <CatalogHeader
+        viewName={viewName}
         provider={provider}
         type={type}
         discoverTab={discoverTab}
@@ -2420,11 +2766,15 @@ export default function Catalog({
         onSearchSubmit={handleSearchSubmit}
         onTypeChange={onTypeChange}
         isFilterOpen={isFilterPanelOpen}
-        onToggleFilter={() => setIsFilterPanelOpen((prev) => !prev)}
-        activeFilterCount={activeFilterCount}
-        showFilterToggle={
-          type !== "Movies" && (provider === "mal" || provider === "provider")
+        onToggleFilter={() =>
+          setIsFilterPanelOpen((prev) => {
+            const next = !prev;
+            setCatalogState(persistedKey, { isFilterPanelOpen: next });
+            return next;
+          })
         }
+        activeFilterCount={activeFilterCount}
+        showFilterToggle={provider === "mal" || provider === "provider"}
         catalogSource={catalogSource}
         onCatalogSourceChange={handleCatalogSourceChange}
         availableProviders={providerMetadataList}
@@ -2707,6 +3057,204 @@ export default function Catalog({
         </div>
       )}
 
+      {/* Movies & Series Filter panel */}
+      {type === "Movies" &&
+        (provider === "mal" || provider === "provider") &&
+        isFilterPanelOpen && (
+          <div className="filter-panel">
+            <div className="filter-panel-header">
+              <div className="filter-panel-left">
+                <div className="filter-panel-title">
+                  <SlidersHorizontal size={15} />
+                  <span>Filters</span>
+                  {activeFilterCount > 0 && (
+                    <span className="filter-count-label">
+                      ({activeFilterCount} active)
+                    </span>
+                  )}
+                </div>
+                {provider === "mal" && (
+                  <div className="filter-source-wrapper">
+                    <span className="filter-source-label">Source</span>
+                    <div className="catalog-source-dropdown-wrapper">
+                      <select
+                        value={catalogSource || "mal"}
+                        onChange={(e) =>
+                          handleCatalogSourceChange(e.target.value)
+                        }
+                        className="catalog-source-select"
+                        aria-label="Select Movies Catalog Source"
+                      >
+                        <option value="mal">Active Extension (Default)</option>
+                        <option value="local">My Library</option>
+                        {filteredProviders.map((p) => (
+                          <option
+                            key={p.table_name}
+                            value={`ext:${p.table_name}`}
+                          >
+                            {p.display_name}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown
+                        size={14}
+                        className="catalog-source-chevron"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+              {activeFilterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="filter-reset-btn"
+                  title="Clear all filters"
+                >
+                  <RotateCcw size={13} />
+                  <span>Reset All</span>
+                </button>
+              )}
+            </div>
+
+            <div className="filter-grid">
+              <div className="filter-group">
+                <label className="filter-label">Type</label>
+                <select
+                  value={activeFilters.format || ""}
+                  onChange={(e) => handleFilterChange("format", e.target.value)}
+                  className={`filter-select ${activeFilters.format ? "is-active" : ""}`}
+                >
+                  {MOVIE_FORMAT_OPTIONS.map((opt) => (
+                    <option key={opt.label} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label className="filter-label">Genre</label>
+                <select
+                  value={activeFilters.genre || ""}
+                  onChange={(e) => handleFilterChange("genre", e.target.value)}
+                  className={`filter-select ${activeFilters.genre ? "is-active" : ""}`}
+                >
+                  <option value="">All Genres</option>
+                  {MOVIE_GENRES.map((g) => (
+                    <option key={g} value={g}>
+                      {g}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label className="filter-label">Release Year</label>
+                <select
+                  value={activeFilters.year || ""}
+                  onChange={(e) => handleFilterChange("year", e.target.value)}
+                  className={`filter-select ${activeFilters.year ? "is-active" : ""}`}
+                >
+                  <option value="">All Years</option>
+                  {MOVIE_YEARS_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label className="filter-label">Status</label>
+                <select
+                  value={activeFilters.status || ""}
+                  onChange={(e) => handleFilterChange("status", e.target.value)}
+                  className={`filter-select ${activeFilters.status ? "is-active" : ""}`}
+                >
+                  {MOVIE_STATUS_OPTIONS.map((opt) => (
+                    <option key={opt.label} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label className="filter-label">Downloads</label>
+                <select
+                  value={activeFilters.downloadStatus || ""}
+                  onChange={(e) =>
+                    handleFilterChange("downloadStatus", e.target.value)
+                  }
+                  className={`filter-select ${activeFilters.downloadStatus ? "is-active" : ""}`}
+                >
+                  <option value="">All</option>
+                  <option value="downloaded">Downloaded Only</option>
+                  <option value="not_downloaded">Not Downloaded</option>
+                </select>
+              </div>
+
+              <div className="filter-group">
+                <label className="filter-label">Sort</label>
+                <select
+                  value={activeFilters.sort || ""}
+                  onChange={(e) => handleFilterChange("sort", e.target.value)}
+                  className={`filter-select ${activeFilters.sort ? "is-active" : ""}`}
+                >
+                  {MOVIE_SORT_OPTIONS.map((opt) => (
+                    <option key={opt.label} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {localTags.length > 0 && (
+                <div className="filter-group">
+                  <label className="filter-label">Tag</label>
+                  <select
+                    value={activeFilters.tag || ""}
+                    onChange={(e) => handleFilterChange("tag", e.target.value)}
+                    className={`filter-select ${activeFilters.tag ? "is-active" : ""}`}
+                  >
+                    <option value="">All Tags</option>
+                    {localTags.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {availableFilters &&
+                Object.entries(availableFilters)
+                  .filter(([key]) => !MOVIE_BUILTIN_FILTER_KEYS.has(key))
+                  .map(([key, filter]) => (
+                    <div key={key} className="filter-group">
+                      <label className="filter-label">{filter.label}</label>
+                      <select
+                        value={activeFilters[key] || ""}
+                        onChange={(e) =>
+                          handleFilterChange(key, e.target.value)
+                        }
+                        className={`filter-select ${activeFilters[key] ? "is-active" : ""}`}
+                      >
+                        {Object.entries(filter.options || {}).map(
+                          ([optLabel, optVal]) => (
+                            <option key={optLabel} value={optVal}>
+                              {optLabel}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </div>
+                  ))}
+            </div>
+          </div>
+        )}
+
       {/* Local Tag Filter panel */}
       {provider === "local" && !linkingMalItem && (
         <div className="tag-chips-wrapper">
@@ -2776,7 +3324,7 @@ export default function Catalog({
         />
       ) : (
         <>
-          {provider === "mal" && (
+          {provider === "mal" && type !== "Movies" && (
             <div className="unique-provider-banner">
               <div className="banner-left">
                 <Clock size={14} className="banner-icon" />

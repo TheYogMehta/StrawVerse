@@ -528,13 +528,12 @@ export default function App() {
 
       case "filters": {
         const isMovies = contentType === "Movies";
-        const catalogProvider = isMovies ? "provider" : "mal";
         return (
           <Catalog
             key={`filters-${contentType}-${reloadCounter}`}
             viewName="filters"
             type={contentType}
-            provider={catalogProvider}
+            provider="mal"
             onTypeChange={setContentType}
             initialSearchQuery={current.params?.searchQuery || ""}
             malLoggedIn={malLoggedIn}

@@ -900,6 +900,7 @@ public class CloudflareBypassPlugin extends Plugin {
         final String animeId = call.getString("animeId", "");
         final String episodeId = call.getString("episodeId", "");
         final double episodeNumber = call.getDouble("episodeNumber", 0.0);
+        final int season = Math.max(1, call.getInt("season", 1));
         final boolean downloaded = call.getBoolean("downloaded", false);
         final String subdub = call.getString("subdub", "sub");
         final String provider = call.getString("provider", "");
@@ -923,6 +924,7 @@ public class CloudflareBypassPlugin extends Plugin {
                     intent.putExtra("animeId", animeId);
                     intent.putExtra("episodeId", episodeId);
                     intent.putExtra("episodeNumber", episodeNumber);
+                    intent.putExtra("season", season);
                     intent.putExtra("downloaded", downloaded);
                     intent.putExtra("subdub", subdub);
                     intent.putExtra("provider", provider);

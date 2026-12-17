@@ -112,7 +112,7 @@ export default function VideoPlayer({
       ? currentEpisodeObj.id
       : currentEpNumOrId;
     const targetEpNum = currentEpisodeObj
-      ? currentEpisodeObj.number
+      ? (currentEpisodeObj.number ?? currentEpisodeObj.episode ?? 1)
       : typeof currentEpNumOrId === "number" ||
           (!isNaN(Number(currentEpNumOrId)) &&
             !String(currentEpNumOrId).includes("|"))

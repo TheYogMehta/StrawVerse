@@ -1040,6 +1040,7 @@ export default function VideoPlayer({
     lastTickTimeRef.current = Date.now();
   }, []);
   const savedResumeTimeRef = useRef(0);
+  const hasAppliedResumeRef = useRef(false);
   const animeTitleVal = animeTitle || "Anime";
 
   const saveWatchProgress = async (isFinal = false) => {
@@ -1047,6 +1048,14 @@ export default function VideoPlayer({
     const video = videoRef.current;
     const currentTime = video.currentTime;
     const duration = video.duration;
+
+    if (
+      savedResumeTimeRef.current > 0 &&
+      !hasAppliedResumeRef.current &&
+      currentTime < 5
+    ) {
+      return;
+    }
 
     const now = Date.now();
     const timeSpent = (now - lastTickTimeRef.current) / 1000;
@@ -1058,8 +1067,10 @@ export default function VideoPlayer({
           mediaId: id,
           type: type || "Anime",
           title: animeTitleVal,
-          number: currentEpisodeObj ? currentEpisodeObj.number : 1,
-          season: currentEpisodeObj?.season || 1,
+          number: currentEpisodeObj
+            ? (currentEpisodeObj.number ?? currentEpisodeObj.episode ?? 1)
+            : 1,
+          season: currentEpisodeObj?.season ?? season ?? 1,
           currentTime,
           duration,
           timeSpent,
@@ -1079,40 +1090,67 @@ export default function VideoPlayer({
   // Fetch progress on load
   useEffect(() => {
     savedResumeTimeRef.current = 0;
+    hasAppliedResumeRef.current = false;
     lastTickTimeRef.current = Date.now();
 
     const loadProgress = async () => {
       try {
-        const epNum = currentEpisodeObj ? currentEpisodeObj.number : 1;
+        const epNum = Number(
+          currentEpisodeObj?.number ??
+            currentEpisodeObj?.episode ??
+            (typeof currentEpisode === "number" ||
+            !isNaN(Number(currentEpisode))
+              ? Number(currentEpisode)
+              : 1),
+        );
+        const targetSeason = Number(currentEpisodeObj?.season ?? season ?? 1);
         const res = await fetch(
           `/api/history/progress?mediaId=${encodeURIComponent(id)}&type=${encodeURIComponent(type || "Anime")}`,
         );
         const progressData = await res.json();
 
-        if (
-          progressData?.lastProgress &&
-          Number(progressData.lastProgress.number) === Number(epNum)
-        ) {
-          const savedTime = parseFloat(
-            progressData.lastProgress.currentTime || 0,
-          );
-          const recDur = parseFloat(progressData.lastProgress.duration || 0);
+        const episodesStatus = Array.isArray(progressData?.episodesStatus)
+          ? progressData.episodesStatus
+          : [];
+        const matchedStatus = episodesStatus.find((h) => {
+          if (Number(h.number) !== epNum) return false;
+          if (type === "Movies") {
+            return Number(h.season || 1) === targetSeason;
+          }
+          return true;
+        });
+
+        const lp = progressData?.lastProgress;
+        const lpMatches =
+          lp &&
+          Number(lp.number) === epNum &&
+          (type !== "Movies" || Number(lp.season || 1) === targetSeason);
+        const progressRecord = matchedStatus || (lpMatches ? lp : null);
+
+        if (progressRecord) {
+          const savedTime = parseFloat(progressRecord.currentTime || 0);
+          const recDur = parseFloat(progressRecord.duration || 0);
           const isCompleted =
-            progressData.lastProgress.isCompleted === true ||
-            progressData.lastProgress.is_completed === 1;
+            progressRecord.isCompleted === true ||
+            progressRecord.is_completed === 1;
 
           let resumeTime = 0;
-          if (
-            !isCompleted &&
-            savedTime < 10800 &&
-            (!recDur || savedTime < recDur - 15)
-          ) {
+          const nearEnd =
+            recDur > 0 ? savedTime >= recDur - 15 : isCompleted;
+          if (savedTime > 0 && savedTime < 86400 && !nearEnd) {
             resumeTime = Math.max(0, savedTime - 5);
           }
           savedResumeTimeRef.current = resumeTime;
 
-          if (videoRef.current && videoRef.current.readyState >= 1) {
+          if (
+            videoRef.current &&
+            videoRef.current.readyState >= 1 &&
+            resumeTime > 0 &&
+            !hasAppliedResumeRef.current
+          ) {
             videoRef.current.currentTime = resumeTime;
+            currentTimeRef.current = resumeTime;
+            hasAppliedResumeRef.current = true;
           }
         }
       } catch (err) {
@@ -1121,7 +1159,35 @@ export default function VideoPlayer({
     };
 
     loadProgress();
-  }, [id, currentEpisode, currentEpisodeObj]);
+  }, [id, currentEpisode, currentEpisodeObj, season, type]);
+
+  // Apply saved resume position once the <video> element mounts and loads metadata
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const tryApplyResume = () => {
+      if (
+        savedResumeTimeRef.current > 0 &&
+        !hasAppliedResumeRef.current &&
+        video.readyState >= 1
+      ) {
+        const target = savedResumeTimeRef.current;
+        video.currentTime = target;
+        currentTimeRef.current = target;
+        hasAppliedResumeRef.current = true;
+      }
+    };
+
+    tryApplyResume();
+    video.addEventListener("loadedmetadata", tryApplyResume);
+    video.addEventListener("canplay", tryApplyResume);
+
+    return () => {
+      video.removeEventListener("loadedmetadata", tryApplyResume);
+      video.removeEventListener("canplay", tryApplyResume);
+    };
+  }, [selectedSource, currentEpisode, currentEpisodeObj, season]);
 
   // Periodically save progress
   useEffect(() => {
@@ -1472,7 +1538,12 @@ export default function VideoPlayer({
           (typeof episodeNumOrId === "string"
             ? episodeNumOrId
             : String(episodeNumOrId || "")),
-        episodeNumber: currentEpisodeObj ? currentEpisodeObj.number : 1,
+        episodeNumber: currentEpisodeObj
+          ? (currentEpisodeObj.number ?? currentEpisodeObj.episode ?? 1)
+          : 1,
+        season: effectiveSingleMovie
+          ? 1
+          : Number(currentEpisodeObj?.season ?? season ?? 1),
         provider: provider || "",
         image: image || "",
         malid: String(malid || ""),

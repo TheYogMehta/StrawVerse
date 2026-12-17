@@ -25,7 +25,16 @@ const {
   SEASON_FOLDER_RE,
   parseSeasonFolderNumber,
   detectIsSingleMovie,
+  normalizeMediaKind,
 } = require("./constants");
+const {
+  resolveMovieKind,
+  extractItemYear,
+  matchesMovieYear,
+  matchesMovieGenre,
+  matchesMovieStatus,
+  sortMovieResults,
+} = require("./movieFilter");
 const { resolveMalIdFromMapping } = require("./mappingResolver");
 
 function formatFallbackTitle(str) {
@@ -995,10 +1004,16 @@ async function getAllMetadata(
 
     if (filters && typeof filters === "object") {
       if (filters.genre && filters.genre !== "All" && filters.genre !== "") {
-        const targetGenre = String(filters.genre).toLowerCase();
-        storedMetadata = storedMetadata.filter((item) =>
-          (item.genres || "").toLowerCase().includes(targetGenre),
-        );
+        if (type === "Movies") {
+          storedMetadata = storedMetadata.filter((item) =>
+            matchesMovieGenre(item.genres, filters.genre),
+          );
+        } else {
+          const targetGenre = String(filters.genre).toLowerCase();
+          storedMetadata = storedMetadata.filter((item) =>
+            (item.genres || "").toLowerCase().includes(targetGenre),
+          );
+        }
       }
 
       if (
@@ -1026,28 +1041,44 @@ async function getAllMetadata(
 
       if (filters.format && filters.format !== "All" && filters.format !== "") {
         const targetFormat = String(filters.format).toLowerCase();
-        storedMetadata = storedMetadata.filter(
-          (item) => (item.type || "").toLowerCase() === targetFormat,
-        );
+        if (type === "Movies") {
+          const targetKind = normalizeMediaKind(filters.format);
+          storedMetadata = storedMetadata.filter((item) => {
+            if (targetKind) {
+              return resolveMovieKind(item) === targetKind;
+            }
+            return (item.type || "").toLowerCase() === targetFormat;
+          });
+        } else {
+          storedMetadata = storedMetadata.filter(
+            (item) => (item.type || "").toLowerCase() === targetFormat,
+          );
+        }
       }
 
       if (filters.status && filters.status !== "All" && filters.status !== "") {
-        const targetStatus = String(filters.status).toLowerCase();
-        storedMetadata = storedMetadata.filter((item) => {
-          const itemStatus = (item.status || "").toLowerCase();
-          if (targetStatus === "airing" || targetStatus === "ongoing") {
-            return (
-              itemStatus.includes("airing") || itemStatus.includes("ongoing")
-            );
-          }
-          if (targetStatus === "completed" || targetStatus === "finished") {
-            return (
-              itemStatus.includes("completed") ||
-              itemStatus.includes("finished")
-            );
-          }
-          return itemStatus.includes(targetStatus);
-        });
+        if (type === "Movies") {
+          storedMetadata = storedMetadata.filter((item) =>
+            matchesMovieStatus(item.status, filters.status),
+          );
+        } else {
+          const targetStatus = String(filters.status).toLowerCase();
+          storedMetadata = storedMetadata.filter((item) => {
+            const itemStatus = (item.status || "").toLowerCase();
+            if (targetStatus === "airing" || targetStatus === "ongoing") {
+              return (
+                itemStatus.includes("airing") || itemStatus.includes("ongoing")
+              );
+            }
+            if (targetStatus === "completed" || targetStatus === "finished") {
+              return (
+                itemStatus.includes("completed") ||
+                itemStatus.includes("finished")
+              );
+            }
+            return itemStatus.includes(targetStatus);
+          });
+        }
       }
 
       if (
@@ -1066,9 +1097,48 @@ async function getAllMetadata(
       }
 
       if (filters.season || filters.year) {
-        storedMetadata = storedMetadata.filter((item) =>
-          matchSeasonYearHelper(item.aired, filters.season, filters.year),
-        );
+        if (type === "Movies") {
+          storedMetadata = storedMetadata.filter((item) => {
+            if (
+              filters.year &&
+              filters.year !== "All" &&
+              filters.year !== ""
+            ) {
+              const itemYear = extractItemYear(item);
+              if (itemYear !== null) {
+                if (!matchesMovieYear(itemYear, filters.year)) {
+                  return false;
+                }
+                if (
+                  filters.season &&
+                  filters.season !== "All" &&
+                  filters.season !== ""
+                ) {
+                  return matchSeasonYearHelper(item.aired, filters.season, null);
+                }
+                return true;
+              }
+              return matchSeasonYearHelper(
+                item.aired,
+                filters.season,
+                filters.year,
+              );
+            }
+            return matchSeasonYearHelper(
+              item.aired,
+              filters.season,
+              filters.year,
+            );
+          });
+        } else {
+          storedMetadata = storedMetadata.filter((item) =>
+            matchSeasonYearHelper(item.aired, filters.season, filters.year),
+          );
+        }
+      }
+
+      if (type === "Movies" && filters.sort) {
+        storedMetadata = sortMovieResults(storedMetadata, filters.sort);
       }
     }
 
@@ -1254,6 +1324,7 @@ async function getAllMetadata(
           nextEpisodeIn: nextEpisodeIn,
           ...(type === "Movies"
             ? {
+                releaseYear: extractItemYear(metadata),
                 isSingleMovie: detectIsSingleMovie({
                   mediaType: "Movies",
                   type: metadata.type,

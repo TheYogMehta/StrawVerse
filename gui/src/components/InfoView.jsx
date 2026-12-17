@@ -292,18 +292,34 @@ export default function InfoView({
       const epIdOrNum = args[1];
       const isDownloaded = args[2];
       const subdub = args[3];
+      const requestedSeason =
+        args[10] !== undefined && args[10] !== null ? Number(args[10]) : null;
       const animeTitle = details?.title || "Anime Stream";
       const provider = details?.provider;
 
-      const targetItem = (episodesOrChapters || []).find(
-        (item) =>
-          item.id === epIdOrNum || Number(item.number) === Number(epIdOrNum),
-      );
+      const targetItem =
+        (episodesOrChapters || []).find(
+          (item) =>
+            (item.id === epIdOrNum ||
+              Number(item.number) === Number(epIdOrNum)) &&
+            (requestedSeason === null ||
+              Number(item.season || 1) === requestedSeason),
+        ) ||
+        (episodesOrChapters || []).find(
+          (item) =>
+            item.id === epIdOrNum || Number(item.number) === Number(epIdOrNum),
+        );
       const finalEpNum = targetItem
-        ? Number(targetItem.number)
+        ? Number(targetItem.number ?? targetItem.episode ?? 1)
         : typeof epIdOrNum === "number"
           ? epIdOrNum
-          : parseFloat(epIdOrNum) || 0;
+          : isSingleMovie ||
+              (typeof epIdOrNum === "string" && epIdOrNum.startsWith("movie:"))
+            ? 1
+            : parseFloat(epIdOrNum) || 1;
+      const finalSeason = isSingleMovie
+        ? 1
+        : Number(targetItem?.season) || requestedSeason || 1;
 
       console.log(
         "[NATIVE VIDEO PLAYBACK] Initiating native PlayerActivity from InfoView",
@@ -359,6 +375,7 @@ export default function InfoView({
               ? String(epIdOrNum)
               : undefined,
         episodeNumber: finalEpNum,
+        season: finalSeason,
         downloaded: !!isDownloaded,
         subdub: subdub || "sub",
         provider: provider,
@@ -445,7 +462,7 @@ export default function InfoView({
   const [isRangeInputInvalid, setIsRangeInputInvalid] = useState(false);
 
   const formatTime = (seconds) => {
-    if (isNaN(seconds) || seconds === null || seconds <= 0 || seconds > 10800)
+    if (isNaN(seconds) || seconds === null || seconds <= 0 || seconds > 86400)
       return "0:00";
     const h = Math.floor(seconds / 3600);
     const m = Math.floor((seconds % 3600) / 60);
@@ -3980,6 +3997,25 @@ export default function InfoView({
                 {details.type.toUpperCase()}
               </span>
             )}
+            {type === "Movies" &&
+              (() => {
+                const rawYear =
+                  details?.releaseYear ||
+                  details?.released ||
+                  details?.aired ||
+                  details?.year ||
+                  enrichment?.releaseYear;
+                const yrMatch = rawYear
+                  ? String(rawYear).match(/\b(19\d{2}|20\d{2})\b/)
+                  : null;
+                const movieReleaseYear = yrMatch ? yrMatch[1] : null;
+                if (!movieReleaseYear) return null;
+                return (
+                  <span className="info-tag-meta" title="Release Year">
+                    {movieReleaseYear}
+                  </span>
+                );
+              })()}
             {details?.nextEpisodeIn && (
               <span
                 className="info-tag-schedule"

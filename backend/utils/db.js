@@ -390,10 +390,10 @@ function migrateNumericColumns(dbInstance) {
         hidden INTEGER DEFAULT 0,
         sub_dub TEXT
       );
-      INSERT INTO WatchHistory_new (id, anime_id, anime_title, episode_number, current_time, duration, time_spent, is_completed, last_watched, completed_at, hidden, sub_dub)
+      INSERT INTO WatchHistory_new (id, anime_id, anime_title, episode_number, "current_time", duration, time_spent, is_completed, last_watched, completed_at, hidden, sub_dub)
         SELECT id, anime_id, anime_title,
                CASE WHEN episode_number = CAST(episode_number AS INTEGER) THEN CAST(episode_number AS INTEGER) ELSE episode_number END,
-               current_time, duration, time_spent, is_completed, last_watched, completed_at, hidden, sub_dub
+               "current_time", duration, time_spent, is_completed, last_watched, completed_at, hidden, sub_dub
         FROM WatchHistory;
       DROP TABLE WatchHistory;
       ALTER TABLE WatchHistory_new RENAME TO WatchHistory;
@@ -483,8 +483,8 @@ function initDesktopTables() {
       DELETE FROM Anime
       WHERE id LIKE 'tv:%' OR id LIKE 'movie:%' OR LOWER(provider) IN ('bingr', 'cinejoy', 'hdhub4u', 'dramacool', 'kaidrama');
 
-      INSERT OR IGNORE INTO SeriesMovieWatchHistory (movie_id, title, episode_number, season, current_time, duration, time_spent, is_completed, last_watched, completed_at, hidden, sub_dub)
-      SELECT anime_id, anime_title, episode_number, 1, current_time, duration, time_spent, is_completed, last_watched, completed_at, hidden, sub_dub
+      INSERT OR IGNORE INTO SeriesMovieWatchHistory (movie_id, title, episode_number, season, "current_time", duration, time_spent, is_completed, last_watched, completed_at, hidden, sub_dub)
+      SELECT anime_id, anime_title, episode_number, 1, "current_time", duration, time_spent, is_completed, last_watched, completed_at, hidden, sub_dub
       FROM WatchHistory
       WHERE anime_id LIKE 'tv:%' OR anime_id LIKE 'movie:%';
 
@@ -963,8 +963,8 @@ async function initDatabase() {
       DELETE FROM Anime
       WHERE id LIKE 'tv:%' OR id LIKE 'movie:%' OR LOWER(provider) IN ('bingr', 'cinejoy', 'hdhub4u', 'dramacool', 'kaidrama');
 
-      INSERT OR IGNORE INTO SeriesMovieWatchHistory (movie_id, title, episode_number, season, current_time, duration, time_spent, is_completed, last_watched, completed_at, hidden, sub_dub)
-      SELECT anime_id, anime_title, episode_number, 1, current_time, duration, time_spent, is_completed, last_watched, completed_at, hidden, sub_dub
+      INSERT OR IGNORE INTO SeriesMovieWatchHistory (movie_id, title, episode_number, season, "current_time", duration, time_spent, is_completed, last_watched, completed_at, hidden, sub_dub)
+      SELECT anime_id, anime_title, episode_number, 1, "current_time", duration, time_spent, is_completed, last_watched, completed_at, hidden, sub_dub
       FROM WatchHistory
       WHERE anime_id LIKE 'tv:%' OR anime_id LIKE 'movie:%';
 
