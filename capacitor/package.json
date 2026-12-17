@@ -1,6 +1,6 @@
 {
   "name": "strawverse-capacitor",
-  "version": "13.0.1",
+  "version": "13.0.2",
   "private": true,
   "description": "StrawVerse Android app (Capacitor shell around the shared backend + GUI)",
   "scripts": {

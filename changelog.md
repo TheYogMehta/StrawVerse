@@ -1,5 +1,12 @@
 # Changelog
 
+# [13.0.2] - 2026-12-18
+
+### Fixes
+
+- **Android Startup Crash (`nodejs-mobile` Regex):** Replaced `/[^\p{L}\p{N}\s]/gu` Unicode property escapes in `backend/utils/mappingResolver.js` with explicit character ranges so `nodejs-mobile` (built without ICU) does not throw a `SyntaxError` when loading `main.bundle.js` on Android launch.
+- **Android 403 "Access Denied" on Launch:** Updated the app-lockdown middleware in `capacitor/www/nodejs/main.js` to allow `GET /` and `/index.html` as well as `:9545` loopback `Origin` headers so the Android Capacitor WebView can load the UI.
+
 # [13.0.1] - 2026-12-16
 
 ### Features & Fixes
