@@ -987,6 +987,7 @@ module.exports = {
   downloadMangaMulti,
   downloadMovieSingle,
   downloadMovieMulti,
+  fetchAllEpisodes,
   getBaseDownloadDir,
   cleanupEmptyDownloadFolder,
   formatItemLabel,

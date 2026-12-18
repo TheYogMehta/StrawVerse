@@ -4,7 +4,7 @@ const crypto = require("crypto");
 const http = require("http");
 const https = require("https");
 const axios = require("axios");
-const { queryOne, queryAll, run } = require("./db");
+const { queryOne, queryAll, run, lookupLocalMediaMeta } = require("./db");
 const { logger } = require("./AppLogger");
 
 const SYNC_BASE_URL = (
@@ -342,15 +342,9 @@ async function resolveStubMetadata(
 
   if ((!title || !imageUrl) && malid && mediaType !== "Movies") {
     try {
-      const apiType = mediaType === "Manga" ? "Manga" : "Anime";
-      const res = await axios.get(
-        `${SYNC_BASE_URL}/api/title/${apiType}/${malid}`,
-        {
-          timeout: 4000,
-        },
-      );
-      if (res.data?.title && !title) title = res.data.title;
-      if (res.data?.image_url && !imageUrl) imageUrl = res.data.image_url;
+      const localMeta = await lookupLocalMediaMeta(mediaType, malid);
+      if (localMeta?.title && !title) title = localMeta.title;
+      if (localMeta?.image_url && !imageUrl) imageUrl = localMeta.image_url;
     } catch (_) {}
   }
 

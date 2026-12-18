@@ -22,6 +22,7 @@ import {
   Tv,
   RefreshCw,
   Pause,
+  CalendarClock,
 } from "lucide-react";
 import Swal from "sweetalert2";
 import { swalSuccess, swalError, swalConfirm, swalInfo } from "../utils/swal";
@@ -126,6 +127,34 @@ export default function InfoView({
   const [isLinkingMapping, setIsLinkingMapping] = useState(false);
   const [probingDownloadId, setProbingDownloadId] = useState(null);
 
+  const [notFoundMode, setNotFoundMode] = useState(
+    propLocalMalProvider === "providers" || !propId ? "providers" : "mapping",
+  );
+  const [providerSearchResults, setProviderSearchResults] = useState([]);
+  const [isSearchingProviders, setIsSearchingProviders] = useState(false);
+
+  const handleProviderSearch = async (overrideQuery) => {
+    if (type === "Movies") return;
+    const q = (
+      overrideQuery !== undefined ? overrideQuery : mappingSearchQuery
+    ).trim();
+    if (!q) return;
+    setIsSearchingProviders(true);
+    try {
+      const res = await fetch(
+        `/api/search-all/${type}?query=${encodeURIComponent(q)}`,
+      );
+      const data = res.ok ? await res.json() : {};
+      setProviderSearchResults(
+        Array.isArray(data?.results) ? data.results : [],
+      );
+    } catch {
+      setProviderSearchResults([]);
+    } finally {
+      setIsSearchingProviders(false);
+    }
+  };
+
   const handleMappingSearch = async (overrideQuery) => {
     if (type === "Movies") return;
     const q = (
@@ -136,7 +165,7 @@ export default function InfoView({
     try {
       const apiType = type ? type.toLowerCase() : "anime";
       const res = await fetch(
-        `https://strawverse.theyogmehta.online/api/search/${apiType}?q=${encodeURIComponent(q)}&limit=15`,
+        `/api/mapping/search/${apiType}?q=${encodeURIComponent(q)}&limit=15`,
       );
       const data = await res.json();
       if (data && Array.isArray(data.results)) {
@@ -206,10 +235,15 @@ export default function InfoView({
   useEffect(() => {
     if (type === "Movies") return;
     if (details && details.error) {
-      const initialQ = propTitle || id || "";
+      const initialQ =
+        propTitle || (id && isNaN(Number(id)) ? String(id) : "") || "";
       if (initialQ) {
         setMappingSearchQuery(initialQ);
-        handleMappingSearch(initialQ);
+        if (notFoundMode === "providers") {
+          handleProviderSearch(initialQ);
+        } else {
+          handleMappingSearch(initialQ);
+        }
       }
     }
   }, [details, type]);
@@ -1538,6 +1572,15 @@ export default function InfoView({
   const lastFetchedKeyRef = useRef(null);
 
   const fetchDetails = async (isInitial = false) => {
+    if (localMalProvider === "providers" || !id) {
+      setDetails({
+        error: propTitle
+          ? `"${propTitle}" is not linked to a MAL ID yet. Search all providers below.`
+          : "This entry is not mapped to any provider yet.",
+      });
+      setLoading(false);
+      return;
+    }
     if (isInitial) {
       setLoading(true);
     }
@@ -3701,6 +3744,58 @@ export default function InfoView({
   };
 
   // Delete local catalog entry
+  const currentMalId = details?.malid || details?.MalID || null;
+  const [isAutoScheduled, setIsAutoScheduled] = useState(false);
+
+  useEffect(() => {
+    if (type !== "Anime" || (!id && !currentMalId)) return;
+    fetch(
+      `/api/schedule/status-item?id=${encodeURIComponent(id || "")}&malid=${encodeURIComponent(currentMalId || "")}`,
+    )
+      .then((r) => r.json())
+      .then((res) => setIsAutoScheduled(Boolean(res?.scheduled)))
+      .catch(() => {});
+  }, [type, id, currentMalId]);
+
+  const handleToggleAutoSchedule = async () => {
+    try {
+      if (isAutoScheduled) {
+        await apiPost("/api/schedule/remove", { id, malid: currentMalId });
+        setIsAutoScheduled(false);
+        swalSuccess("Removed", "Removed from Auto-Check Schedule.");
+      } else {
+        const dlEps = Array.isArray(details?.DownloadedEpisodes)
+          ? details.DownloadedEpisodes.map(Number).filter((n) => !isNaN(n))
+          : [];
+        const maxDl = dlEps.length > 0 ? Math.max(...dlEps) : 0;
+        const res = await apiPost("/api/schedule/add", {
+          id,
+          malid: currentMalId,
+          title: details?.title || "Anime",
+          image:
+            details?.mal_image ||
+            details?.image ||
+            details?.scraper_image ||
+            null,
+          provider: details?.provider || "pahe",
+          providerId: details?.provider_id || id,
+          totalEpisodes:
+            details?.totalEpisodes || details?.episodes?.length || null,
+          lastDownloadedEpisode: maxDl,
+        });
+        if (res?.ok) {
+          setIsAutoScheduled(true);
+          swalSuccess(
+            "Auto-Check Enabled",
+            "Episodes will auto-download when available on your selected provider.",
+          );
+        }
+      }
+    } catch (err) {
+      swalError("Schedule Error", err.message || "Could not update schedule.");
+    }
+  };
+
   const handleDeleteLocal = async () => {
     const isAnime = type === "Anime" || type === "Movies";
     const allDownloaded = [];
@@ -4051,16 +4146,61 @@ export default function InfoView({
                 textAlign: "left",
               }}
             >
-              <h3
+              <div
                 style={{
-                  fontSize: "1.1rem",
-                  fontWeight: "600",
-                  marginBottom: "6px",
-                  color: "#fff",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "10px",
+                  marginBottom: "10px",
                 }}
               >
-                Link to Database Mapping
-              </h3>
+                <h3
+                  style={{
+                    fontSize: "1.1rem",
+                    fontWeight: "600",
+                    margin: 0,
+                    color: "#fff",
+                  }}
+                >
+                  {notFoundMode === "providers"
+                    ? "Search Installed Providers"
+                    : "Link to Database Mapping"}
+                </h3>
+                <div className="discover-sub-tabs">
+                  <button
+                    type="button"
+                    className={`discover-sub-tab ${notFoundMode === "providers" ? "active" : ""}`}
+                    onClick={() => {
+                      setNotFoundMode("providers");
+                      if (
+                        providerSearchResults.length === 0 &&
+                        mappingSearchQuery.trim()
+                      ) {
+                        handleProviderSearch(mappingSearchQuery);
+                      }
+                    }}
+                  >
+                    Search Providers
+                  </button>
+                  <button
+                    type="button"
+                    className={`discover-sub-tab ${notFoundMode === "mapping" ? "active" : ""}`}
+                    onClick={() => {
+                      setNotFoundMode("mapping");
+                      if (
+                        mappingResults.length === 0 &&
+                        mappingSearchQuery.trim()
+                      ) {
+                        handleMappingSearch(mappingSearchQuery);
+                      }
+                    }}
+                  >
+                    Database Mapping
+                  </button>
+                </div>
+              </div>
               <p
                 style={{
                   fontSize: "0.85rem",
@@ -4068,14 +4208,19 @@ export default function InfoView({
                   marginBottom: "15px",
                 }}
               >
-                Search for similar titles in mapping.db to link this entry and
-                restore metadata.
+                {notFoundMode === "providers"
+                  ? "Search directly across all installed providers and open or link an entry."
+                  : "Search for similar titles in mapping.db to link this entry and restore metadata."}
               </p>
 
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  handleMappingSearch();
+                  if (notFoundMode === "providers") {
+                    handleProviderSearch();
+                  } else {
+                    handleMappingSearch();
+                  }
                 }}
                 style={{ display: "flex", gap: "10px", marginBottom: "20px" }}
               >
@@ -4096,7 +4241,11 @@ export default function InfoView({
                 />
                 <button
                   type="submit"
-                  disabled={isSearchingMapping}
+                  disabled={
+                    notFoundMode === "providers"
+                      ? isSearchingProviders
+                      : isSearchingMapping
+                  }
                   className="btn-back"
                   style={{
                     backgroundColor: "var(--accent-blue, #3b82f6)",
@@ -4110,11 +4259,169 @@ export default function InfoView({
                   }}
                 >
                   <Search size={16} />
-                  <span>{isSearchingMapping ? "Searching..." : "Search"}</span>
+                  <span>
+                    {(
+                      notFoundMode === "providers"
+                        ? isSearchingProviders
+                        : isSearchingMapping
+                    )
+                      ? "Searching..."
+                      : "Search"}
+                  </span>
                 </button>
               </form>
 
-              {isSearchingMapping ? (
+              {notFoundMode === "providers" ? (
+                isSearchingProviders ? (
+                  <div
+                    style={{
+                      textAlign: "center",
+                      padding: "20px",
+                      color: "#888",
+                    }}
+                  >
+                    Searching installed providers...
+                  </div>
+                ) : providerSearchResults.length === 0 ? (
+                  <div
+                    style={{
+                      textAlign: "center",
+                      padding: "15px",
+                      color: "#666",
+                      fontSize: "0.9rem",
+                    }}
+                  >
+                    No provider results found for "{mappingSearchQuery}".
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns:
+                        "repeat(auto-fill, minmax(150px, 1fr))",
+                      gap: "15px",
+                      maxHeight: "360px",
+                      overflowY: "auto",
+                      paddingRight: "5px",
+                    }}
+                  >
+                    {providerSearchResults.map((item, idx) => (
+                      <div
+                        key={`${item.provider}-${item.id}-${idx}`}
+                        style={{
+                          background: "rgba(255, 255, 255, 0.05)",
+                          borderRadius: "8px",
+                          padding: "10px",
+                          display: "flex",
+                          flexDirection: "column",
+                          justifyContent: "space-between",
+                          border: "1px solid rgba(255, 255, 255, 0.1)",
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: "100%",
+                            height: "160px",
+                            borderRadius: "6px",
+                            overflow: "hidden",
+                            marginBottom: "8px",
+                            background: "#111",
+                            position: "relative",
+                          }}
+                        >
+                          <img
+                            src={
+                              item.image || item.image_url
+                                ? `/api/image?url=${encodeURIComponent(item.image || item.image_url)}`
+                                : "/images/image-404.png"
+                            }
+                            alt={item.title}
+                            style={{
+                              width: "100%",
+                              height: "100%",
+                              objectFit: "cover",
+                            }}
+                          />
+                          <span
+                            style={{
+                              position: "absolute",
+                              top: 6,
+                              left: 6,
+                              background: "rgba(0,0,0,0.78)",
+                              color: "#c084fc",
+                              padding: "2px 6px",
+                              borderRadius: "4px",
+                              fontSize: "0.7rem",
+                              fontWeight: 600,
+                            }}
+                          >
+                            {item.provider}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            fontSize: "0.85rem",
+                            fontWeight: 600,
+                            color: "#fff",
+                            marginBottom: "8px",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            display: "-webkit-box",
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: "vertical",
+                          }}
+                          title={item.title}
+                        >
+                          {item.title}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const knownMalId =
+                              details?.malid ||
+                              details?.MalID ||
+                              (!isNaN(Number(id)) && Number(id) > 0
+                                ? Number(id)
+                                : null);
+                            if (knownMalId) {
+                              try {
+                                await apiPost("/api/mal/link", {
+                                  id: item.id,
+                                  MalID: knownMalId,
+                                  type,
+                                  provider: item.provider,
+                                  title: item.title,
+                                  image: item.image || item.image_url || null,
+                                });
+                              } catch (_) {}
+                            }
+                            setId(item.id);
+                            setLocalMalProvider(item.provider);
+                            setDetails(null);
+                          }}
+                          style={{
+                            width: "100%",
+                            padding: "6px 10px",
+                            borderRadius: "6px",
+                            border: "none",
+                            background: "var(--accent)",
+                            color: "#fff",
+                            fontSize: "0.8rem",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {details?.malid ||
+                          details?.MalID ||
+                          (!isNaN(Number(id)) && Number(id) > 0)
+                            ? "Link & Open"
+                            : "Open"}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : isSearchingMapping ? (
                 <div
                   style={{
                     textAlign: "center",
@@ -4629,6 +4936,29 @@ export default function InfoView({
                         </span>
                       </button>
                     )}
+
+                    {type === "Anime" &&
+                      (isAutoScheduled ||
+                        !(
+                          String(details?.status || "")
+                            .toLowerCase()
+                            .includes("completed") ||
+                          String(details?.status || "")
+                            .toLowerCase()
+                            .includes("finished")
+                        )) && (
+                        <button
+                          type="button"
+                          onClick={handleToggleAutoSchedule}
+                          className={`btn-action-base btn-autocheck ${isAutoScheduled ? "active" : ""}`}
+                          title="Automatically check & download new episodes 1h after airing"
+                        >
+                          <CalendarClock size={16} />
+                          <span>
+                            {isAutoScheduled ? "Auto-Check On" : "Auto-Check"}
+                          </span>
+                        </button>
+                      )}
 
                     {hasAnyDownloads && (
                       <button

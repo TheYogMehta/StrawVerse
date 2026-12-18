@@ -1,5 +1,22 @@
 # Changelog
 
+# [13.1.0] - 2026-12-18
+
+### Features
+
+- **Schedule & Auto-Check Downloads:**
+  - Added a **Schedule** page in the sidebar featuring an **Auto-Check Queue** (next-check countdown, last-checked time, **Check Now**, and remove controls) and a **Weekly Airing Schedule** view matching Discover's Airing Calendar.
+  - Added an **Auto-Check** button on ongoing Anime Info pages to automatically check your selected provider 1 hour after airing, retry every 1 hour until the episode appears, queue new episodes with download-queue rate limiting, schedule the next check for the following episode's air date (or 1 week if not posted yet), and automatically stop once the series is completed.
+- **Hide Anime Filter:** Added per-title hide/unhide support and a **Hidden** filter in Discover/Filters so unwanted titles can be tucked away cleanly.
+- **Direct Provider Search on Unmapped Entries:** Added a **Search Providers** mode alongside **Database Mapping** on unmapped Info pages so you can search all installed providers directly and link or open entries right away.
+- **WebSocket Sync & Distributed Schedule Updates:** Added persistent auto-reconnecting WebSocket support across Desktop & Android for instant sync notifications, mapping/report RPCs, and distributed LiveChart schedule/info resolution.
+
+### Fixes
+
+- **Downloaded Filter & Pagination:** Fixed **Hide Downloaded**, **Downloaded Only**, and **Not Downloaded** filters to return full paginated results across the entire catalog rather than filtering only the current page, and persisted filter selections across app restarts.
+- **Local Library Folder Scanner & Semi-Manual Mapping:** Added local library folder discovery across all configured Anime, Manga, and Movies library paths (matching normalized titles, stripping `(year)` suffixes, and reading saved metadata IDs) with a refresh progress indicator, an Unlink All confirmation action, and an Unmapped view for manual linking.
+- **Open Folder & Info Navigation Fixes:** Fixed `Open Folder` path resolution for Season subfolders, preserved Schedule tab/day/scroll state when navigating back from Info pages, and fixed legacy `anime_old` / `manga_old` references.
+
 # [13.0.2] - 2026-12-18
 
 ### Fixes

@@ -34,22 +34,6 @@ export default function CatalogHeader({
             <h1 className="catalog-title">Discover</h1>
           )}
           {provider === "mal" && <h1 className="catalog-title">Filters</h1>}
-          {provider === "provider" && type === "Anime" && (
-            <div className="discover-sub-tabs">
-              <button
-                onClick={() => onSubTabChange && onSubTabChange("latest")}
-                className={`discover-sub-tab ${discoverTab === "latest" ? "active" : ""}`}
-              >
-                Latest
-              </button>
-              <button
-                onClick={() => onSubTabChange && onSubTabChange("calendar")}
-                className={`discover-sub-tab ${discoverTab === "calendar" ? "active" : ""}`}
-              >
-                Airing Calendar
-              </button>
-            </div>
-          )}
         </div>
 
         {showTypeToggle && (

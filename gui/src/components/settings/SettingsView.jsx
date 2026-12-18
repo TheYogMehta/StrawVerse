@@ -175,6 +175,16 @@ export default function SettingsView({
   const [animeLibraryPaths, setAnimeLibraryPaths] = useState([]);
   const [mangaLibraryPaths, setMangaLibraryPaths] = useState([]);
   const [moviesLibraryPaths, setMoviesLibraryPaths] = useState([]);
+  const [tagRescanState, setTagRescanState] = useState(null);
+  const [unmappedModal, setUnmappedModal] = useState({
+    open: false,
+    loading: false,
+    items: [],
+    activeItem: null,
+    searchQuery: "",
+    searching: false,
+    results: [],
+  });
   const [mangaAutoScrollSpeed, setMangaAutoScrollSpeed] = useState(2);
   const [browsingFolder, setBrowsingFolder] = useState(false);
   const [animeNamingScheme, setAnimeNamingScheme] = useState("default");
@@ -389,6 +399,199 @@ export default function SettingsView({
           ? setAnimeLibraryPaths
           : setMangaLibraryPaths;
     setter((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const handleUnlinkAllLibrary = async () => {
+    const confirmed = await swalConfirm(
+      "Unlink All Library Mappings?",
+      `This will remove all auto-linked ${tagType} tracker mappings so you can rescan or map them manually.`,
+      "Unlink All",
+    );
+    if (!confirmed) return;
+    try {
+      const data = await apiPost("/api/library/unlink-all", { type: tagType });
+      if (window.catalogCache) {
+        delete window.catalogCache[`${tagType}_local`];
+        delete window.catalogCache[`${tagType}_mal`];
+        delete window.catalogCache[`${tagType}_provider`];
+      }
+      if (data?.ok) {
+        swalSuccess(
+          "Unlinked",
+          `All auto-linked ${tagType} library mappings have been removed.`,
+        );
+      } else {
+        swalError("Error", data?.error || "Failed to unlink mappings.");
+      }
+    } catch (err) {
+      swalError("Error", err.message || "Failed to unlink mappings.");
+    }
+  };
+
+  const openUnmappedModal = async () => {
+    setUnmappedModal({
+      open: true,
+      loading: true,
+      items: [],
+      activeItem: null,
+      searchQuery: "",
+      searching: false,
+      results: [],
+    });
+    try {
+      const res = await fetch(
+        `/api/library/unmapped?type=${encodeURIComponent(tagType)}`,
+      );
+      const data = await res.json();
+      setUnmappedModal((prev) => ({
+        ...prev,
+        loading: false,
+        items: Array.isArray(data?.items) ? data.items : [],
+      }));
+    } catch (err) {
+      setUnmappedModal((prev) => ({ ...prev, loading: false }));
+      swalError("Error", err.message || "Failed to load unmapped folders.");
+    }
+  };
+
+  const searchUnmappedMatches = async (query) => {
+    const q = String(query || "").trim();
+    if (!q) return;
+    setUnmappedModal((prev) => ({ ...prev, searching: true, results: [] }));
+    try {
+      const res = await fetch(
+        `/api/library/unmapped-search?type=${encodeURIComponent(tagType)}&query=${encodeURIComponent(q)}`,
+      );
+      const data = await res.json();
+      setUnmappedModal((prev) => ({
+        ...prev,
+        searching: false,
+        results: Array.isArray(data?.results) ? data.results : [],
+      }));
+    } catch (_) {
+      setUnmappedModal((prev) => ({ ...prev, searching: false }));
+    }
+  };
+
+  const handleSelectUnmappedItem = (item) => {
+    const cleanQ = String(item.folder_name || item.title || "")
+      .replace(/\s*(\(\d{4}\)|\[[^\]]*\])\s*/g, " ")
+      .replace(/["']/g, "")
+      .trim();
+    setUnmappedModal((prev) => ({
+      ...prev,
+      activeItem: item,
+      searchQuery: cleanQ,
+      results: [],
+    }));
+    if (cleanQ) {
+      searchUnmappedMatches(cleanQ);
+    }
+  };
+
+  const handleMapUnmappedItem = async (item, match) => {
+    try {
+      const data = await apiPost("/api/library/map-item", {
+        type: tagType,
+        id: item.id,
+        malid: match.malid || match.MalID || null,
+        anilistId: match.anilistId || match.anilist_id || null,
+        mangabakaId: match.mangabakaId || match.mangabaka_id || null,
+        title: match.title || null,
+      });
+      if (data?.ok) {
+        if (window.catalogCache) {
+          delete window.catalogCache[`${tagType}_local`];
+          delete window.catalogCache[`${tagType}_mal`];
+          delete window.catalogCache[`${tagType}_provider`];
+        }
+        setUnmappedModal((prev) => ({
+          ...prev,
+          items: prev.items.filter((i) => i.id !== item.id),
+          activeItem: null,
+          results: [],
+        }));
+      } else {
+        swalError("Link Failed", data?.error || "Could not link folder.");
+      }
+    } catch (err) {
+      swalError("Link Failed", err.message || "Could not link folder.");
+    }
+  };
+
+  const handleRescanTagFolders = async (tagName, tagSources = []) => {
+    if (tagRescanState) return;
+    const folders = tagSources.map((s) => s?.path).filter(Boolean);
+    setTagRescanState({
+      tagName,
+      current: 0,
+      total: 0,
+      folderName: "Starting scan...",
+      linked: 0,
+    });
+    try {
+      const response = await fetch("/api/library/rescan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: tagType,
+          folders: folders.length > 0 ? folders : undefined,
+          stream: true,
+        }),
+      });
+      if (!response.ok || !response.body) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finalResult = null;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          try {
+            const msg = JSON.parse(line);
+            if (msg.done) {
+              finalResult = msg;
+            } else {
+              setTagRescanState({
+                tagName,
+                current: msg.current || 0,
+                total: msg.total || 0,
+                folderName: msg.folderName || "",
+                linked: msg.linked || 0,
+              });
+            }
+          } catch (_) {}
+        }
+      }
+      if (window.catalogCache) {
+        delete window.catalogCache[`${tagType}_local`];
+        delete window.catalogCache[`${tagType}_mal`];
+        delete window.catalogCache[`${tagType}_provider`];
+      }
+      if (finalResult?.ok !== false) {
+        const linked = finalResult?.linked || 0;
+        swalSuccess(
+          "Library Scanned",
+          `Checked ${tagType} folders (${linked} folder${linked === 1 ? "" : "s"} linked/updated).`,
+        );
+      } else {
+        swalError(
+          "Scan Failed",
+          finalResult?.error || "Could not scan library.",
+        );
+      }
+    } catch (err) {
+      swalError("Scan Failed", err.message || "Could not scan library.");
+    } finally {
+      setTagRescanState(null);
+    }
   };
 
   const renderLibraryPathsControl = (type, paths) => (
@@ -2531,13 +2734,6 @@ export default function SettingsView({
                 </SettingsRow>
 
                 <SettingsRow
-                  label="Anime Library Paths"
-                  desc="Folders StrawVerse reads your Anime library from. Leave empty to read from your Anime Download Location. Add one or more paths to keep a master library separate from where new downloads are saved."
-                >
-                  {renderLibraryPathsControl("Anime", animeLibraryPaths)}
-                </SettingsRow>
-
-                <SettingsRow
                   label="Anime Download Naming"
                   desc="Format for downloaded anime video files. Plex / Jellyfin standard includes dynamic episode zero-padding (e.g. S01E0001 for 1000+ episode anime, S01E01 for standard series)."
                 >
@@ -2821,13 +3017,6 @@ export default function SettingsView({
                 </SettingsRow>
 
                 <SettingsRow
-                  label="Manga Library Paths"
-                  desc="Folders StrawVerse reads your Manga library from. Leave empty to read from your Manga Download Location. Add one or more paths to keep a master library separate from where new downloads are saved."
-                >
-                  {renderLibraryPathsControl("Manga", mangaLibraryPaths)}
-                </SettingsRow>
-
-                <SettingsRow
                   label="Manga Download Naming"
                   desc="Naming format for downloaded manga chapter archives (.cbz files)."
                 >
@@ -2937,13 +3126,6 @@ export default function SettingsView({
                       </button>
                     )}
                   </div>
-                </SettingsRow>
-
-                <SettingsRow
-                  label="Movies & Series Library Paths"
-                  desc="Folders StrawVerse reads your Movies & Series library from. Leave empty to read from your Movies & Series Download Location. Add one or more paths to keep a master library separate from where new downloads are saved."
-                >
-                  {renderLibraryPathsControl("Movies", moviesLibraryPaths)}
                 </SettingsRow>
 
                 <SettingsRow
@@ -4122,7 +4304,116 @@ export default function SettingsView({
                           ))}
                         </div>
 
+                        {tagRescanState?.tagName === tagName && (
+                          <div
+                            style={{
+                              width: "100%",
+                              marginTop: "6px",
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: "4px",
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: "flex",
+                                justifyContent: "space-between",
+                                fontSize: "0.72rem",
+                                color: "var(--text-muted)",
+                              }}
+                            >
+                              <span
+                                style={{
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                  maxWidth: "75%",
+                                }}
+                              >
+                                Checking: {tagRescanState.folderName}
+                              </span>
+                              <span>
+                                {tagRescanState.total > 0
+                                  ? `${tagRescanState.current} / ${tagRescanState.total}`
+                                  : "..."}
+                              </span>
+                            </div>
+                            <div
+                              style={{
+                                width: "100%",
+                                height: "4px",
+                                borderRadius: "999px",
+                                background: "rgba(255,255,255,0.08)",
+                                overflow: "hidden",
+                              }}
+                            >
+                              <div
+                                style={{
+                                  height: "100%",
+                                  width: `${
+                                    tagRescanState.total > 0
+                                      ? Math.min(
+                                          100,
+                                          Math.round(
+                                            (tagRescanState.current /
+                                              tagRescanState.total) *
+                                              100,
+                                          ),
+                                        )
+                                      : 15
+                                  }%`,
+                                  background: "var(--accent-primary, #e5484d)",
+                                  transition: "width 0.15s ease",
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
+
                         <div className="tag-item-actions">
+                          {!isReserved &&
+                            (tagType === "Anime" || tagType === "Manga") && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleRescanTagFolders(tagName, tagFolders)
+                                  }
+                                  disabled={tagRescanState !== null}
+                                  className="tag-action-btn"
+                                  title={`Rescan folders in "${tagName}"`}
+                                  aria-label={`Rescan folders in "${tagName}"`}
+                                >
+                                  <RefreshCw
+                                    size={14}
+                                    className={
+                                      tagRescanState?.tagName === tagName
+                                        ? "spin"
+                                        : ""
+                                    }
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={openUnmappedModal}
+                                  className="tag-action-btn"
+                                  title="View & manually map unmapped folders"
+                                  aria-label="View & manually map unmapped folders"
+                                >
+                                  <LinkIcon size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={handleUnlinkAllLibrary}
+                                  disabled={tagRescanState !== null}
+                                  className="tag-action-btn"
+                                  title={`Unlink all mapped ${tagType} folders`}
+                                  aria-label={`Unlink all mapped ${tagType} folders`}
+                                >
+                                  <RotateCcw size={14} />
+                                </button>
+                              </>
+                            )}
                           {!isReserved && (
                             <button
                               type="button"
@@ -4344,6 +4635,282 @@ export default function SettingsView({
           )}
         </form>
       </div>
+      {unmappedModal.open && (
+        <div
+          className="modal-backdrop"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.7)",
+            zIndex: 9999,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
+          }}
+          onClick={() => setUnmappedModal((prev) => ({ ...prev, open: false }))}
+        >
+          <div
+            className="glass-panel"
+            style={{
+              width: "100%",
+              maxWidth: 720,
+              maxHeight: "82vh",
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+              padding: 20,
+              borderRadius: 12,
+              overflow: "hidden",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: "1.05rem" }}>
+                Unmapped {tagType} Folders ({unmappedModal.items.length})
+              </h3>
+              <button
+                type="button"
+                className="tag-action-btn"
+                onClick={() =>
+                  setUnmappedModal((prev) => ({ ...prev, open: false }))
+                }
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {unmappedModal.activeItem ? (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  overflow: "hidden",
+                  flex: 1,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    fontSize: "0.85rem",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  <span>
+                    Mapping:{" "}
+                    <strong style={{ color: "var(--text-primary)" }}>
+                      {unmappedModal.activeItem.folder_name ||
+                        unmappedModal.activeItem.title}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="settings-market-btn"
+                    onClick={() =>
+                      setUnmappedModal((prev) => ({
+                        ...prev,
+                        activeItem: null,
+                        results: [],
+                      }))
+                    }
+                  >
+                    Back to list
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    searchUnmappedMatches(unmappedModal.searchQuery);
+                  }}
+                  style={{ display: "flex", gap: 8 }}
+                >
+                  <input
+                    type="text"
+                    className="settings-text-input"
+                    style={{ flex: 1 }}
+                    value={unmappedModal.searchQuery}
+                    onChange={(e) =>
+                      setUnmappedModal((prev) => ({
+                        ...prev,
+                        searchQuery: e.target.value,
+                      }))
+                    }
+                    placeholder="Search MAL / AniList / MangaBaka title..."
+                  />
+                  <button type="submit" className="btn-create-tag">
+                    Search
+                  </button>
+                </form>
+
+                <div
+                  style={{
+                    overflowY: "auto",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                    flex: 1,
+                  }}
+                >
+                  {unmappedModal.searching ? (
+                    <div style={{ padding: 16, textAlign: "center" }}>
+                      Searching...
+                    </div>
+                  ) : unmappedModal.results.length === 0 ? (
+                    <div
+                      style={{
+                        padding: 16,
+                        textAlign: "center",
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      No matches found. Try editing the search query.
+                    </div>
+                  ) : (
+                    unmappedModal.results.map((m, idx) => (
+                      <div
+                        key={`${m.malid || m.id || idx}`}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 10,
+                          padding: "8px 10px",
+                          borderRadius: 8,
+                          background: "rgba(255,255,255,0.04)",
+                          border: "1px solid rgba(255,255,255,0.08)",
+                        }}
+                      >
+                        {m.image && (
+                          <img
+                            src={m.image}
+                            alt=""
+                            style={{
+                              width: 38,
+                              height: 52,
+                              objectFit: "cover",
+                              borderRadius: 4,
+                              flexShrink: 0,
+                            }}
+                          />
+                        )}
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontWeight: 600,
+                              fontSize: "0.86rem",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {m.title}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: "0.75rem",
+                              color: "var(--text-muted)",
+                            }}
+                          >
+                            {[
+                              m.year,
+                              m.type,
+                              m.malid ? `MAL ${m.malid}` : null,
+                              m.anilistId ? `AL ${m.anilistId}` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" • ")}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-create-tag"
+                          onClick={() =>
+                            handleMapUnmappedItem(unmappedModal.activeItem, m)
+                          }
+                        >
+                          Link
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div
+                style={{
+                  overflowY: "auto",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                  flex: 1,
+                }}
+              >
+                {unmappedModal.loading ? (
+                  <div style={{ padding: 20, textAlign: "center" }}>
+                    Loading unmapped folders...
+                  </div>
+                ) : unmappedModal.items.length === 0 ? (
+                  <div
+                    style={{
+                      padding: 20,
+                      textAlign: "center",
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    All scanned {tagType} folders are mapped!
+                  </div>
+                ) : (
+                  unmappedModal.items.map((item) => (
+                    <div
+                      key={item.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
+                        padding: "8px 12px",
+                        borderRadius: 8,
+                        background: "rgba(255,255,255,0.04)",
+                        border: "1px solid rgba(255,255,255,0.08)",
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: "0.85rem",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                        title={item.folder_name || item.title}
+                      >
+                        {item.folder_name || item.title}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-create-tag"
+                        style={{ flexShrink: 0 }}
+                        onClick={() => handleSelectUnmappedItem(item)}
+                      >
+                        Map
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -4396,6 +4963,282 @@ function ChangelogRenderer({ markdown }) {
           </p>
         );
       })}
+      {unmappedModal.open && (
+        <div
+          className="modal-backdrop"
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.7)",
+            zIndex: 9999,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: 16,
+          }}
+          onClick={() => setUnmappedModal((prev) => ({ ...prev, open: false }))}
+        >
+          <div
+            className="glass-panel"
+            style={{
+              width: "100%",
+              maxWidth: 720,
+              maxHeight: "82vh",
+              display: "flex",
+              flexDirection: "column",
+              gap: 12,
+              padding: 20,
+              borderRadius: 12,
+              overflow: "hidden",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: "1.05rem" }}>
+                Unmapped {tagType} Folders ({unmappedModal.items.length})
+              </h3>
+              <button
+                type="button"
+                className="tag-action-btn"
+                onClick={() =>
+                  setUnmappedModal((prev) => ({ ...prev, open: false }))
+                }
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {unmappedModal.activeItem ? (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 10,
+                  overflow: "hidden",
+                  flex: 1,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    fontSize: "0.85rem",
+                    color: "var(--text-muted)",
+                  }}
+                >
+                  <span>
+                    Mapping:{" "}
+                    <strong style={{ color: "var(--text-primary)" }}>
+                      {unmappedModal.activeItem.folder_name ||
+                        unmappedModal.activeItem.title}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="settings-market-btn"
+                    onClick={() =>
+                      setUnmappedModal((prev) => ({
+                        ...prev,
+                        activeItem: null,
+                        results: [],
+                      }))
+                    }
+                  >
+                    Back to list
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    searchUnmappedMatches(unmappedModal.searchQuery);
+                  }}
+                  style={{ display: "flex", gap: 8 }}
+                >
+                  <input
+                    type="text"
+                    className="settings-text-input"
+                    style={{ flex: 1 }}
+                    value={unmappedModal.searchQuery}
+                    onChange={(e) =>
+                      setUnmappedModal((prev) => ({
+                        ...prev,
+                        searchQuery: e.target.value,
+                      }))
+                    }
+                    placeholder="Search MAL / AniList / MangaBaka title..."
+                  />
+                  <button type="submit" className="btn-create-tag">
+                    Search
+                  </button>
+                </form>
+
+                <div
+                  style={{
+                    overflowY: "auto",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                    flex: 1,
+                  }}
+                >
+                  {unmappedModal.searching ? (
+                    <div style={{ padding: 16, textAlign: "center" }}>
+                      Searching...
+                    </div>
+                  ) : unmappedModal.results.length === 0 ? (
+                    <div
+                      style={{
+                        padding: 16,
+                        textAlign: "center",
+                        color: "var(--text-muted)",
+                      }}
+                    >
+                      No matches found. Try editing the search query.
+                    </div>
+                  ) : (
+                    unmappedModal.results.map((m, idx) => (
+                      <div
+                        key={`${m.malid || m.id || idx}`}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 10,
+                          padding: "8px 10px",
+                          borderRadius: 8,
+                          background: "rgba(255,255,255,0.04)",
+                          border: "1px solid rgba(255,255,255,0.08)",
+                        }}
+                      >
+                        {m.image && (
+                          <img
+                            src={m.image}
+                            alt=""
+                            style={{
+                              width: 38,
+                              height: 52,
+                              objectFit: "cover",
+                              borderRadius: 4,
+                              flexShrink: 0,
+                            }}
+                          />
+                        )}
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontWeight: 600,
+                              fontSize: "0.86rem",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {m.title}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: "0.75rem",
+                              color: "var(--text-muted)",
+                            }}
+                          >
+                            {[
+                              m.year,
+                              m.type,
+                              m.malid ? `MAL ${m.malid}` : null,
+                              m.anilistId ? `AL ${m.anilistId}` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" • ")}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-create-tag"
+                          onClick={() =>
+                            handleMapUnmappedItem(unmappedModal.activeItem, m)
+                          }
+                        >
+                          Link
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div
+                style={{
+                  overflowY: "auto",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                  flex: 1,
+                }}
+              >
+                {unmappedModal.loading ? (
+                  <div style={{ padding: 20, textAlign: "center" }}>
+                    Loading unmapped folders...
+                  </div>
+                ) : unmappedModal.items.length === 0 ? (
+                  <div
+                    style={{
+                      padding: 20,
+                      textAlign: "center",
+                      color: "var(--text-muted)",
+                    }}
+                  >
+                    All scanned {tagType} folders are mapped!
+                  </div>
+                ) : (
+                  unmappedModal.items.map((item) => (
+                    <div
+                      key={item.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
+                        padding: "8px 12px",
+                        borderRadius: 8,
+                        background: "rgba(255,255,255,0.04)",
+                        border: "1px solid rgba(255,255,255,0.08)",
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: "0.85rem",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                        title={item.folder_name || item.title}
+                      >
+                        {item.folder_name || item.title}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-create-tag"
+                        style={{ flexShrink: 0 }}
+                        onClick={() => handleSelectUnmappedItem(item)}
+                      >
+                        Map
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

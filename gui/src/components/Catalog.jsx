@@ -481,6 +481,18 @@ export default function Catalog({
         }),
       }).catch(() => {});
     } else if (provider === "mal") {
+      try {
+        localStorage.setItem(
+          `catalog_filters_${type}`,
+          JSON.stringify({
+            source:
+              sourceOverride !== undefined
+                ? sourceOverride
+                : catalogSource || "mal",
+            filters: nextFilters || {},
+          }),
+        );
+      } catch (_) {}
       fetch(`/api/catalog-filters/${type}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -493,6 +505,44 @@ export default function Catalog({
         }),
       }).catch(() => {});
     }
+  };
+
+  const handleToggleHidden = async (item) => {
+    if (!item) return;
+    try {
+      const res = await apiPost(`/api/catalog-hidden/${type}/toggle`, {
+        malid: item.malid || item.MalID || null,
+        anilistId: item.anilistId || item.anilist_id || null,
+        mangabakaId: item.mangabakaId || item.mangabaka_id || null,
+        id: item.id || null,
+        title: item.title || null,
+      });
+      if (res?.ok) {
+        const shouldRemoveFromList = activeFilters.hiddenFilter !== "all";
+        if (shouldRemoveFromList) {
+          const isSame = (x) =>
+            (item.malid && x.malid && String(item.malid) === String(x.malid)) ||
+            (item.id && x.id && String(item.id) === String(x.id));
+          setData((prev) =>
+            prev?.results
+              ? { ...prev, results: prev.results.filter((x) => !isSame(x)) }
+              : prev,
+          );
+          setFetchedPages((prev) => {
+            const next = {};
+            for (const [p, arr] of Object.entries(prev || {})) {
+              next[p] = Array.isArray(arr)
+                ? arr.filter((x) => !isSame(x))
+                : arr;
+            }
+            return next;
+          });
+        }
+        if (window.catalogCache) {
+          delete window.catalogCache[`${type}_${provider}`];
+        }
+      }
+    } catch (_) {}
   };
 
   const handleResetFilters = () => {
@@ -763,10 +813,7 @@ export default function Catalog({
   const [draggedIndex, setDraggedIndex] = useState(null);
   const [dragOverIndex, setDragOverIndex] = useState(null);
 
-  const [discoverTab, setDiscoverTab] = useState(
-    () =>
-      cache?.discoverTab || sessionStorage.getItem("discover_tab") || "latest",
-  );
+  const [discoverTab, setDiscoverTab] = useState("latest");
 
   const [fetchedPages, setFetchedPages] = useState(
     () => cache?.fetchedPages || {},
@@ -1604,13 +1651,32 @@ export default function Catalog({
             fetchData(1, {}, startQuery, null);
           });
       } else if (provider === "mal" && type !== "Movies") {
+        let localSaved = null;
+        try {
+          const raw = localStorage.getItem(`catalog_filters_${type}`);
+          if (raw) localSaved = JSON.parse(raw);
+        } catch (_) {}
+        if (localSaved?.filters && typeof localSaved.filters === "object") {
+          const sSrc = localSaved.source || "mal";
+          setCatalogSource(sSrc);
+          sessionStorage.setItem(`catalog_source_${type}`, sSrc);
+          setActiveFilters(localSaved.filters);
+        }
         fetch(`/api/catalog-filters/${type}`)
           .then((r) => r.json())
           .then((res) => {
-            const savedSource = res?.source || "mal";
-            const savedFilters =
-              res?.filters && typeof res.filters === "object"
-                ? res.filters
+            const hasRemote =
+              res?.filters &&
+              typeof res.filters === "object" &&
+              Object.keys(res.filters).length > 0;
+            const savedSource =
+              (hasRemote ? res?.source : localSaved?.source) ||
+              res?.source ||
+              "mal";
+            const savedFilters = hasRemote
+              ? res.filters
+              : localSaved?.filters && typeof localSaved.filters === "object"
+                ? localSaved.filters
                 : {};
             setCatalogSource(savedSource);
             sessionStorage.setItem(`catalog_source_${type}`, savedSource);
@@ -1618,8 +1684,12 @@ export default function Catalog({
             fetchData(1, savedFilters, startQuery, null, false, savedSource);
           })
           .catch(() => {
-            setActiveFilters({});
-            fetchData(1, {}, startQuery, null);
+            const fallbackFilters =
+              localSaved?.filters && typeof localSaved.filters === "object"
+                ? localSaved.filters
+                : {};
+            setActiveFilters(fallbackFilters);
+            fetchData(1, fallbackFilters, startQuery, null);
           });
       } else {
         const savedTag = sessionStorage.getItem(`active_tag_${type}`);
@@ -2370,7 +2440,9 @@ export default function Catalog({
           showFilterToggle={
             type !== "Movies" &&
             provider === "provider" &&
-            Boolean(availableFilters && Object.keys(availableFilters).length > 0)
+            Boolean(
+              availableFilters && Object.keys(availableFilters).length > 0,
+            )
           }
           catalogSource={catalogSource}
           onCatalogSourceChange={handleCatalogSourceChange}
@@ -2574,6 +2646,22 @@ export default function Catalog({
                 </select>
               </div>
 
+              {/* 13. Hidden titles filter */}
+              <div className="filter-group">
+                <label className="filter-label">Hidden</label>
+                <select
+                  value={activeFilters.hiddenFilter || ""}
+                  onChange={(e) =>
+                    handleFilterChange("hiddenFilter", e.target.value)
+                  }
+                  className={`filter-select ${activeFilters.hiddenFilter ? "is-active" : ""}`}
+                >
+                  <option value="">Hide Hidden</option>
+                  <option value="hidden_only">Hidden Only</option>
+                  <option value="all">Show All</option>
+                </select>
+              </div>
+
               {activeFilterCount > 0 && (
                 <button
                   type="button"
@@ -2596,76 +2684,79 @@ export default function Catalog({
           isFilterPanelOpen &&
           availableFilters &&
           Object.keys(availableFilters).length > 0 && (
-          <div className="filter-panel">
-            {activeFilterCount > 0 && (
-              <div className="filter-panel-header">
-                <div className="filter-panel-left">
-                  <span className="filter-count-label">
-                    {activeFilterCount} active
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="filter-reset-btn"
-                  title="Clear all filters"
-                >
-                  <RotateCcw size={13} />
-                  <span>Reset All</span>
-                </button>
-              </div>
-            )}
-            <div className="filter-grid">
-              {provider === "local" && (
-                <div className="filter-group">
-                  <label className="filter-label">Downloads</label>
-                  <select
-                    value={activeFilters.downloadStatus || ""}
-                    onChange={(e) =>
-                      handleFilterChange("downloadStatus", e.target.value)
-                    }
-                    className={`filter-select ${activeFilters.downloadStatus ? "is-active" : ""}`}
+            <div className="filter-panel">
+              {activeFilterCount > 0 && (
+                <div className="filter-panel-header">
+                  <div className="filter-panel-left">
+                    <span className="filter-count-label">
+                      {activeFilterCount} active
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleResetFilters}
+                    className="filter-reset-btn"
+                    title="Clear all filters"
                   >
-                    <option value="">All</option>
-                    <option value="downloaded">Downloaded Only</option>
-                    <option value="not_downloaded">Not Downloaded</option>
-                  </select>
+                    <RotateCcw size={13} />
+                    <span>Reset All</span>
+                  </button>
                 </div>
               )}
-              {availableFilters && Object.keys(availableFilters).length > 0 ? (
-                Object.entries(availableFilters).map(([key, filter]) => (
-                  <div key={key} className="filter-group">
-                    <label className="filter-label">{filter.label}</label>
+              <div className="filter-grid">
+                {provider === "local" && (
+                  <div className="filter-group">
+                    <label className="filter-label">Downloads</label>
                     <select
-                      value={activeFilters[key] || ""}
-                      onChange={(e) => handleFilterChange(key, e.target.value)}
-                      className={`filter-select ${activeFilters[key] ? "is-active" : ""}`}
+                      value={activeFilters.downloadStatus || ""}
+                      onChange={(e) =>
+                        handleFilterChange("downloadStatus", e.target.value)
+                      }
+                      className={`filter-select ${activeFilters.downloadStatus ? "is-active" : ""}`}
                     >
-                      {Object.entries(filter.options).map(
-                        ([optLabel, optVal]) => (
-                          <option key={optLabel} value={optVal}>
-                            {optLabel}
-                          </option>
-                        ),
-                      )}
+                      <option value="">All</option>
+                      <option value="downloaded">Downloaded Only</option>
+                      <option value="not_downloaded">Not Downloaded</option>
                     </select>
                   </div>
-                ))
-              ) : (
-                <div
-                  style={{
-                    gridColumn: "1 / -1",
-                    fontSize: "13px",
-                    color: "var(--text-muted, rgba(255, 255, 255, 0.6))",
-                    padding: "4px 0",
-                  }}
-                >
-                  No filters available for this provider.
-                </div>
-              )}
+                )}
+                {availableFilters &&
+                Object.keys(availableFilters).length > 0 ? (
+                  Object.entries(availableFilters).map(([key, filter]) => (
+                    <div key={key} className="filter-group">
+                      <label className="filter-label">{filter.label}</label>
+                      <select
+                        value={activeFilters[key] || ""}
+                        onChange={(e) =>
+                          handleFilterChange(key, e.target.value)
+                        }
+                        className={`filter-select ${activeFilters[key] ? "is-active" : ""}`}
+                      >
+                        {Object.entries(filter.options).map(
+                          ([optLabel, optVal]) => (
+                            <option key={optLabel} value={optVal}>
+                              {optLabel}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </div>
+                  ))
+                ) : (
+                  <div
+                    style={{
+                      gridColumn: "1 / -1",
+                      fontSize: "13px",
+                      color: "var(--text-muted, rgba(255, 255, 255, 0.6))",
+                      padding: "4px 0",
+                    }}
+                  >
+                    No filters available for this provider.
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          )}
       </div>
 
       <LibraryStats
@@ -2868,6 +2959,8 @@ export default function Catalog({
               handleRemoveFromLibrary={handleRemoveFromLibrary}
               getItemTagInfo={getItemTagInfo}
               onOpenTagModal={handleOpenTagModal}
+              onToggleHidden={provider === "mal" ? handleToggleHidden : null}
+              isHiddenView={activeFilters.hiddenFilter === "hidden_only"}
             />
           )}
         </>

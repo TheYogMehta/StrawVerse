@@ -37,6 +37,8 @@ const {
   queryOne,
   queryAll,
   run,
+  mappingQueryAll,
+  lookupLocalMediaMeta,
 } = require("../utils/db");
 const ImageCacheManager = require("../utils/ImageCacheManager");
 const { getHeaders } = require("../utils/proxyHeaders");
@@ -52,12 +54,17 @@ const {
   getUserDataPath,
   getEpisodeNumberFromFilename,
   getChapterNumberFromFilename,
+  isVideoFile,
   isMangaFile,
+  hasLocalMediaFiles,
+  parseSeasonFolderNumber,
+  SEASON_FOLDER_RE,
   rankMovieCandidates,
   detectIsSingleMovie,
 } = require("../utils/constants");
 const {
   getDownloadsFolder,
+  getEffectiveDownloadLocation,
   getEffectiveLibraryPaths,
 } = require("../utils/DirectoryMaker");
 
@@ -713,11 +720,13 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
     return results;
   }
   const isAnime = AnimeManga === "Anime";
-  const mediaTable = isAnime ? "Anime" : "Manga";
+  const isMovies = AnimeManga === "Movies";
+  const mediaTable = isAnime ? "Anime" : isMovies ? "Movies" : "Manga";
 
   try {
     const config = await settingfetch();
     const { paths: libPaths } = getEffectiveLibraryPaths(AnimeManga, config);
+    const dlLocation = getEffectiveDownloadLocation(AnimeManga, config);
 
     const candidateDirs = [];
     const addDir = (d) => {
@@ -728,12 +737,32 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
         }
       }
     };
-    for (const baseDir of libPaths) {
-      addDir(path.join(baseDir, AnimeManga));
-      addDir(baseDir);
+    const baseRoots = [...libPaths];
+    if (dlLocation && !baseRoots.includes(dlLocation)) {
+      baseRoots.push(dlLocation);
     }
     const downloadsRoot = await getDownloadsFolder();
-    addDir(path.join(downloadsRoot, AnimeManga));
+    if (downloadsRoot && !baseRoots.includes(downloadsRoot)) {
+      baseRoots.push(downloadsRoot);
+    }
+    try {
+      const extraSources =
+        await require("../utils/Metadata").getLibraryFolderSources(AnimeManga);
+      for (const src of extraSources || []) {
+        if (src?.path && !baseRoots.includes(src.path)) {
+          baseRoots.push(src.path);
+        }
+      }
+    } catch (_) {}
+    for (const baseDir of baseRoots) {
+      if (isMovies) {
+        addDir(path.join(baseDir, "MoviesSeries"));
+        addDir(path.join(baseDir, "Movies"));
+      } else {
+        addDir(path.join(baseDir, AnimeManga));
+      }
+      addDir(baseDir);
+    }
 
     if (candidateDirs.length === 0) return results;
 
@@ -746,8 +775,11 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
           if (d.isDirectory()) {
             const lower = d.name.toLowerCase();
             diskFolders.add(lower);
+            const fullPath = path.join(cDir, d.name);
             if (!diskFolderPaths.has(lower)) {
-              diskFolderPaths.set(lower, path.join(cDir, d.name));
+              diskFolderPaths.set(lower, [fullPath]);
+            } else {
+              diskFolderPaths.get(lower).push(fullPath);
             }
           }
         }
@@ -759,12 +791,24 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
     const itemIds = new Set();
     const itemTitles = new Set();
     const malIdSet = new Set();
+    const anilistIdSet = new Set();
+    const mangabakaIdSet = new Set();
 
     for (const item of results) {
       if (!item) continue;
       if (item.id) itemIds.add(String(item.id));
       if (item.malid || item.MalID) {
         malIdSet.add(String(item.malid || item.MalID));
+      }
+      if (item.anilistId || item.anilist_id || item.AnilistID) {
+        anilistIdSet.add(
+          String(item.anilistId || item.anilist_id || item.AnilistID),
+        );
+      }
+      if (item.mangabakaId || item.mangabaka_id || item.MangaBakaID) {
+        mangabakaIdSet.add(
+          String(item.mangabakaId || item.mangabaka_id || item.MangaBakaID),
+        );
       }
       if (item.title) {
         itemTitles.add(String(item.title).toLowerCase().trim());
@@ -774,12 +818,18 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
     const dbRows = new Map();
     if (
       global.db &&
-      (itemIds.size > 0 || itemTitles.size > 0 || malIdSet.size > 0)
+      (itemIds.size > 0 ||
+        itemTitles.size > 0 ||
+        malIdSet.size > 0 ||
+        anilistIdSet.size > 0 ||
+        mangabakaIdSet.size > 0)
     ) {
       try {
         const idArr = Array.from(itemIds);
         const titleArr = Array.from(itemTitles);
         const malArr = Array.from(malIdSet);
+        const aniArr = Array.from(anilistIdSet);
+        const mbArr = Array.from(mangabakaIdSet);
 
         const conditions = [];
         const params = [];
@@ -793,32 +843,51 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
           );
           params.push(...titleArr);
         }
-        if (malArr.length > 0) {
+        if (!isMovies && malArr.length > 0) {
           conditions.push(`MalID IN (${malArr.map(() => "?").join(",")})`);
           params.push(...malArr);
         }
+        if (!isMovies && aniArr.length > 0) {
+          conditions.push(`AnilistID IN (${aniArr.map(() => "?").join(",")})`);
+          params.push(...aniArr);
+        }
+        if (!isMovies && mbArr.length > 0) {
+          conditions.push(`MangaBakaID IN (${mbArr.map(() => "?").join(",")})`);
+          params.push(...mbArr);
+        }
 
         if (conditions.length > 0) {
+          const selectCols = isMovies
+            ? "id, title, folder_name"
+            : "id, title, MalID, AnilistID, MangaBakaID, folder_name";
           const rows = await global.db
             .prepare(
-              `SELECT id, title, MalID, folder_name FROM ${mediaTable} WHERE ${conditions.join(" OR ")}`,
+              `SELECT ${selectCols} FROM ${mediaTable} WHERE ${conditions.join(" OR ")}`,
             )
             .all(...params);
+          const addDbRow = (key, row) => {
+            if (!dbRows.has(key)) {
+              dbRows.set(key, [row]);
+            } else {
+              dbRows.get(key).push(row);
+            }
+          };
           for (const r of rows) {
-            if (r.id) dbRows.set(String(r.id), r);
-            if (r.MalID) dbRows.set(`mal:${r.MalID}`, r);
+            if (r.id) addDbRow(String(r.id), r);
+            if (r.MalID) addDbRow(`mal:${r.MalID}`, r);
+            if (r.AnilistID) addDbRow(`ani:${r.AnilistID}`, r);
+            if (r.MangaBakaID) addDbRow(`mb:${r.MangaBakaID}`, r);
             if (r.title)
-              dbRows.set(`title:${String(r.title).toLowerCase().trim()}`, r);
+              addDbRow(`title:${String(r.title).toLowerCase().trim()}`, r);
           }
         }
       } catch (_) {}
     }
 
-    const findFolderOnDisk = (folderName) => {
-      if (!folderName) return null;
+    const findFoldersOnDisk = (folderName) => {
+      if (!folderName) return [];
       const lower = folderName.toLowerCase();
-      if (diskFolderPaths.has(lower)) return diskFolderPaths.get(lower);
-      return null;
+      return diskFolderPaths.get(lower) || [];
     };
 
     const folderEpisodesCache = new Map();
@@ -863,18 +932,36 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
               }
             } catch (_) {}
           }
-          if (
-            isMovies &&
-            eps.length === 0 &&
-            files.some(
-              (f) =>
-                f.isFile() &&
-                isVideoFile(f.name) &&
-                !f.name.startsWith(".") &&
-                !f.name.includes(".temp"),
-            )
-          ) {
-            eps.push(1);
+          if (eps.length === 0 && hasLocalMediaFiles(fPath, AnimeManga, true)) {
+            const foundFiles = [];
+            const walkMedia = async (dir) => {
+              try {
+                const entries = await fs.promises.readdir(dir, {
+                  withFileTypes: true,
+                });
+                for (const ent of entries) {
+                  if (ent.name.startsWith(".") || ent.name.includes(".temp"))
+                    continue;
+                  const full = path.join(dir, ent.name);
+                  if (ent.isDirectory()) {
+                    await walkMedia(full);
+                  } else if (ent.isFile() && isVideoFile(ent.name)) {
+                    foundFiles.push(ent.name);
+                  }
+                }
+              } catch (_) {}
+            };
+            await walkMedia(fPath);
+            const parsed = foundFiles
+              .map((n) => getEpisodeNumberFromFilename(n))
+              .filter((n) => n !== null && !isNaN(n));
+            if (parsed.length > 0) {
+              eps = parsed;
+            } else if (foundFiles.length > 0) {
+              eps = foundFiles.map((_, idx) => idx + 1);
+            } else {
+              eps.push(1);
+            }
           }
           eps = Array.from(new Set(eps));
         } else {
@@ -883,6 +970,29 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
             .map((f) => getChapterNumberFromFilename(f.name))
             .filter((n) => n !== null && !isNaN(n))
             .sort((a, b) => a - b);
+          if (eps.length === 0 && hasLocalMediaFiles(fPath, "Manga", true)) {
+            const foundFiles = [];
+            const walkManga = async (dir) => {
+              try {
+                const entries = await fs.promises.readdir(dir, {
+                  withFileTypes: true,
+                });
+                for (const ent of entries) {
+                  if (ent.name.startsWith(".") || ent.name.includes(".temp"))
+                    continue;
+                  const full = path.join(dir, ent.name);
+                  if (ent.isDirectory()) {
+                    await walkManga(full);
+                  } else if (ent.isFile() && isMangaFile(ent.name)) {
+                    foundFiles.push(ent.name);
+                  }
+                }
+              } catch (_) {}
+            };
+            await walkManga(fPath);
+            eps =
+              foundFiles.length > 0 ? foundFiles.map((_, idx) => idx + 1) : [1];
+          }
         }
         folderEpisodesCache.set(fPath, eps);
         return eps;
@@ -899,30 +1009,51 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
         : "";
       const itemMalId =
         item.malid || item.MalID ? String(item.malid || item.MalID) : null;
+      const itemAnilistId =
+        item.anilistId || item.anilist_id || item.AnilistID
+          ? String(item.anilistId || item.anilist_id || item.AnilistID)
+          : null;
+      const itemMangabakaId =
+        item.mangabakaId || item.mangabaka_id || item.MangaBakaID
+          ? String(item.mangabakaId || item.mangabaka_id || item.MangaBakaID)
+          : null;
 
-      let dbMatch = null;
-      if (item.id && dbRows.has(String(item.id))) {
-        dbMatch = dbRows.get(String(item.id));
-      } else if (itemMalId && dbRows.has(`mal:${itemMalId}`)) {
-        dbMatch = dbRows.get(`mal:${itemMalId}`);
-      } else if (cleanTitle && dbRows.has(`title:${cleanTitle}`)) {
-        dbMatch = dbRows.get(`title:${cleanTitle}`);
-      }
+      const matchedRows = [];
+      const seenRowIds = new Set();
+      const collectMatches = (key) => {
+        const list = dbRows.get(key);
+        if (!list) return;
+        for (const r of list) {
+          const rKey = r.id
+            ? String(r.id)
+            : `${r.folder_name || ""}:${r.title || ""}`;
+          if (!seenRowIds.has(rKey)) {
+            seenRowIds.add(rKey);
+            matchedRows.push(r);
+          }
+        }
+      };
+      if (item.id) collectMatches(String(item.id));
+      if (itemMalId) collectMatches(`mal:${itemMalId}`);
+      if (itemAnilistId) collectMatches(`ani:${itemAnilistId}`);
+      if (itemMangabakaId) collectMatches(`mb:${itemMangabakaId}`);
+      if (cleanTitle) collectMatches(`title:${cleanTitle}`);
 
       const folderCandidates = [];
-      if (dbMatch?.folder_name) folderCandidates.push(dbMatch.folder_name);
+      for (const dbMatch of matchedRows) {
+        if (dbMatch?.folder_name) folderCandidates.push(dbMatch.folder_name);
+        if (dbMatch?.title && dbMatch.title !== item.title) {
+          folderCandidates.push(sanitizeFolderName(dbMatch.title));
+        }
+      }
       if (item.id) folderCandidates.push(String(item.id));
       if (item.title) {
         folderCandidates.push(sanitizeFolderName(item.title));
       }
-      if (dbMatch?.title && dbMatch.title !== item.title) {
-        folderCandidates.push(sanitizeFolderName(dbMatch.title));
-      }
 
       let allDownloaded = [];
       for (const cand of folderCandidates) {
-        const fPath = findFolderOnDisk(cand);
-        if (fPath) {
+        for (const fPath of findFoldersOnDisk(cand)) {
           const eps = await getFolderEpisodes(fPath);
           if (eps.length > 0) {
             allDownloaded = Array.from(
@@ -932,9 +1063,62 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
         }
       }
 
+      // Season-subfolder fallback: e.g. "Show Name Season 2" stored under "Show Name/Season 02"
+      if (allDownloaded.length === 0 && (isAnime || isMovies) && item.title) {
+        const seasonTitleMatch = String(item.title).match(
+          /^(.+?)\s+(?:season\s*(\d+)|(\d+)(?:st|nd|rd|th)\s+season|s(\d+))$/i,
+        );
+        if (seasonTitleMatch) {
+          const baseTitle = seasonTitleMatch[1].trim();
+          const targetSeason = parseInt(
+            seasonTitleMatch[2] || seasonTitleMatch[3] || seasonTitleMatch[4],
+            10,
+          );
+          if (baseTitle && targetSeason > 0) {
+            for (const fPath of findFoldersOnDisk(
+              sanitizeFolderName(baseTitle),
+            )) {
+              try {
+                const subEntries = await fs.promises.readdir(fPath, {
+                  withFileTypes: true,
+                });
+                for (const sub of subEntries) {
+                  if (!sub.isDirectory()) continue;
+                  if (parseSeasonFolderNumber(sub.name) === targetSeason) {
+                    const seasonPath = path.join(fPath, sub.name);
+                    const sFiles = await fs.promises.readdir(seasonPath, {
+                      withFileTypes: true,
+                    });
+                    const sEps = sFiles
+                      .filter(
+                        (sf) =>
+                          sf.isFile() &&
+                          isVideoFile(sf.name) &&
+                          !sf.name.startsWith(".") &&
+                          !sf.name.includes(".temp"),
+                      )
+                      .map((sf) => getEpisodeNumberFromFilename(sf.name))
+                      .filter((n) => n !== null && !isNaN(n));
+                    if (sEps.length > 0) {
+                      allDownloaded = Array.from(
+                        new Set([...allDownloaded, ...sEps]),
+                      ).sort((a, b) => a - b);
+                    } else if (
+                      hasLocalMediaFiles(seasonPath, AnimeManga, true)
+                    ) {
+                      allDownloaded = [1];
+                    }
+                  }
+                }
+              } catch (_) {}
+            }
+          }
+        }
+      }
+
       if (allDownloaded.length > 0) {
         item.Downloaded = allDownloaded;
-        if (isAnime) {
+        if (isAnime || isMovies) {
           item.DownloadedEpisodes = allDownloaded;
         } else {
           item.DownloadedChapters = allDownloaded;
@@ -946,6 +1130,109 @@ async function enrichResultsWithDownloads(results, AnimeManga) {
   }
 
   return results;
+}
+
+async function getDownloadedTrackerFilterIds(AnimeManga) {
+  const isAnime = AnimeManga === "Anime";
+  const dbTable = isAnime ? "Anime" : "Manga";
+  const malIds = new Set();
+  const aniIds = new Set();
+  const mbIds = new Set();
+  const titles = new Set();
+
+  try {
+    const config = await settingfetch();
+    const { paths: libPaths } = getEffectiveLibraryPaths(AnimeManga, config);
+    const dlLocation = getEffectiveDownloadLocation(AnimeManga, config);
+    const baseRoots = [...libPaths];
+    if (dlLocation && !baseRoots.includes(dlLocation)) {
+      baseRoots.push(dlLocation);
+    }
+    const downloadsRoot = await getDownloadsFolder();
+    if (downloadsRoot && !baseRoots.includes(downloadsRoot)) {
+      baseRoots.push(downloadsRoot);
+    }
+    try {
+      const extraSources =
+        await require("../utils/Metadata").getLibraryFolderSources(AnimeManga);
+      for (const src of extraSources || []) {
+        if (src?.path && !baseRoots.includes(src.path)) {
+          baseRoots.push(src.path);
+        }
+      }
+    } catch (_) {}
+
+    const diskFolders = new Set();
+    for (const baseDir of baseRoots) {
+      for (const cDir of [path.join(baseDir, AnimeManga), baseDir]) {
+        if (!cDir || !fs.existsSync(cDir)) continue;
+        try {
+          const entries = await fs.promises.readdir(cDir, {
+            withFileTypes: true,
+          });
+          for (const d of entries) {
+            if (
+              d.isDirectory() &&
+              d.name !== "Anime" &&
+              d.name !== "Manga" &&
+              d.name !== "Movies" &&
+              d.name !== "MoviesSeries" &&
+              !d.name.startsWith(".")
+            ) {
+              diskFolders.add(d.name.toLowerCase());
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (diskFolders.size === 0) {
+      return { malIds, aniIds, mbIds, titles };
+    }
+
+    const dbMatchedFolders = new Set();
+    if (global.db) {
+      const rows =
+        (await global.db
+          .prepare(
+            `SELECT id, title, folder_name, MalID, AnilistID, MangaBakaID FROM ${dbTable}`,
+          )
+          .all()) || [];
+      for (const r of rows) {
+        const candidates = [
+          r.folder_name,
+          r.id,
+          r.title ? sanitizeFolderName(r.title) : null,
+        ].filter(Boolean);
+        const onDisk = candidates.some((c) =>
+          diskFolders.has(String(c).toLowerCase()),
+        );
+        if (!onDisk) continue;
+        for (const c of candidates) {
+          dbMatchedFolders.add(String(c).toLowerCase());
+        }
+        const mNum = r.MalID ? parseInt(r.MalID, 10) : NaN;
+        if (Number.isInteger(mNum) && mNum > 0) malIds.add(mNum);
+        const aNum = r.AnilistID ? parseInt(r.AnilistID, 10) : NaN;
+        if (Number.isInteger(aNum) && aNum > 0) aniIds.add(aNum);
+        const mbNum = r.MangaBakaID ? parseInt(r.MangaBakaID, 10) : NaN;
+        if (Number.isInteger(mbNum) && mbNum > 0) mbIds.add(mbNum);
+        if (r.title) titles.add(String(r.title).toLowerCase().trim());
+      }
+    }
+
+    for (const df of diskFolders) {
+      if (!dbMatchedFolders.has(df)) {
+        titles.add(df);
+      }
+    }
+  } catch (err) {
+    logger.warn(
+      `[getDownloadedTrackerFilterIds] Error collecting downloaded IDs: ${err.message}`,
+    );
+  }
+
+  return { malIds, aniIds, mbIds, titles };
 }
 
 async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
@@ -1135,6 +1422,112 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
       conditions.push("LOWER(status) = ?");
       params.push(s);
     }
+  }
+
+  if (filters?.downloadStatus) {
+    const dlStatus = String(filters.downloadStatus).toLowerCase().trim();
+    if (
+      dlStatus === "downloaded" ||
+      dlStatus === "not_downloaded" ||
+      dlStatus === "nondownloaded"
+    ) {
+      const { malIds, aniIds, mbIds } =
+        await getDownloadedTrackerFilterIds(AnimeManga);
+      const idClauses = [];
+      if (malIds.size > 0) {
+        idClauses.push(`malid IN (${Array.from(malIds).join(",")})`);
+      }
+      if (aniIds.size > 0 && tableColNames.includes("anilist_id")) {
+        idClauses.push(`anilist_id IN (${Array.from(aniIds).join(",")})`);
+      }
+      if (mbIds.size > 0 && tableColNames.includes("mangabaka_id")) {
+        idClauses.push(`mangabaka_id IN (${Array.from(mbIds).join(",")})`);
+      }
+
+      if (dlStatus === "downloaded") {
+        if (idClauses.length > 0) {
+          conditions.push(`(${idClauses.join(" OR ")})`);
+        } else {
+          conditions.push("1 = 0");
+        }
+      } else if (idClauses.length > 0) {
+        const negClauses = [];
+        if (malIds.size > 0) {
+          negClauses.push(
+            `(malid IS NULL OR malid NOT IN (${Array.from(malIds).join(",")}))`,
+          );
+        }
+        if (aniIds.size > 0 && tableColNames.includes("anilist_id")) {
+          negClauses.push(
+            `(anilist_id IS NULL OR anilist_id NOT IN (${Array.from(aniIds).join(",")}))`,
+          );
+        }
+        if (mbIds.size > 0 && tableColNames.includes("mangabaka_id")) {
+          negClauses.push(
+            `(mangabaka_id IS NULL OR mangabaka_id NOT IN (${Array.from(mbIds).join(",")}))`,
+          );
+        }
+        conditions.push(`(${negClauses.join(" AND ")})`);
+      }
+    }
+  }
+
+  if (filters?.hiddenFilter !== "all") {
+    try {
+      const hiddenList =
+        (await getKeyValue("Settings", `hidden_catalog_items_${AnimeManga}`)) ||
+        [];
+      if (Array.isArray(hiddenList) && hiddenList.length > 0) {
+        const hMal = new Set();
+        const hAni = new Set();
+        const hMb = new Set();
+        for (const h of hiddenList) {
+          const m = h?.malid ? parseInt(h.malid, 10) : NaN;
+          if (Number.isInteger(m) && m > 0) hMal.add(m);
+          const a = h?.anilistId ? parseInt(h.anilistId, 10) : NaN;
+          if (Number.isInteger(a) && a > 0) hAni.add(a);
+          const mb = h?.mangabakaId ? parseInt(h.mangabakaId, 10) : NaN;
+          if (Number.isInteger(mb) && mb > 0) hMb.add(mb);
+        }
+        const hClauses = [];
+        if (hMal.size > 0) {
+          hClauses.push(`malid IN (${Array.from(hMal).join(",")})`);
+        }
+        if (hAni.size > 0 && tableColNames.includes("anilist_id")) {
+          hClauses.push(`anilist_id IN (${Array.from(hAni).join(",")})`);
+        }
+        if (hMb.size > 0 && tableColNames.includes("mangabaka_id")) {
+          hClauses.push(`mangabaka_id IN (${Array.from(hMb).join(",")})`);
+        }
+        if (filters?.hiddenFilter === "hidden_only") {
+          if (hClauses.length > 0) {
+            conditions.push(`(${hClauses.join(" OR ")})`);
+          } else {
+            conditions.push("1 = 0");
+          }
+        } else if (hClauses.length > 0) {
+          const negH = [];
+          if (hMal.size > 0) {
+            negH.push(
+              `(malid IS NULL OR malid NOT IN (${Array.from(hMal).join(",")}))`,
+            );
+          }
+          if (hAni.size > 0 && tableColNames.includes("anilist_id")) {
+            negH.push(
+              `(anilist_id IS NULL OR anilist_id NOT IN (${Array.from(hAni).join(",")}))`,
+            );
+          }
+          if (hMb.size > 0 && tableColNames.includes("mangabaka_id")) {
+            negH.push(
+              `(mangabaka_id IS NULL OR mangabaka_id NOT IN (${Array.from(hMb).join(",")}))`,
+            );
+          }
+          conditions.push(`(${negH.join(" AND ")})`);
+        }
+      } else if (filters?.hiddenFilter === "hidden_only") {
+        conditions.push("1 = 0");
+      }
+    } catch (_) {}
   }
 
   const whereClause = conditions.join(" AND ");
@@ -2429,6 +2822,77 @@ router.post("/api/catalog-filters/:type", async (req, res) => {
   }
 });
 
+router.get("/api/catalog-hidden/:type", async (req, res) => {
+  try {
+    const type =
+      req.params.type === "Manga"
+        ? "Manga"
+        : req.params.type === "Movies"
+          ? "Movies"
+          : "Anime";
+    const items =
+      (await getKeyValue("Settings", `hidden_catalog_items_${type}`)) || [];
+    res.json({ items: Array.isArray(items) ? items : [] });
+  } catch (err) {
+    res.status(500).json({ error: err.message, items: [] });
+  }
+});
+
+router.post("/api/catalog-hidden/:type/toggle", async (req, res) => {
+  try {
+    const type =
+      req.params.type === "Manga"
+        ? "Manga"
+        : req.params.type === "Movies"
+          ? "Movies"
+          : "Anime";
+    const { malid, anilistId, mangabakaId, id, title } = req.body || {};
+    const key = `hidden_catalog_items_${type}`;
+    const existing = (await getKeyValue("Settings", key)) || [];
+    const list = Array.isArray(existing) ? [...existing] : [];
+
+    const matches = (entry) => {
+      if (!entry) return false;
+      if (malid && entry.malid && String(entry.malid) === String(malid))
+        return true;
+      if (
+        anilistId &&
+        entry.anilistId &&
+        String(entry.anilistId) === String(anilistId)
+      )
+        return true;
+      if (
+        mangabakaId &&
+        entry.mangabakaId &&
+        String(entry.mangabakaId) === String(mangabakaId)
+      )
+        return true;
+      if (id && entry.id && String(entry.id) === String(id)) return true;
+      return false;
+    };
+
+    const idx = list.findIndex(matches);
+    let hidden = false;
+    if (idx !== -1) {
+      list.splice(idx, 1);
+      hidden = false;
+    } else {
+      list.push({
+        malid: malid || null,
+        anilistId: anilistId || null,
+        mangabakaId: mangabakaId || null,
+        id: id || null,
+        title: title || null,
+      });
+      hidden = true;
+    }
+    await setKeyValue("Settings", key, list);
+    res.json({ ok: true, hidden, items: list });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 router.post(
   [
     "/api/count/:AnimeManga/:provider",
@@ -3254,39 +3718,36 @@ router.post(
                   } catch (_) {}
 
                   try {
-                    const axiosClient = global.axios || require("axios");
-                    axiosClient
-                      .post(
-                        "https://strawverse.theyogmehta.online/api/unmapped/report",
-                        {
-                          id: targetId,
-                          provider: targetProvider,
-                          media_type: "Anime",
-                          name: validAnimeTitle,
-                          image_url:
-                            unmappedData.image_url ||
-                            unmappedData.image ||
-                            data.image_url ||
-                            null,
-                          type: unmappedData.type || data.type || "TV",
-                          episodes:
-                            cleanEpCount(unmappedData.episodes) ||
-                            cleanEpCount(data.episodes) ||
-                            (data.totalEpisodes
-                              ? String(data.totalEpisodes)
-                              : null),
-                          status:
-                            unmappedData.status || data.status || "Unknown",
-                          season: unmappedData.season || data.season || null,
-                          year: unmappedData.year
-                            ? parseInt(unmappedData.year, 10)
-                            : data.year
-                              ? parseInt(data.year, 10)
-                              : null,
-                        },
-                        { timeout: 5000 },
-                      )
-                      .catch(() => {});
+                    const { sendWsRpc } = require("../utils/wsClient");
+                    sendWsRpc(
+                      "unmapped_report",
+                      {
+                        id: targetId,
+                        provider: targetProvider,
+                        media_type: "Anime",
+                        name: validAnimeTitle,
+                        image_url:
+                          unmappedData.image_url ||
+                          unmappedData.image ||
+                          data.image_url ||
+                          null,
+                        type: unmappedData.type || data.type || "TV",
+                        episodes:
+                          cleanEpCount(unmappedData.episodes) ||
+                          cleanEpCount(data.episodes) ||
+                          (data.totalEpisodes
+                            ? String(data.totalEpisodes)
+                            : null),
+                        status: unmappedData.status || data.status || "Unknown",
+                        season: unmappedData.season || data.season || null,
+                        year: unmappedData.year
+                          ? parseInt(unmappedData.year, 10)
+                          : data.year
+                            ? parseInt(data.year, 10)
+                            : null,
+                      },
+                      5000,
+                    ).catch(() => {});
                   } catch (_) {}
                 }
               },
@@ -3309,12 +3770,8 @@ router.post(
               reportMapping: async (mappingReport) => {
                 if (!mappingReport) return;
                 try {
-                  const axiosClient = global.axios || require("axios");
-                  await axiosClient.post(
-                    "https://strawverse.theyogmehta.online/api/pahe/report",
-                    mappingReport,
-                    { timeout: 5000 },
-                  );
+                  const { sendWsRpc } = require("../utils/wsClient");
+                  await sendWsRpc("pahe_report", mappingReport, 5000);
                 } catch (_) {}
               },
             };
@@ -3566,40 +4023,38 @@ router.post(
                       } catch (_) {}
 
                       try {
-                        const axiosClient = global.axios || require("axios");
-                        axiosClient
-                          .post(
-                            "https://strawverse.theyogmehta.online/api/unmapped/report",
-                            {
-                              id: targetId,
-                              provider: targetProvider,
-                              media_type: "Manga",
-                              name: validMangaTitle,
-                              image_url:
-                                unmappedData.image_url ||
-                                unmappedData.image ||
-                                data.image_url ||
-                                null,
-                              type: unmappedData.type || data.type || "Manga",
-                              episodes:
-                                cleanEpCount(unmappedData.episodes) ||
-                                cleanEpCount(unmappedData.chapters) ||
-                                cleanEpCount(data.chapters) ||
-                                (data.totalChapters
-                                  ? String(data.totalChapters)
-                                  : null),
-                              status:
-                                unmappedData.status || data.status || "Unknown",
-                              season: unmappedData.season || null,
-                              year: unmappedData.year
-                                ? parseInt(unmappedData.year, 10)
-                                : data.year
-                                  ? parseInt(data.year, 10)
-                                  : null,
-                            },
-                            { timeout: 5000 },
-                          )
-                          .catch(() => {});
+                        const { sendWsRpc } = require("../utils/wsClient");
+                        sendWsRpc(
+                          "unmapped_report",
+                          {
+                            id: targetId,
+                            provider: targetProvider,
+                            media_type: "Manga",
+                            name: validMangaTitle,
+                            image_url:
+                              unmappedData.image_url ||
+                              unmappedData.image ||
+                              data.image_url ||
+                              null,
+                            type: unmappedData.type || data.type || "Manga",
+                            episodes:
+                              cleanEpCount(unmappedData.episodes) ||
+                              cleanEpCount(unmappedData.chapters) ||
+                              cleanEpCount(data.chapters) ||
+                              (data.totalChapters
+                                ? String(data.totalChapters)
+                                : null),
+                            status:
+                              unmappedData.status || data.status || "Unknown",
+                            season: unmappedData.season || null,
+                            year: unmappedData.year
+                              ? parseInt(unmappedData.year, 10)
+                              : data.year
+                                ? parseInt(data.year, 10)
+                                : null,
+                          },
+                          5000,
+                        ).catch(() => {});
                       } catch (_) {}
                     }
                   },
@@ -4026,35 +4481,32 @@ router.post(
                       data.year ? parseInt(data.year, 10) : null,
                     );
 
-                  const axiosClient = global.axios || require("axios");
-                  axiosClient
-                    .post(
-                      "https://strawverse.theyogmehta.online/api/unmapped/report",
-                      {
-                        id: String(id),
-                        provider: targetProvider,
-                        media_type: AnimeManga,
-                        name: reportTitle,
-                        image_url: data.image_url || data.image || null,
-                        type:
-                          data.type ||
-                          (AnimeManga === "Anime" ? "TV" : "Manga"),
-                        episodes:
-                          cleanEpCount(data.episodes) ||
-                          cleanEpCount(data.chapters) ||
-                          (data.totalEpisodes
-                            ? String(data.totalEpisodes)
-                            : null) ||
-                          (data.totalChapters
-                            ? String(data.totalChapters)
-                            : null),
-                        status: data.status || "Unknown",
-                        season: data.season || null,
-                        year: data.year ? parseInt(data.year, 10) : null,
-                      },
-                      { timeout: 5000 },
-                    )
-                    .catch(() => {});
+                  const { sendWsRpc } = require("../utils/wsClient");
+                  sendWsRpc(
+                    "unmapped_report",
+                    {
+                      id: String(id),
+                      provider: targetProvider,
+                      media_type: AnimeManga,
+                      name: reportTitle,
+                      image_url: data.image_url || data.image || null,
+                      type:
+                        data.type || (AnimeManga === "Anime" ? "TV" : "Manga"),
+                      episodes:
+                        cleanEpCount(data.episodes) ||
+                        cleanEpCount(data.chapters) ||
+                        (data.totalEpisodes
+                          ? String(data.totalEpisodes)
+                          : null) ||
+                        (data.totalChapters
+                          ? String(data.totalChapters)
+                          : null),
+                      status: data.status || "Unknown",
+                      season: data.season || null,
+                      year: data.year ? parseInt(data.year, 10) : null,
+                    },
+                    5000,
+                  ).catch(() => {});
                 }
               }
             } catch (_) {}
@@ -4244,21 +4696,14 @@ router.post(
             isCjkTitle(data.title)
           ) {
             try {
-              const titleRes = await fetch(
-                `https://strawverse.theyogmehta.online/api/title/${AnimeManga}/${data.malid}`,
-              );
-              if (titleRes.ok) {
-                const tData = await titleRes.json();
-                if (tData && tData.title) {
-                  data.title = tData.title;
-                  try {
-                    await global.db
-                      .prepare(
-                        `UPDATE ${AnimeManga} SET title = ? WHERE id = ?`,
-                      )
-                      .run(data.title, id);
-                  } catch (_) {}
-                }
+              const tData = await lookupLocalMediaMeta(AnimeManga, data.malid);
+              if (tData && tData.title) {
+                data.title = tData.title;
+                try {
+                  await global.db
+                    .prepare(`UPDATE ${AnimeManga} SET title = ? WHERE id = ?`)
+                    .run(data.title, id);
+                } catch (_) {}
               }
             } catch (_) {}
           }
@@ -5297,27 +5742,20 @@ router.get("/api/image", async (req, res) => {
           } catch (_) {}
         }
 
-        // Fire-and-forget report to server
-        axios
-          .post(
-            "https://strawverse.theyogmehta.online/api/mal/broken-image",
-            {
-              malid,
-              url: decodedUrl,
-              title,
-              type: mediaType,
-            },
-            {
-              headers: {
-                "Content-Type": "application/json",
-                "User-Agent": "StrawVerse-Client",
-              },
-              timeout: 5000,
-            },
-          )
-          .catch((rErr) => {
-            logger.debug(`Failed to report broken MAL image: ${rErr.message}`);
-          });
+        // Fire-and-forget report to server over WebSocket RPC
+        const { sendWsRpc } = require("../utils/wsClient");
+        sendWsRpc(
+          "mal_broken_image",
+          {
+            malid,
+            url: decodedUrl,
+            title,
+            type: mediaType,
+          },
+          5000,
+        ).catch((rErr) => {
+          logger.debug(`Failed to report broken MAL image: ${rErr.message}`);
+        });
       }
 
       const p404 = get404PlaceholderPath();
@@ -5785,6 +6223,7 @@ async function linkMediaItem({ oldId, malId, type, title, image }) {
     }
   }
   if (!selectedProvider) {
+    const setting = await settingfetch().catch(() => ({}));
     selectedProvider =
       itemType === "Anime"
         ? setting?.Animeprovider ||
@@ -5800,14 +6239,9 @@ async function linkMediaItem({ oldId, malId, type, title, image }) {
   if (numMalId) {
     if (!title) {
       try {
-        const titleRes = await fetch(
-          `https://strawverse.theyogmehta.online/api/title/${itemType}/${numMalId}`,
-        );
-        if (titleRes.ok) {
-          const tData = await titleRes.json();
-          if (tData && tData.title) {
-            title = tData.title;
-          }
+        const tData = await lookupLocalMediaMeta(itemType, numMalId);
+        if (tData && tData.title) {
+          title = tData.title;
         }
       } catch (_) {}
     }
@@ -6072,6 +6506,54 @@ router.post("/api/movies/resolve-provider", async (req, res) => {
       success: false,
       error: err.message || "Failed to search target extension",
     });
+  }
+});
+
+router.get("/api/mapping/search/:type", async (req, res) => {
+  try {
+    const isManga = String(req.params.type || "").toLowerCase() === "manga";
+    const cleanQ = String(req.query.q || req.query.query || "").trim();
+    if (!cleanQ) {
+      return res.json({ results: [] });
+    }
+    const limit = Math.max(
+      1,
+      Math.min(100, parseInt(req.query.limit, 10) || 15),
+    );
+    const likeQ = `%${cleanQ}%`;
+    const prefixQ = `${cleanQ.toLowerCase()}%`;
+
+    if (!isManga && global.mappingDb) {
+      const rows =
+        (await mappingQueryAll(
+          `SELECT DISTINCT a.malid, a.image_url, COALESCE(a.title, t.title) AS title
+           FROM anime a
+           LEFT JOIN anime_titles t ON a.malid = t.malid
+           WHERE a.title LIKE ? OR t.title LIKE ?
+           ORDER BY (CASE WHEN LOWER(a.title) = LOWER(?) THEN 0 WHEN LOWER(a.title) LIKE ? THEN 1 ELSE 2 END), a.malid DESC
+           LIMIT ?`,
+          [likeQ, likeQ, cleanQ, prefixQ, limit],
+        )) || [];
+      return res.json({ results: rows });
+    }
+
+    if (isManga && global.mappingDb) {
+      const rows =
+        (await mappingQueryAll(
+          `SELECT malid, image_url, title
+           FROM manga
+           WHERE title LIKE ?
+           ORDER BY (CASE WHEN LOWER(title) = LOWER(?) THEN 0 WHEN LOWER(title) LIKE ? THEN 1 ELSE 2 END), malid DESC
+           LIMIT ?`,
+          [likeQ, cleanQ, prefixQ, limit],
+        )) || [];
+      return res.json({ results: rows });
+    }
+
+    return res.json({ results: [] });
+  } catch (err) {
+    logger.error(`Error in /api/mapping/search: ${err.message}`);
+    return res.status(500).json({ results: [] });
   }
 });
 

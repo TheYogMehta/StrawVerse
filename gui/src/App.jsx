@@ -7,6 +7,7 @@ const InfoView = lazy(() => import("./components/InfoView"));
 const VideoPlayer = lazy(() => import("./components/VideoPlayer"));
 const MangaReader = lazy(() => import("./components/MangaReader"));
 const DownloadsTracker = lazy(() => import("./components/DownloadsTracker"));
+const ScheduleView = lazy(() => import("./components/ScheduleView"));
 const LogsView = lazy(() => import("./components/LogsView"));
 const SettingsView = lazy(() => import("./components/settings/SettingsView"));
 const Marketplace = lazy(() => import("./components/Marketplace"));
@@ -396,9 +397,14 @@ export default function App() {
         if (!data?.oldId || !data?.newId) return;
         if (window.catalogCache) {
           delete window.catalogCache["Anime_local"];
-          delete window.catalogCache["Anime_provider"];
+          delete window.catalogCache["Manga_local"];
           delete window.catalogCache["Movies_local"];
+          delete window.catalogCache["Anime_provider"];
+          delete window.catalogCache["Manga_provider"];
           delete window.catalogCache["Movies_provider"];
+          delete window.catalogCache["Anime_mal"];
+          delete window.catalogCache["Manga_mal"];
+          delete window.catalogCache["Movies_mal"];
         }
         setHistory((prev) =>
           prev.map((item) => {
@@ -821,6 +827,21 @@ export default function App() {
         );
       case "downloads":
         return <DownloadsTracker />;
+      case "schedule":
+        return (
+          <ScheduleView
+            onSelectMedia={(media) =>
+              navigateTo("info", {
+                id: media.id,
+                malid: media.malid,
+                type: media.type || "Anime",
+                provider: media.provider || "mal",
+                title: media.title || null,
+                backLabel: "Back to Schedule",
+              })
+            }
+          />
+        );
       case "logs":
         return <LogsView />;
       case "settings":

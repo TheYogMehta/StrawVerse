@@ -1,3 +1,5 @@
+const fs = require("fs");
+const path = require("path");
 const axios = require("axios");
 const http = require("http");
 const https = require("https");
@@ -19,7 +21,17 @@ const {
   queryOne,
   run,
 } = require("./db");
-const { getOSName, sanitizeFolderName } = require("./constants");
+const {
+  getOSName,
+  sanitizeFolderName,
+  hasLocalMediaFiles,
+} = require("./constants");
+const {
+  getDownloadsFolder,
+  getEffectiveDownloadLocation,
+  getEffectiveLibraryPaths,
+} = require("./DirectoryMaker");
+const { settingfetch } = require("./settings");
 const {
   getMappingProviders,
   resolveMalIdFromMapping,
@@ -201,19 +213,26 @@ async function ensureMappingTablesExist() {
           PRAGMA foreign_keys = ON;
         `);
       }
+      await mappingExec(`
+        PRAGMA foreign_keys = OFF;
+        DROP TABLE IF EXISTS anime_old;
+        DROP TABLE IF EXISTS anime_old__repair;
+        DROP TABLE IF EXISTS manga_old;
+        DROP TABLE IF EXISTS manga_old__repair;
+      `);
       const brokenChildren =
         (await mappingQueryAll(
-          "SELECT name, sql FROM sqlite_master WHERE type='table' AND (sql LIKE '%anime_old%' OR sql LIKE '%manga_old%')",
+          "SELECT name, sql FROM sqlite_master WHERE type='table' AND name NOT IN ('anime_old', 'manga_old', 'anime_old__repair', 'manga_old__repair') AND (sql LIKE '%anime_old%' OR sql LIKE '%manga_old%')",
         )) || [];
       for (const ct of brokenChildren) {
         if (!ct?.name || !ct?.sql) continue;
         const fixedSql = ct.sql
-          .replace(/anime_old/g, "anime")
-          .replace(/manga_old/g, "manga")
           .replace(
             new RegExp(`CREATE TABLE\\s+"?${ct.name}"?`, "i"),
             `CREATE TABLE "${ct.name}__repair"`,
-          );
+          )
+          .replace(/anime_old/g, "anime")
+          .replace(/manga_old/g, "manga");
         await mappingExec(`
           PRAGMA foreign_keys = OFF;
           PRAGMA legacy_alter_table = ON;
@@ -809,15 +828,33 @@ async function applySyncResponseInternal(data) {
   return hasChanges;
 }
 
+async function fetchVersionViaWs(osName) {
+  const { sendWsRpc } = require("./wsClient");
+  const rpcRes = await sendWsRpc("mapping_version", { os: osName }, 10000);
+  if (!rpcRes?.ok) {
+    throw new Error(rpcRes?.error || "WebSocket mapping_version failed");
+  }
+  return { data: rpcRes.data };
+}
+
+async function fetchSyncViaWs(payload, osName, timeoutMs = 30000) {
+  const { sendWsRpc } = require("./wsClient");
+  const rpcRes = await sendWsRpc(
+    "mapping_sync",
+    { ...payload, os: osName },
+    timeoutMs,
+  );
+  if (!rpcRes?.ok) {
+    const err = new Error(rpcRes?.error || "WebSocket mapping_sync failed");
+    err.response = { status: rpcRes?.status || 500 };
+    throw err;
+  }
+  return { data: rpcRes.data };
+}
+
 async function checkCanaries(osName) {
   try {
-    const vRes = await mappingClient.get(
-      `${MAPPING_API_BASE}/api/mapping/version`,
-      {
-        headers: { os: osName },
-        timeout: 10000,
-      },
-    );
+    const vRes = await fetchVersionViaWs(osName);
     const canaryChecks =
       vRes.data?.canaryChecks ||
       (vRes.data?.paheCanaryCheck ? { pahe: vRes.data.paheCanaryCheck } : null);
@@ -858,7 +895,24 @@ async function checkCanaries(osName) {
   } catch (_) {}
 }
 
+let syncInFlightPromise = null;
+let lastSyncCompletedAt = 0;
+
 async function checkForMappingUpdates(force = false) {
+  if (syncInFlightPromise) {
+    return syncInFlightPromise;
+  }
+  if (!force && Date.now() - lastSyncCompletedAt < 15000) {
+    return;
+  }
+  syncInFlightPromise = runCheckForMappingUpdates(force).finally(() => {
+    syncInFlightPromise = null;
+    lastSyncCompletedAt = Date.now();
+  });
+  return syncInFlightPromise;
+}
+
+async function runCheckForMappingUpdates(force = false) {
   logger.info("[mappingUpdater] Checking for mapping database updates...");
 
   await dropAllTriggers();
@@ -965,13 +1019,13 @@ async function checkForMappingUpdates(force = false) {
   delete mainTables.anime_titles;
 
   try {
-    const res = await mappingClient.post(
-      `${MAPPING_API_BASE}/api/mapping/sync`,
+    const res = await fetchSyncViaWs(
       {
         tables: mainTables,
         unmapped: reqUnmapped,
       },
-      { headers: syncHeaders },
+      osName,
+      30000,
     );
 
     if (res.data) {
@@ -1013,11 +1067,7 @@ async function checkForMappingUpdates(force = false) {
             tables: { [tbl]: reqTables[tbl] },
             unmapped: reqUnmapped[tbl] ? { [tbl]: reqUnmapped[tbl] } : {},
           };
-          const singleRes = await mappingClient.post(
-            `${MAPPING_API_BASE}/api/mapping/sync`,
-            singlePayload,
-            { headers: syncHeaders },
-          );
+          const singleRes = await fetchSyncViaWs(singlePayload, osName, 30000);
           if (
             singleRes.data &&
             !(
@@ -1051,13 +1101,13 @@ async function checkForMappingUpdates(force = false) {
 
   if (animeTitlesReq) {
     try {
-      const titlesRes = await mappingClient.post(
-        `${MAPPING_API_BASE}/api/mapping/sync`,
+      const titlesRes = await fetchSyncViaWs(
         {
           tables: { anime_titles: animeTitlesReq },
           unmapped: {},
         },
-        { headers: syncHeaders },
+        osName,
+        30000,
       );
       if (
         titlesRes.data &&
@@ -1085,6 +1135,12 @@ async function checkForMappingUpdates(force = false) {
   }
 
   checkCanaries(osName).catch(() => {});
+  try {
+    const {
+      checkAndContributeLiveChartSchedule,
+    } = require("./livechartClient");
+    checkAndContributeLiveChartSchedule().catch(() => {});
+  } catch (_) {}
 }
 
 async function syncExtensionMapping(extensionName) {
@@ -1097,8 +1153,7 @@ async function syncExtensionMapping(extensionName) {
     await ensureProviderTable(cleanProv);
 
     const osName = getOSName();
-    const res = await mappingClient.post(
-      `${MAPPING_API_BASE}/api/mapping/sync`,
+    const res = await fetchSyncViaWs(
       {
         tables: {
           [cleanProv]: { timestamp: 0, count: 0 },
@@ -1107,13 +1162,8 @@ async function syncExtensionMapping(extensionName) {
           [cleanProv]: { timestamp: 0, count: 0 },
         },
       },
-      {
-        headers: {
-          os: osName,
-          "Accept-Encoding": "gzip",
-        },
-        timeout: 30000,
-      },
+      osName,
+      30000,
     );
 
     if (res.data) {
@@ -1235,7 +1285,411 @@ global.checkForMappingUpdates = checkForMappingUpdates;
 global.syncExtensionMapping = syncExtensionMapping;
 global.healProviderEntries = healProviderEntries;
 
+function readFolderTrackerMetadata(folderPath) {
+  const candidates = ["metadata.json", ".metadata.json", "info.json"];
+  for (const name of candidates) {
+    const filePath = path.join(folderPath, name);
+    try {
+      if (!fs.existsSync(filePath)) continue;
+      const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      if (!raw || typeof raw !== "object") continue;
+      const malid = raw.MalID || raw.malid || raw.mal_id || raw.malId || null;
+      const anilist_id =
+        raw.AnilistID || raw.anilistId || raw.anilist_id || null;
+      const mangabaka_id =
+        raw.MangaBakaID || raw.mangabakaId || raw.mangabaka_id || null;
+      if (malid || anilist_id || mangabaka_id) {
+        return {
+          malid: malid && !isNaN(Number(malid)) ? Number(malid) : null,
+          anilist_id:
+            anilist_id && !isNaN(Number(anilist_id))
+              ? Number(anilist_id)
+              : null,
+          mangabaka_id:
+            mangabaka_id && !isNaN(Number(mangabaka_id))
+              ? Number(mangabaka_id)
+              : null,
+          title: raw.title || null,
+        };
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+function isConfidentPrefixMatch(norm, matchedNorm) {
+  if (!norm || !matchedNorm) return false;
+  if (matchedNorm === norm) return true;
+  if (!matchedNorm.startsWith(norm)) return false;
+  const remainder = matchedNorm.slice(norm.length);
+  if (
+    /^(?:\d+(?:st|nd|rd|th)?season|season\d+|s\d+|part\d+|cour\d+|ii+|iii|iv)$/.test(
+      remainder,
+    )
+  ) {
+    return true;
+  }
+  return norm.length / matchedNorm.length >= 0.65;
+}
+
+async function resolveFolderTrackerIds(folderName, mediaType, hasTitlesTable) {
+  const mappingTable = mediaType === "Manga" ? "manga" : "anime";
+  const yearMatch = String(folderName || "").match(/\((\d{4})\)/);
+  const folderYear = yearMatch ? parseInt(yearMatch[1], 10) : null;
+  const cleaned = String(folderName || "")
+    .replace(/\s*(\(\d{4}\)|\[[^\]]*\])\s*/g, " ")
+    .trim();
+  const candidates = Array.from(new Set([folderName, cleaned].filter(Boolean)));
+
+  if (hasTitlesTable) {
+    for (const cand of candidates) {
+      const norm = cand.toLowerCase().replace(/[^a-z0-9]/g, "");
+      // Avoid random matches on 1-2 char folder names like "C" or "K"
+      if (norm.length < 3) continue;
+      try {
+        if (folderYear) {
+          // First try exact normalized_title with matching year
+          const exactYearRow = await mappingQueryOne(
+            `SELECT t.malid, t.anilist_id, t.mangabaka_id, COALESCE(m.title, t.title) AS title
+             FROM anime_titles t
+             JOIN ${mappingTable} m ON (t.malid IS NOT NULL AND m.malid = t.malid)
+             WHERE t.normalized_title = ?
+               AND m.year = ?
+               AND (t.media_type = ? OR t.media_type IS NULL)
+             ORDER BY m.popularity DESC
+             LIMIT 1`,
+            [norm, folderYear, mediaType],
+          );
+          if (
+            exactYearRow &&
+            (exactYearRow.malid ||
+              exactYearRow.anilist_id ||
+              exactYearRow.mangabaka_id)
+          ) {
+            return exactYearRow;
+          }
+
+          // Prefix match for sequels like "Sousou no Frieren (2026)" -> "Sousou no Frieren 2nd Season"
+          const prefixRows =
+            (await mappingQueryAll(
+              `SELECT t.malid, t.anilist_id, t.mangabaka_id, t.normalized_title, COALESCE(m.title, t.title) AS title
+               FROM anime_titles t
+               JOIN ${mappingTable} m ON (t.malid IS NOT NULL AND m.malid = t.malid)
+               WHERE t.normalized_title GLOB ?
+                 AND m.year = ?
+                 AND (t.media_type = ? OR t.media_type IS NULL)
+               ORDER BY LENGTH(t.normalized_title) ASC, m.popularity DESC
+               LIMIT 5`,
+              [`${norm}*`, folderYear, mediaType],
+            )) || [];
+          const confidentRow = prefixRows.find(
+            (r) =>
+              (r.malid || r.anilist_id || r.mangabaka_id) &&
+              isConfidentPrefixMatch(norm, r.normalized_title),
+          );
+          if (confidentRow) {
+            return confidentRow;
+          }
+        }
+
+        const row = await mappingQueryOne(
+          `SELECT t.malid, t.anilist_id, t.mangabaka_id, COALESCE(m.title, t.title) AS title
+           FROM anime_titles t
+           LEFT JOIN ${mappingTable} m ON (t.malid IS NOT NULL AND m.malid = t.malid)
+           WHERE t.normalized_title = ?
+             AND (t.media_type = ? OR t.media_type IS NULL)
+           ORDER BY t.malid IS NOT NULL DESC, t.anilist_id IS NOT NULL DESC, m.popularity DESC
+           LIMIT 1`,
+          [norm, mediaType],
+        );
+        if (row && (row.malid || row.anilist_id || row.mangabaka_id)) {
+          return row;
+        }
+      } catch (_) {}
+    }
+  }
+
+  for (const cand of candidates) {
+    const norm = cand.toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (norm.length < 3) continue;
+    try {
+      const orderClause = folderYear
+        ? `ORDER BY (CASE WHEN year = ? THEN 0 ELSE 1 END), malid IS NOT NULL DESC, popularity DESC`
+        : `ORDER BY malid IS NOT NULL DESC, popularity DESC`;
+      const params = folderYear ? [cand, folderYear] : [cand];
+      const row = await mappingQueryOne(
+        `SELECT malid, anilist_id, ${mediaType === "Manga" ? "mangabaka_id" : "NULL AS mangabaka_id"}, title
+         FROM ${mappingTable}
+         WHERE LOWER(title) = LOWER(?)
+         ${orderClause}
+         LIMIT 1`,
+        params,
+      );
+      if (row && (row.malid || row.anilist_id || row.mangabaka_id)) {
+        return row;
+      }
+    } catch (_) {}
+  }
+
+  return null;
+}
+
+/**
+ * Scan all configured library & download folders for Anime/Manga on startup,
+ * link unmapped folders via local metadata or normalized *_titles lookup,
+ * and insert/update rows in database.db so Hide Downloaded works for external libraries.
+ */
+async function syncLibraryFoldersWithMapping(options = {}) {
+  if (!global.mappingDb) return { ok: false, linked: 0 };
+  const targetType = options?.mediaType;
+  const forceRelink = Boolean(options?.forceRelink);
+  const customFolders = Array.isArray(options?.folders)
+    ? options.folders.filter((p) => typeof p === "string" && p.trim())
+    : [];
+  const onProgress =
+    typeof options?.onProgress === "function" ? options.onProgress : null;
+  const mediaTypes =
+    targetType === "Anime" || targetType === "Manga"
+      ? [targetType]
+      : ["Anime", "Manga"];
+  let totalLinked = 0;
+
+  try {
+    const config = await settingfetch();
+    const hasTitlesRow = await mappingQueryOne(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='anime_titles'",
+    );
+    const hasTitlesTable = Boolean(hasTitlesRow);
+    const downloadsRoot = await getDownloadsFolder();
+
+    for (const mediaType of mediaTypes) {
+      let baseRoots = [];
+      if (customFolders.length > 0) {
+        baseRoots = [...customFolders];
+      } else {
+        const { paths: libPaths } = getEffectiveLibraryPaths(mediaType, config);
+        const dlLocation = getEffectiveDownloadLocation(mediaType, config);
+        baseRoots = [...libPaths];
+        if (dlLocation && !baseRoots.includes(dlLocation)) {
+          baseRoots.push(dlLocation);
+        }
+        if (downloadsRoot && !baseRoots.includes(downloadsRoot)) {
+          baseRoots.push(downloadsRoot);
+        }
+        try {
+          const { getLibraryFolderSources } = require("./Metadata");
+          const extraSources = await getLibraryFolderSources(mediaType);
+          for (const src of extraSources || []) {
+            if (src?.path && !baseRoots.includes(src.path)) {
+              baseRoots.push(src.path);
+            }
+          }
+        } catch (_) {}
+      }
+
+      const candidateDirs = [];
+      const addDir = (d) => {
+        if (d && fs.existsSync(d)) {
+          const resolved = path.resolve(d);
+          if (!candidateDirs.includes(resolved)) {
+            candidateDirs.push(resolved);
+          }
+        }
+      };
+      for (const bDir of baseRoots) {
+        addDir(path.join(bDir, mediaType));
+        addDir(bDir);
+      }
+      if (candidateDirs.length === 0) continue;
+
+      const existingRows =
+        (await queryAll(
+          `SELECT id, title, folder_name, provider, MalID, AnilistID, MangaBakaID FROM ${mediaType}`,
+        )) || [];
+      const byFolder = new Map();
+      const byId = new Set();
+      for (const r of existingRows) {
+        if (r.id) byId.add(String(r.id));
+        if (r.folder_name) {
+          byFolder.set(String(r.folder_name).toLowerCase(), r);
+        }
+        if (r.title) {
+          const san = sanitizeFolderName(r.title).toLowerCase();
+          if (!byFolder.has(san)) byFolder.set(san, r);
+        }
+      }
+
+      const seenFolderNames = new Set();
+      const foldersToCheck = [];
+      for (const cDir of candidateDirs) {
+        let entries = [];
+        try {
+          entries = await fs.promises.readdir(cDir, { withFileTypes: true });
+        } catch (_) {
+          continue;
+        }
+        for (const dir of entries) {
+          if (
+            !dir.isDirectory() ||
+            dir.name === "Anime" ||
+            dir.name === "Manga" ||
+            dir.name === "Movies" ||
+            dir.name === "MoviesSeries" ||
+            dir.name.startsWith(".")
+          ) {
+            continue;
+          }
+          const lowerName = dir.name.toLowerCase();
+          if (seenFolderNames.has(lowerName)) continue;
+
+          const folderPath = path.join(cDir, dir.name);
+          if (!hasLocalMediaFiles(folderPath, mediaType, true)) continue;
+          seenFolderNames.add(lowerName);
+          foldersToCheck.push({ name: dir.name, lowerName, folderPath });
+        }
+      }
+
+      let linkedCount = 0;
+      const totalFolders = foldersToCheck.length;
+      for (let i = 0; i < totalFolders; i++) {
+        const { name: folderName, lowerName, folderPath } = foldersToCheck[i];
+        if (onProgress) {
+          onProgress({
+            current: i + 1,
+            total: totalFolders,
+            folderName,
+            linked: totalLinked + linkedCount,
+          });
+        }
+
+        const existing = byFolder.get(lowerName);
+        const hasTrackerId =
+          existing &&
+          (existing.MalID || existing.AnilistID || existing.MangaBakaID);
+        const hasYearTag = /\(\d{4}\)/.test(folderName);
+        const canRelink =
+          existing &&
+          existing.provider === "local" &&
+          (forceRelink || hasYearTag);
+        if (hasTrackerId && !canRelink) {
+          continue;
+        }
+
+        const meta =
+          readFolderTrackerMetadata(folderPath) ||
+          (await resolveFolderTrackerIds(
+            folderName,
+            mediaType,
+            hasTitlesTable,
+          ));
+        if (!meta || (!meta.malid && !meta.anilist_id && !meta.mangabaka_id)) {
+          // Record unmapped local folder so user can map it manually in Unmapped UI
+          if (!existing) {
+            let newId = folderName;
+            if (byId.has(newId)) {
+              newId = `local:${mediaType.toLowerCase()}:${folderName}`;
+            }
+            byId.add(newId);
+            await run(
+              `INSERT INTO ${mediaType} (id, folder_name, title, type, provider, MalID, AnilistID, MangaBakaID, last_updated)
+               VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?)`,
+              [
+                newId,
+                folderName,
+                folderName,
+                mediaType,
+                "local",
+                new Date().toISOString(),
+              ],
+            );
+          }
+          continue;
+        }
+
+        const malStr = meta.malid ? String(meta.malid) : null;
+        const aniStr = meta.anilist_id ? String(meta.anilist_id) : null;
+        const mbStr = meta.mangabaka_id ? String(meta.mangabaka_id) : null;
+
+        if (existing) {
+          if (canRelink) {
+            await run(
+              `UPDATE ${mediaType}
+               SET MalID = COALESCE(?, MalID),
+                   AnilistID = COALESCE(?, AnilistID),
+                   MangaBakaID = COALESCE(?, MangaBakaID),
+                   title = COALESCE(?, title)
+               WHERE id = ?`,
+              [malStr, aniStr, mbStr, meta.title || null, existing.id],
+            );
+          } else {
+            await run(
+              `UPDATE ${mediaType}
+               SET MalID = COALESCE(NULLIF(MalID, ''), ?),
+                   AnilistID = COALESCE(NULLIF(AnilistID, ''), ?),
+                   MangaBakaID = COALESCE(NULLIF(MangaBakaID, ''), ?)
+               WHERE id = ?`,
+              [malStr, aniStr, mbStr, existing.id],
+            );
+          }
+        } else {
+          let newId = folderName;
+          if (byId.has(newId)) {
+            newId = `local:${mediaType.toLowerCase()}:${folderName}`;
+          }
+          byId.add(newId);
+          await run(
+            `INSERT INTO ${mediaType} (id, folder_name, title, type, provider, MalID, AnilistID, MangaBakaID, last_updated)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              newId,
+              folderName,
+              meta.title || folderName,
+              mediaType,
+              "local",
+              malStr,
+              aniStr,
+              mbStr,
+              new Date().toISOString(),
+            ],
+          );
+        }
+        linkedCount++;
+      }
+
+      if (linkedCount > 0) {
+        totalLinked += linkedCount;
+        logger.info(
+          `[mappingUpdater] Linked ${linkedCount} ${mediaType} library folder(s) to tracker IDs`,
+        );
+      }
+    }
+    return { ok: true, linked: totalLinked };
+  } catch (err) {
+    logger.warn(
+      `[mappingUpdater] Failed to sync library folders with mapping: ${err.message}`,
+    );
+    return { ok: false, linked: totalLinked, error: err.message };
+  }
+}
+
+async function unlinkAllLocalMappings(mediaType = null) {
+  const mediaTypes =
+    mediaType === "Anime" || mediaType === "Manga"
+      ? [mediaType]
+      : ["Anime", "Manga"];
+  for (const mt of mediaTypes) {
+    await run(
+      `DELETE FROM ${mt} WHERE provider = 'local' AND (CustomTag IS NULL OR CustomTag = '' OR CustomTag = '[]')`,
+    );
+    await run(
+      `UPDATE ${mt} SET MalID = NULL, AnilistID = NULL, MangaBakaID = NULL WHERE provider = 'local'`,
+    );
+  }
+  return { ok: true };
+}
+
 async function syncLibraryIdsWithMapping() {
+  await syncLibraryFoldersWithMapping();
   try {
     // 1. Sync Anime
     const animeProviders = await getMappingProviders("Anime");
@@ -1723,4 +2177,6 @@ module.exports = {
   syncExtensionMapping,
   healProviderEntries,
   cleanupExtensionMapping,
+  syncLibraryFoldersWithMapping,
+  unlinkAllLocalMappings,
 };

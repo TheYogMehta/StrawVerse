@@ -83,6 +83,15 @@ async function resolveFolderAcrossBases(type, id, subdub = null) {
       bases.push(b.trim());
     }
   }
+  try {
+    const { getLibraryFolderSources } = require("../utils/Metadata");
+    const extraSources = await getLibraryFolderSources(type);
+    for (const src of extraSources || []) {
+      if (src?.path && !bases.includes(src.path.trim())) {
+        bases.push(src.path.trim());
+      }
+    }
+  } catch (_) {}
   let fallback = null;
   for (const base of bases) {
     const candidate = await resolveDownloadFolder(type, id, subdub, base);
@@ -133,24 +142,42 @@ router.get("/api/local/tags/view/:type", async (req, res) => {
     const rows = await queryAll(
       `SELECT CustomTag FROM ${type} WHERE CustomTag IS NOT NULL AND CustomTag != ''`,
     );
-    const allTagsSet = new Set([...defaultTags, ...savedOrder]);
+    const allTagsByLower = new Map();
+    const addCanonicalTag = (t) => {
+      const s = String(t || "").trim();
+      if (!s) return;
+      const lower = s.toLowerCase();
+      if (!allTagsByLower.has(lower)) {
+        allTagsByLower.set(lower, s);
+      }
+    };
+    for (const t of defaultTags) addCanonicalTag(t);
+    for (const t of savedOrder) addCanonicalTag(t);
     for (const r of rows) {
       for (const t of parseTags(r.CustomTag)) {
-        allTagsSet.add(t);
+        addCanonicalTag(t);
       }
     }
 
     const orderedList = [];
+    const seenLower = new Set();
 
     for (const tag of savedOrder) {
-      if (allTagsSet.has(tag)) {
-        orderedList.push(tag);
-        allTagsSet.delete(tag);
+      const lower = String(tag || "")
+        .trim()
+        .toLowerCase();
+      if (lower && allTagsByLower.has(lower) && !seenLower.has(lower)) {
+        orderedList.push(allTagsByLower.get(lower));
+        seenLower.add(lower);
+        allTagsByLower.delete(lower);
       }
     }
 
-    for (const tag of allTagsSet) {
-      orderedList.push(tag);
+    for (const [lower, tag] of allTagsByLower.entries()) {
+      if (!seenLower.has(lower)) {
+        orderedList.push(tag);
+        seenLower.add(lower);
+      }
     }
 
     if (includeHidden) {
@@ -2249,6 +2276,140 @@ router.delete("/api/library/folder-sources/:id", async (req, res) => {
     res.json({ ok: true, sources: next });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/api/library/rescan", async (req, res) => {
+  const { type, folders, stream } = req.body || {};
+  const { syncLibraryFoldersWithMapping } = require("../utils/mappingUpdater");
+
+  if (stream) {
+    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("X-Accel-Buffering", "no");
+    if (typeof res.flushHeaders === "function") res.flushHeaders();
+
+    let lastSent = 0;
+    try {
+      const result = await syncLibraryFoldersWithMapping({
+        mediaType: type === "Anime" || type === "Manga" ? type : undefined,
+        folders: Array.isArray(folders) ? folders : undefined,
+        forceRelink: true,
+        onProgress: (prog) => {
+          const now = Date.now();
+          if (
+            prog.current === 1 ||
+            prog.current === prog.total ||
+            now - lastSent >= 50
+          ) {
+            lastSent = now;
+            try {
+              res.write(JSON.stringify(prog) + "\n");
+            } catch (_) {}
+          }
+        },
+      });
+      res.write(JSON.stringify({ done: true, ...result }) + "\n");
+      res.end();
+    } catch (err) {
+      try {
+        res.write(
+          JSON.stringify({ done: true, ok: false, error: err.message }) + "\n",
+        );
+      } catch (_) {}
+      res.end();
+    }
+    return;
+  }
+
+  try {
+    const result = await syncLibraryFoldersWithMapping({
+      mediaType: type === "Anime" || type === "Manga" ? type : undefined,
+      folders: Array.isArray(folders) ? folders : undefined,
+      forceRelink: true,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+router.post("/api/library/unlink-all", async (req, res) => {
+  try {
+    const { type } = req.body || {};
+    const { unlinkAllLocalMappings } = require("../utils/mappingUpdater");
+    const result = await unlinkAllLocalMappings(
+      type === "Anime" || type === "Manga" ? type : null,
+    );
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+router.get("/api/library/unmapped", async (req, res) => {
+  try {
+    const type = normalizeLibraryType(req.query.type || "Anime");
+    if (type !== "Anime" && type !== "Manga") {
+      return res.json({ items: [] });
+    }
+    const items =
+      (await queryAll(
+        `SELECT id, folder_name, title, provider FROM ${type}
+         WHERE (MalID IS NULL OR MalID = '')
+           AND (AnilistID IS NULL OR AnilistID = '')
+           AND (MangaBakaID IS NULL OR MangaBakaID = '')
+         ORDER BY COALESCE(folder_name, title) ASC`,
+      )) || [];
+    res.json({ items });
+  } catch (err) {
+    res.status(500).json({ error: err.message, items: [] });
+  }
+});
+
+router.get("/api/library/unmapped-search", async (req, res) => {
+  try {
+    const type = normalizeLibraryType(req.query.type || "Anime");
+    const query = String(req.query.query || "").trim();
+    if (!query) return res.json({ results: [] });
+    const { searchLocalMetadata } = require("../utils/mappingResolver");
+    const results = await searchLocalMetadata({
+      query,
+      mediaType: type === "Manga" ? "manga" : "anime",
+      tracker: "mal",
+      limit: 15,
+    });
+    res.json({ results: results || [] });
+  } catch (err) {
+    res.status(500).json({ error: err.message, results: [] });
+  }
+});
+
+router.post("/api/library/map-item", async (req, res) => {
+  try {
+    const { type, id, malid, anilistId, mangabakaId, title } = req.body || {};
+    const normType = normalizeLibraryType(type || "Anime");
+    if (!id || (normType !== "Anime" && normType !== "Manga")) {
+      return res.status(400).json({ ok: false, error: "Invalid parameters" });
+    }
+    await run(
+      `UPDATE ${normType}
+       SET MalID = COALESCE(?, MalID),
+           AnilistID = COALESCE(?, AnilistID),
+           MangaBakaID = COALESCE(?, MangaBakaID),
+           title = COALESCE(?, title)
+       WHERE id = ?`,
+      [
+        malid ? String(malid) : null,
+        anilistId ? String(anilistId) : null,
+        mangabakaId ? String(mangabakaId) : null,
+        title || null,
+        id,
+      ],
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
   }
 });
 

@@ -612,29 +612,29 @@ router.post("/api/tracker/link", async (req, res) => {
       }
 
       // Report provider mapping to server when we have both provider + MAL ID
+      const { sendWsRpc } = require("../utils/wsClient");
       if (
         resolvedMal &&
         cleanProv &&
         cleanProv !== "local" &&
         cleanProv !== "local source"
       ) {
-        enqueueReportPost(
-          "https://strawverse.theyogmehta.online/mapping",
-          {
-            malid: resolvedMal,
-            provider: cleanProv,
-            id,
-            title: title || updated?.title || null,
-            image: req.body?.image || updated?.image_url || null,
-            type: table,
-          },
-          { timeout: 8000 },
-        )
-          .then((r) =>
-            logger.info(
-              `[Mapper] Reported ${cleanProv} mapping for MAL ID ${resolvedMal} via ${normTracker} link (server: ${r?.data?.status || "ok"})`,
-            ),
-          )
+        sendWsRpc("create_mapping", {
+          malid: resolvedMal,
+          provider: cleanProv,
+          id,
+          mediaType: table,
+          title: title || updated?.title || null,
+          image: req.body?.image || updated?.image_url || null,
+          type: table,
+        })
+          .then((r) => {
+            if (r?.ok) {
+              logger.info(
+                `[Mapper] Reported ${cleanProv} mapping for MAL ID ${resolvedMal} via ${normTracker} link (server: ${r?.data?.status || "ok"})`,
+              );
+            }
+          })
           .catch((err) =>
             logger.warn(
               `[Mapper] Failed to report ${cleanProv} mapping via ${normTracker} link: ${err.message}`,
@@ -642,8 +642,8 @@ router.post("/api/tracker/link", async (req, res) => {
           );
       }
 
-      enqueueReportPost(
-        "https://strawverse.theyogmehta.online/api/tracker/report",
+      sendWsRpc(
+        "tracker_report",
         {
           tracker: normTracker,
           trackerId: val,
@@ -1203,8 +1203,9 @@ router.post("/api/adaptation/link", async (req, res) => {
       ],
     );
 
-    enqueueReportPost(
-      "https://strawverse.theyogmehta.online/api/adaptation/report",
+    const { sendWsRpc } = require("../utils/wsClient");
+    sendWsRpc(
+      "adaptation_report",
       {
         sourceType: sType,
         sourceMalid: sourceMalid ? parseInt(sourceMalid, 10) : null,

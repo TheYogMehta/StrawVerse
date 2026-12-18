@@ -7,6 +7,7 @@ import {
   Terminal,
   Settings,
   ShoppingBag,
+  CalendarClock,
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
@@ -23,6 +24,7 @@ export default function Sidebar({
     { id: "discover", label: "Discover", icon: Play },
     { id: "filters", label: "Filters", icon: SlidersHorizontal },
     { id: "downloads", label: "Downloads", icon: Download },
+    { id: "schedule", label: "Schedule", icon: CalendarClock },
     { id: "marketplace", label: "Extensions", icon: ShoppingBag },
     { id: "logs", label: "Logs", icon: Terminal },
     { id: "settings", label: "Settings", icon: Settings },

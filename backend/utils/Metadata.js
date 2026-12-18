@@ -510,6 +510,17 @@ async function getAllMetadata(
       }
     }
 
+    const knownDbFolders = new Set();
+    try {
+      const dbFolderRows =
+        (await queryAll(
+          `SELECT folder_name FROM ${type} WHERE folder_name IS NOT NULL AND folder_name != ''`,
+        )) || [];
+      for (const r of dbFolderRows) {
+        knownDbFolders.add(r.folder_name);
+      }
+    } catch (_) {}
+
     const folders = [];
     const seenFolders = new Set();
     for (const cDir of candidateDirs) {
@@ -527,12 +538,14 @@ async function getAllMetadata(
             dir.name !== "MoviesSeries" &&
             !dir.name.startsWith(".")
           ) {
+            if (seenFolders.has(dir.name)) continue;
             const subDirPath = path.join(cDir, dir.name);
-            if (hasLocalMediaFiles(subDirPath, type, true)) {
-              if (!seenFolders.has(dir.name)) {
-                seenFolders.add(dir.name);
-                folders.push(dir.name);
-              }
+            if (
+              knownDbFolders.has(dir.name) ||
+              hasLocalMediaFiles(subDirPath, type, true)
+            ) {
+              seenFolders.add(dir.name);
+              folders.push(dir.name);
             }
           }
         }
@@ -699,7 +712,11 @@ async function getAllMetadata(
                 !dir.name.startsWith(".")
               ) {
                 const subDirPath = path.join(cDir, dir.name);
-                if (hasLocalMediaFiles(subDirPath, type, true)) {
+                if (
+                  seenFolders.has(dir.name) ||
+                  knownDbFolders.has(dir.name) ||
+                  hasLocalMediaFiles(subDirPath, type, true)
+                ) {
                   sourceFolderSet.add(dir.name);
                   const alreadyInList = storedMetadata.some(
                     (m) => m.folder_name === dir.name || m.id === dir.name,
@@ -933,14 +950,21 @@ async function getAllMetadata(
     }
 
     const mappingMap = {};
-    if (type === "Anime") {
+    if (type === "Anime" && uniqueMalIds.length > 0) {
       try {
-        const mappingRows = await mappingQueryAll(
-          "SELECT malid, livechart_id FROM anime",
-        );
-        mappingRows.forEach((r) => {
-          mappingMap[Number(r.malid)] = r.livechart_id;
-        });
+        const chunkSize = 500;
+        for (let i = 0; i < uniqueMalIds.length; i += chunkSize) {
+          const chunk = uniqueMalIds.slice(i, i + chunkSize);
+          const placeholders = chunk.map(() => "?").join(",");
+          const mappingRows =
+            (await mappingQueryAll(
+              `SELECT malid, livechart_id FROM anime WHERE malid IN (${placeholders})`,
+              chunk,
+            )) || [];
+          mappingRows.forEach((r) => {
+            mappingMap[Number(r.malid)] = r.livechart_id;
+          });
+        }
       } catch (e) {}
     }
 
@@ -1944,17 +1968,18 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
           Downloads = [FoundRow];
         }
         if (Downloads.length === 0 && AnimeMangaid) {
-          const sanitized = sanitizeFolderName(AnimeMangaid);
+          const idStr = String(AnimeMangaid);
+          const sanitized = sanitizeFolderName(idStr);
           const matchedPath = await resolveFolderInBases(
             type,
-            [AnimeMangaid, sanitized],
+            [idStr, sanitized],
             dirs,
           );
           if (matchedPath) {
             Downloads = [
               {
-                id: AnimeMangaid,
-                title: AnimeMangaid,
+                id: idStr,
+                title: idStr,
                 folder_name: path.basename(matchedPath),
                 provider: "local source",
               },

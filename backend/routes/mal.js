@@ -282,52 +282,47 @@ router.post("/api/mal/link", async (req, res) => {
         cleanProv !== "local" &&
         cleanProv !== "local source"
       ) {
+        const { sendWsRpc } = require("../utils/wsClient");
         if (MalID) {
-          enqueueReportPost(
-            "https://strawverse.theyogmehta.online/mapping",
-            {
-              malid: targetMalID,
-              provider: cleanProv,
-              id: id,
-              title: providerTitle,
-              image: cleanMeta.image,
-              type: cleanMeta.type,
-              episodes: finalEpisodes,
-              chapters: finalChapters,
-              metadata: cleanMeta,
-            },
-            {
-              headers: {
-                os: osName,
-              },
-            },
-          )
-            .then((r) =>
-              logger.info(
-                `[Mapper] Reported custom mapping link for MAL ID ${targetMalID} (server: ${r?.data?.status || "ok"})`,
-              ),
-            )
+          sendWsRpc("create_mapping", {
+            malid: targetMalID,
+            provider: cleanProv,
+            id: id,
+            mediaType: type,
+            title: cleanMeta.title || providerTitle,
+            image: cleanMeta.image,
+            type: cleanMeta.type,
+            episodes: finalEpisodes,
+            chapters: finalChapters,
+            metadata: cleanMeta,
+            os: osName,
+          })
+            .then((r) => {
+              if (r?.ok) {
+                logger.info(
+                  `[Mapper] Reported custom mapping link for MAL ID ${targetMalID} (server: ${r?.data?.status || "ok"})`,
+                );
+              }
+            })
             .catch((err) =>
               logger.error(
                 `[Mapper] Failed to report custom mapping link: ${err.message}`,
               ),
             );
         } else {
-          enqueueReportDelete("https://strawverse.theyogmehta.online/mapping", {
-            headers: {
-              os: osName,
-            },
-            data: {
-              malid: targetMalID,
-              provider: cleanProv,
-              title: providerTitle,
-            },
+          sendWsRpc("delete_mapping", {
+            malid: targetMalID,
+            provider: cleanProv,
+            title: providerTitle,
+            os: osName,
           })
-            .then(() =>
-              logger.info(
-                `[Mapper] Successfully reported custom mapping unlink for MAL ID ${targetMalID}`,
-              ),
-            )
+            .then((r) => {
+              if (r?.ok) {
+                logger.info(
+                  `[Mapper] Successfully reported custom mapping unlink for MAL ID ${targetMalID}`,
+                );
+              }
+            })
             .catch((err) =>
               logger.error(
                 `[Mapper] Failed to report custom mapping unlink: ${err.message}`,

@@ -14,6 +14,7 @@ import {
   Bookmark,
   Plus,
   SearchX,
+  EyeOff,
 } from "lucide-react";
 
 const getProxiedImageUrl = (url, item) => {
@@ -66,6 +67,8 @@ export default function CatalogGrid({
   handleRemoveFromLibrary,
   getItemTagInfo,
   onOpenTagModal,
+  onToggleHidden,
+  isHiddenView = false,
 }) {
   const [loadingStatusText, setLoadingStatusText] = useState("");
   const [pageInput, setPageInput] = useState(String(currentPage || 1));
@@ -233,6 +236,21 @@ export default function CatalogGrid({
                     </button>
                   );
                 })()}
+
+                {provider !== "local" && onToggleHidden && (
+                  <button
+                    className="card-tag-btn"
+                    title={
+                      isHiddenView ? "Unhide from Filters" : "Hide from Filters"
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleHidden(item);
+                    }}
+                  >
+                    {isHiddenView ? <Eye size={14} /> : <EyeOff size={14} />}
+                  </button>
+                )}
 
                 {provider === "local" && handleRemoveFromLibrary && (
                   <button

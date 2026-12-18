@@ -599,7 +599,8 @@ async function movieInfo(provider, dir, movieId) {
 
   const data = await infoFn.call(provider.provider, movieId);
   if (data) {
-    const hasEpisodes = Array.isArray(data.episodes) && data.episodes.length > 0;
+    const hasEpisodes =
+      Array.isArray(data.episodes) && data.episodes.length > 0;
     const singleMovie = detectIsSingleMovie({
       type: data.type,
       id: data.id || movieId,
@@ -988,6 +989,20 @@ async function resolveDownloadFolder(type, id, subdub, baseDir) {
       `SELECT * FROM ${type} WHERE id = ? OR folder_name = ? OR LOWER(id) = LOWER(?) OR LOWER(folder_name) = LOWER(?) OR LOWER(REPLACE(title, ' ', '-')) = LOWER(?) LIMIT 1`,
       [id, id, id, id, id],
     );
+    if (!record && id && type === "Anime") {
+      const { resolveMalIdFromMapping } = require("./mappingResolver");
+      const resolvedMal = await resolveMalIdFromMapping({
+        id,
+        mediaType: type,
+        installedOnly: true,
+      });
+      if (resolvedMal) {
+        record = await queryOne(
+          `SELECT * FROM ${type} WHERE MalID = ? LIMIT 1`,
+          [String(resolvedMal)],
+        );
+      }
+    }
   } catch (_) {}
 
   if (!record && id) {
@@ -1096,6 +1111,7 @@ async function resolveDownloadFolder(type, id, subdub, baseDir) {
             const cleanDirName = cleanAlphanumeric(d.name);
             if (
               cleanId.length > 5 &&
+              cleanDirName.length > 5 &&
               (cleanDirName.includes(cleanId) || cleanId.includes(cleanDirName))
             ) {
               return path.join(pDir, d.name);

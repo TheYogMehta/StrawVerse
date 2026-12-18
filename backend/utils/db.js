@@ -158,6 +158,23 @@ const tables = {
     added_at: "INTEGER",
     config: "TEXT",
   },
+  AutoCheckSchedule: {
+    id: "TEXT PRIMARY KEY",
+    malid: "TEXT",
+    title: "TEXT",
+    image: "TEXT",
+    provider: "TEXT",
+    provider_id: "TEXT",
+    livechart_id: "TEXT",
+    total_episodes: "INTEGER",
+    next_episode: "INTEGER",
+    next_air_date: "INTEGER",
+    last_checked_at: "INTEGER",
+    next_check_at: "INTEGER",
+    last_found_episode: "INTEGER",
+    status: "TEXT",
+    created_at: "TEXT",
+  },
   cookie: {
     id: "TEXT PRIMARY KEY",
     name: "TEXT",
@@ -1073,6 +1090,23 @@ async function initDatabase() {
   logger.info("[db] Android database initialization complete");
 }
 
+async function lookupLocalMediaMeta(mediaType, malid) {
+  const numId = parseInt(malid, 10);
+  if (!numId || isNaN(numId) || !global.mappingDb) return null;
+  const table =
+    String(mediaType || "").toLowerCase() === "manga" ? "manga" : "anime";
+  try {
+    return (
+      (await mappingQueryOne(
+        `SELECT title, image_url FROM "${table}" WHERE malid = ? LIMIT 1`,
+        [numId],
+      )) || null
+    );
+  } catch {
+    return null;
+  }
+}
+
 module.exports = {
   tables,
   initDatabase,
@@ -1095,4 +1129,5 @@ module.exports = {
   getUserDataPath,
   getDesktopUserDataPath,
   executeDb,
+  lookupLocalMediaMeta,
 };
