@@ -94,6 +94,50 @@
     display: none;
   }
 
+  html .mobile-more-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    z-index: 950;
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-end;
+    padding: 0 12px calc(68px + env(safe-area-inset-bottom, 0px)) 12px;
+  }
+
+  html .mobile-more-menu {
+    background: var(--bg-secondary, #161822);
+    border: 1px solid var(--border, #27272a);
+    border-radius: 14px;
+    padding: 8px;
+    min-width: 190px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  }
+
+  html .mobile-more-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: none;
+    background: transparent;
+    color: var(--text-primary, #f3f4f6);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  html .mobile-more-item.active {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--sidebar-active-color, var(--accent));
+  }
+
   /* ---------------------------------------------------------------- */
   /* Overlays and toasts                                               */
   /* ---------------------------------------------------------------- */
@@ -689,6 +733,10 @@
   html button,
   html [role="button"] {
     -webkit-tap-highlight-color: transparent;
+  }
+
+  html .catalog-sticky-top {
+    position: static !important;
   }
 
   html ::-webkit-scrollbar {
