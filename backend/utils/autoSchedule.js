@@ -92,6 +92,22 @@ async function checkScheduleItem(id) {
     } catch (_) {}
   }
 
+  if (
+    item.malid &&
+    (!targetProviderId || targetProviderId === String(item.malid))
+  ) {
+    await run(
+      "UPDATE AutoCheckSchedule SET last_checked_at = ?, next_check_at = ?, status = ? WHERE id = ?",
+      [
+        nowSec,
+        nowSec + HOUR_SEC,
+        "Not mapped to any installed provider",
+        item.id,
+      ],
+    ).catch(() => {});
+    return { ok: false, error: "Not mapped to any installed provider yet" };
+  }
+
   try {
     const pObj = await providerFetch("Anime", providerName);
     const info = await animeinfo(

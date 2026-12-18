@@ -7,7 +7,7 @@
 - **Schedule & Auto-Check Downloads:**
   - Added a **Schedule** page in the sidebar featuring an **Auto-Check Queue** (next-check countdown, last-checked time, **Check Now**, and remove controls) and a **Weekly Airing Schedule** view matching Discover's Airing Calendar.
   - Added an **Auto-Check** button on ongoing Anime Info pages to automatically check your selected provider 1 hour after airing, retry every 1 hour until the episode appears, queue new episodes with download-queue rate limiting, schedule the next check for the following episode's air date (or 1 week if not posted yet), and automatically stop once the series is completed.
-- **Hide Anime Filter:** Added per-title hide/unhide support and a **Hidden** filter in Discover/Filters so unwanted titles can be tucked away cleanly.
+- **Hide Anime Filter:** Added per-title hide/unhide support and a **Hidden** filter in Filters so unwanted titles can be tucked away cleanly.
 - **Direct Provider Search on Unmapped Entries:** Added a **Search Providers** mode alongside **Database Mapping** on unmapped Info pages so you can search all installed providers directly and link or open entries right away.
 - **WebSocket Sync & Distributed Schedule Updates:** Added persistent auto-reconnecting WebSocket support across Desktop & Android for instant sync notifications, mapping/report RPCs, and distributed LiveChart schedule/info resolution.
 

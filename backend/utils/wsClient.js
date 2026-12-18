@@ -146,18 +146,22 @@ function scheduleReconnect() {
 
 function connect() {
   if (stopped) return;
+  if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
 
   const clientId = getOrCreateClientId();
   const url = getWsUrl(clientId);
 
+  let socket;
   try {
-    ws = new WebSocketImpl(url);
+    socket = new WebSocketImpl(url);
+    ws = socket;
   } catch (_) {
     scheduleReconnect();
     return;
   }
 
-  ws.addEventListener("open", () => {
+  socket.addEventListener("open", () => {
+    if (ws !== socket) return;
     reconnectAttempt = 0;
     wasConnected = true;
     logger.info("[wsClient] Connected to StrawVerse sync/task WebSocket");
@@ -168,7 +172,8 @@ function connect() {
     if (typeof pingTimer.unref === "function") pingTimer.unref();
   });
 
-  ws.addEventListener("message", async (event) => {
+  socket.addEventListener("message", async (event) => {
+    if (ws !== socket) return;
     let msg;
     try {
       const raw =
@@ -202,7 +207,8 @@ function connect() {
     }
   });
 
-  ws.addEventListener("close", () => {
+  socket.addEventListener("close", () => {
+    if (ws !== socket) return;
     if (wasConnected) {
       wasConnected = false;
       logger.info(
@@ -222,7 +228,7 @@ function connect() {
     scheduleReconnect();
   });
 
-  ws.addEventListener("error", () => {
+  socket.addEventListener("error", () => {
     // close event handles reconnect
   });
 }
