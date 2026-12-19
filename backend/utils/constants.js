@@ -499,7 +499,7 @@ function formatEpisodeFilename(
         ? optsOrTitle.totalEpisodes
         : null;
     namingScheme = optsOrTitle.namingScheme || "default";
-    ext = optsOrTitle.ext || ".mp4";
+    ext = optsOrTitle.ext !== undefined ? optsOrTitle.ext : ".mp4";
   } else {
     title = optsOrTitle || "";
     epNum = epNumArg !== undefined ? epNumArg : 1;
@@ -535,7 +535,7 @@ function formatEpisodeFilename(
     baseName = `${num}Ep`;
   }
 
-  return `${baseName}${ext.startsWith(".") ? ext : `.${ext}`}`;
+  return `${baseName}${ext ? (ext.startsWith(".") ? ext : `.${ext}`) : ""}`;
 }
 
 function formatMovieFilename(

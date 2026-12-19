@@ -139,6 +139,17 @@ test("single movie naming conversion and formatting", () => {
     "Breaking Bad - Episode 2.mp4",
   );
 
+  // queue.js passes ext: "" to get a bare base name (downloader adds the extension)
+  assert.strictEqual(
+    formatEpisodeFilename({
+      title: "One Piece",
+      epNum: 5,
+      namingScheme: "plex_jellyfin",
+      ext: "",
+    }),
+    "One Piece - S01E05",
+  );
+
   // formatEpisodeFilename delegates appropriately for movies
   assert.strictEqual(
     formatEpisodeFilename({
