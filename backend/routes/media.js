@@ -1659,7 +1659,8 @@ async function getLocalCatalogList(AnimeManga, filters = {}, keyword = "") {
   const isAnime = AnimeManga === "Anime";
   const table = isAnime ? "anime" : "manga";
   const page = Math.max(1, parseInt(filters?.page || 1, 10));
-  const limit = 24;
+  // Catalog grid uses 24; Download All asks for bigger pages to scan faster.
+  const limit = Math.min(Math.max(parseInt(filters?.limit, 10) || 24, 1), 500);
   const offset = (page - 1) * limit;
 
   if (!global.mappingDb) {

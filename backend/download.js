@@ -62,7 +62,12 @@ async function downloadMediaMulti({
   unitName = type === "Anime" || type === "Movies" ? "Episodes" : "Chapters",
   quality = null,
 }) {
-  if (!items || items.length <= 0) {
+  // "all" = every item the provider lists (catalog "Download All")
+  if (items === "all" && typeof fetchAllItemsFn === "function") {
+    const allProvider = await providerFetch(type, provider);
+    items = (await fetchAllItemsFn(allProvider, mediaId)) || [];
+  }
+  if (!Array.isArray(items) || items.length <= 0) {
     return {
       error: false,
       message: `No ${unitName} Provided To Download!`,

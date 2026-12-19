@@ -1,4 +1,4 @@
-import { Search, SlidersHorizontal } from "lucide-react";
+import { Download, Search, SlidersHorizontal } from "lucide-react";
 import Dropdown from "../common/Dropdown";
 
 export default function CatalogHeader({
@@ -16,6 +16,7 @@ export default function CatalogHeader({
   onToggleFilter,
   activeFilterCount = 0,
   showFilterToggle = false,
+  onDownloadAll = null,
 }) {
   const typeOptions = [
     { value: "Anime", label: "Anime" },
@@ -81,6 +82,17 @@ export default function CatalogHeader({
               {activeFilterCount > 0 && (
                 <span className="filter-badge">{activeFilterCount}</span>
               )}
+            </button>
+          )}
+          {onDownloadAll && (
+            <button
+              type="button"
+              onClick={onDownloadAll}
+              className="catalog-filter-btn"
+              title="Download every episode of every title in this source"
+            >
+              <Download size={16} />
+              <span>Download All</span>
             </button>
           )}
         </div>
