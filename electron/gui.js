@@ -671,7 +671,7 @@ const createWindow = () => {
   ipcMain.removeHandler("check-whats-new");
   ipcMain.handle("check-whats-new", async () => {
     try {
-      const showWhatsNew = !!getKeyValue("Settings", "showWhatsNew");
+      const showWhatsNew = !!(await getKeyValue("Settings", "showWhatsNew"));
 
       let changelogContent = "";
       if (showWhatsNew) {
