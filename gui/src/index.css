@@ -1877,3 +1877,47 @@ body:not(.swal2-toast-shown)
   color: white;
   box-shadow: 0 2px 8px rgba(124, 58, 237, 0.3);
 }
+
+/* Page header consistency: every page title and the controls beside it look the same (desktop). */
+@media (min-width: 769px) {
+  h1.catalog-title,
+  h1.tracker-main-title,
+  h1.market-title,
+  h1.logs-title,
+  h1.settings-title {
+    font-size: 26px;
+    font-weight: 800;
+    line-height: 33px;
+    margin: 0;
+  }
+  button.btn-pause-toggle,
+  button.btn-refresh,
+  button.btn-header-action,
+  button.btn-log-action {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+  }
+  button.btn-log-action {
+    width: 38px;
+    padding: 0;
+    justify-content: center;
+  }
+  /* Same title position on every page as on Home: 24px from the top, 16px from the sidebar. */
+  div.downloads-tracker-container {
+    padding: 26px 16px 24px;
+  }
+  div.market-wrapper,
+  div.logs-wrapper {
+    padding-top: 24px;
+  }
+  div.settings-top-section {
+    padding-top: 22px;
+  }
+  /* Schedule tabs stay pills but on one line, as tall as the other header controls. */
+  button.discover-sub-tab {
+    height: 38px;
+    white-space: nowrap;
+    box-sizing: border-box;
+  }
+}
