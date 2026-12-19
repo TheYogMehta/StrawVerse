@@ -1253,8 +1253,9 @@ async function healProviderEntries(providerName, oldId, newId) {
   } catch (_) {}
   try {
     const r2 = await run(
-      "UPDATE WatchHistory SET anime_id = ? WHERE LOWER(provider) = ? AND LOWER(anime_id) = LOWER(?)",
-      [newVal, cleanProv, oldVal],
+      // History tables have no provider column; skip ids another provider also uses.
+      "UPDATE WatchHistory SET anime_id = ? WHERE LOWER(anime_id) = LOWER(?) AND NOT EXISTS (SELECT 1 FROM Anime WHERE LOWER(id) = LOWER(?) AND LOWER(provider) != ?)",
+      [newVal, oldVal, oldVal, cleanProv],
     );
     updated += r2?.changes || 0;
   } catch (_) {}
@@ -1267,8 +1268,8 @@ async function healProviderEntries(providerName, oldId, newId) {
   } catch (_) {}
   try {
     const r4 = await run(
-      "UPDATE MangaReadHistory SET manga_id = ? WHERE LOWER(provider) = ? AND LOWER(manga_id) = LOWER(?)",
-      [newVal, cleanProv, oldVal],
+      "UPDATE ReadHistory SET manga_id = ? WHERE LOWER(manga_id) = LOWER(?) AND NOT EXISTS (SELECT 1 FROM Manga WHERE LOWER(id) = LOWER(?) AND LOWER(provider) != ?)",
+      [newVal, oldVal, oldVal, cleanProv],
     );
     updated += r4?.changes || 0;
   } catch (_) {}
