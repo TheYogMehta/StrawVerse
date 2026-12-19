@@ -684,6 +684,20 @@ async function enrichResultsWithWatchProgress(results, AnimeManga) {
 
       const resolvedMalId =
         item.malid || item.MalID ? Number(item.malid || item.MalID) : null;
+      // Without a MAL list entry the card has no episode total; the mapping DB knows it.
+      if (
+        isAnime &&
+        resolvedMalId &&
+        !(Number(item.totalEpisodes) > 0) &&
+        global.mappingDb
+      ) {
+        try {
+          const row = await global.mappingDb
+            .prepare("SELECT episodes FROM anime WHERE malid = ? LIMIT 1")
+            .get(resolvedMalId);
+          if (Number(row?.episodes) > 0) item.totalEpisodes = Number(row.episodes);
+        } catch (_) {}
+      }
       if (isAnime && resolvedMalId && upcomingMap.has(resolvedMalId)) {
         const nextEp = upcomingMap.get(resolvedMalId);
         if (nextEp) {
