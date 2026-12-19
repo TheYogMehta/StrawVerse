@@ -1348,6 +1348,74 @@ export default function InfoView({
   const showWatchedSort =
     watchedCount > 0 && watchedCount < (seasonScopedItems?.length || 0);
 
+  // List header overview: "Watched 5/11 · Downloaded 9/11 · Missing: 4, 7".
+  const progressSummary = useMemo(() => {
+    const isVideo = type === "Anime" || type === "Movies";
+    const raw = isVideo
+      ? details?.DownloadedEpisodes
+      : details?.DownloadedChapters;
+    const list = Array.isArray(raw)
+      ? raw
+      : [...(raw?.sub || []), ...(raw?.dub || []), ...(raw?.hsub || [])];
+    // Season-tagged downloads ("s2_e5") count for the season on screen (the first one when showing all).
+    const season =
+      availableSeasons.length > 0
+        ? selectedSeason !== "all"
+          ? Number(selectedSeason)
+          : Number(availableSeasons[0])
+        : 1;
+    const downloaded = new Set();
+    for (const entry of list) {
+      const tagged = /^s(\d+)_e([\d.]+)$/i.exec(String(entry));
+      if (tagged) {
+        if (Number(tagged[1]) === season) downloaded.add(Number(tagged[2]));
+      } else if (!isNaN(parseFloat(entry))) {
+        downloaded.add(parseFloat(entry));
+      }
+    }
+
+    const statuses =
+      (isVideo
+        ? historyProgress?.episodesStatus
+        : historyProgress?.chaptersStatus) || [];
+    const watchedInHistory = new Set(
+      statuses
+        .filter(
+          (h) =>
+            h.isCompleted &&
+            (availableSeasons.length === 0 ||
+              (h.season ? Number(h.season) === season : season <= 1)),
+        )
+        .map((h) => Number(h.number)),
+    ).size;
+    const watched = Math.max(
+      watchedCount,
+      watchedInHistory,
+      type === "Anime" ? Number(malWatched) || 0 : 0,
+    );
+
+    const total =
+      availableSeasons.length > 0
+        ? seasonScopedItems.length
+        : Number(totalItemsCount) || seasonScopedItems.length;
+    // Gaps: whole numbers below the highest downloaded one that are not downloaded.
+    const highest = Math.max(0, ...[...downloaded].filter(Number.isInteger));
+    const missing = [];
+    for (let n = 1; n < highest; n++) if (!downloaded.has(n)) missing.push(n);
+
+    return { watched, downloaded: downloaded.size, total, missing };
+  }, [
+    availableSeasons,
+    details,
+    historyProgress,
+    malWatched,
+    seasonScopedItems,
+    selectedSeason,
+    totalItemsCount,
+    type,
+    watchedCount,
+  ]);
+
   const userSelectedSeasonRef = useRef(false);
 
   // Automatically select the last playing season, or Season 1, when availableSeasons or historyProgress changes
@@ -5901,6 +5969,33 @@ export default function InfoView({
                 ? `Season ${selectedSeason} Episodes`
                 : "Episodes List"}
           </h2>
+          {(progressSummary.watched > 0 || progressSummary.downloaded > 0) && (
+            <div className="items-summary">
+              {(() => {
+                const { watched, downloaded, total, missing } = progressSummary;
+                const of = (n) => (total > 0 ? `${Math.min(n, total)}/${total}` : `${n}`);
+                const shown = missing.slice(0, 12).join(", ");
+                const more = missing.length > 12 ? ` +${missing.length - 12} more` : "";
+                return (
+                  <>
+                    <span>
+                      {type === "Manga" ? "Read" : "Watched"} {of(watched)}
+                    </span>
+                    <span>Downloaded {of(downloaded)}</span>
+                    {missing.length > 0 && (
+                      <span
+                        className="items-summary-missing"
+                        title={`Not downloaded, but a later ${type === "Manga" ? "chapter" : "episode"} is: ${missing.join(", ")}`}
+                      >
+                        Missing: {shown}
+                        {more}
+                      </span>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+          )}
         </div>
         {episodesOrChapters.length > 0 && (
           <div className="bulk-actions">
