@@ -1921,3 +1921,36 @@ body:not(.swal2-toast-shown)
     box-sizing: border-box;
   }
 }
+
+/* Settings: one control column. Every dropdown and button in a settings row has the same width and height (desktop). */
+@media (min-width: 769px) {
+  .settings-row-item:not(.vertical-layout) > .settings-row-control > .input-group,
+  .settings-row-item:not(.vertical-layout) > .settings-row-control .settings-connect-link:only-child,
+  .settings-row-item:not(.vertical-layout) > .settings-row-control .settings-logout-btn:only-child {
+    width: 300px;
+    max-width: none;
+    box-sizing: border-box;
+  }
+  .settings-row-control .settings-connect-link,
+  .settings-row-control .settings-logout-btn,
+  .settings-row-control .settings-market-btn {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+    justify-content: center;
+    display: flex;
+    align-items: center;
+    margin-top: 0;
+  }
+  .settings-row-control .settings-text-input {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+  }
+  .settings-row-control input.settings-color-input,
+  .settings-row-item button.theme-reset-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 6px;
+  }
+}
