@@ -1605,7 +1605,15 @@ router.get("/api/history/progress", async (req, res) => {
       params.push(resolvedTitle);
     }
 
-    const history = await queryAll(sql, params);
+    // Downloads add a history row with no progress; it is not a started episode.
+    const history = (await queryAll(sql, params)).filter(
+      (h) =>
+        !isVideo ||
+        h.is_completed === 1 ||
+        Number(h.duration) > 0 ||
+        Number(h.time_spent) > 0 ||
+        Number(h[currentCol]) > 0,
+    );
 
     if (history.length > 0) {
       hasBefore = true;
