@@ -1954,3 +1954,33 @@ body:not(.swal2-toast-shown)
     border-radius: 6px;
   }
 }
+
+/* Remaining controls: one height and corner radius (desktop). List-row buttons stay compact. */
+@media (min-width: 769px) {
+  button.btn-install,
+  button.btn-in-use,
+  button.btn-reinstall,
+  button.btn-remove,
+  button.btn-clear-logs,
+  button.tag-type-btn,
+  button.btn-create-tag,
+  input.create-tag-input {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+  }
+  button.btn-install,
+  button.btn-in-use,
+  button.btn-reinstall,
+  button.btn-remove,
+  button.btn-clear-logs,
+  button.tag-type-btn,
+  button.btn-create-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  button.schedule-row-action-btn {
+    border-radius: 6px;
+  }
+}
