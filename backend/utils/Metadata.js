@@ -896,11 +896,13 @@ async function getAllMetadata(
     }
 
     const watchMap = {};
+    // Downloads add a history row with no progress; those are not watched episodes.
     if (type === "Anime") {
       try {
         const watchRows = await queryAll(`
           SELECT anime_id, MAX(episode_number) as max_ep 
           FROM WatchHistory 
+          WHERE is_completed = 1 OR duration > 0 OR time_spent > 0
           GROUP BY anime_id
         `);
         watchRows.forEach((r) => {
