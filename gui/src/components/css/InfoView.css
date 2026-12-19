@@ -2245,7 +2245,7 @@
     padding-top: 0;
     padding-bottom: 0;
   }
-  /* Episode rows on one line: title, buttons, then progress and watched mark at the right edge. */
+  /* Episode rows on one line: title, progress, buttons, watched mark. Buttons keep one column with or without a progress bar. */
   .item-card {
     flex-direction: row;
     align-items: center;
@@ -2259,14 +2259,19 @@
     order: 1;
   }
   .item-card-row-bottom {
-    order: 2;
+    order: 3;
     width: auto;
     flex: 0 0 auto;
     flex-wrap: nowrap;
   }
   .item-card-top-actions {
-    order: 3;
-    margin-left: 0;
+    display: contents;
+  }
+  .item-card-top-actions > * {
+    order: 4;
+  }
+  .item-card-top-actions > .item-progress-bar-wrap {
+    order: 2;
   }
   .actions-row .mal-chip {
     height: 38px !important; /* chip sizes are inline styles in InfoView.jsx */
