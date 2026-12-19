@@ -950,6 +950,7 @@ async function getAllMetadata(
     }
 
     const mappingMap = {};
+    const episodeCountMap = {};
     if (type === "Anime" && uniqueMalIds.length > 0) {
       try {
         const chunkSize = 500;
@@ -958,11 +959,14 @@ async function getAllMetadata(
           const placeholders = chunk.map(() => "?").join(",");
           const mappingRows =
             (await mappingQueryAll(
-              `SELECT malid, livechart_id FROM anime WHERE malid IN (${placeholders})`,
+              `SELECT malid, livechart_id, episodes FROM anime WHERE malid IN (${placeholders})`,
               chunk,
             )) || [];
           mappingRows.forEach((r) => {
             mappingMap[Number(r.malid)] = r.livechart_id;
+            if (Number(r.episodes) > 0) {
+              episodeCountMap[Number(r.malid)] = Number(r.episodes);
+            }
           });
         }
       } catch (e) {}
@@ -1050,6 +1054,10 @@ async function getAllMetadata(
         totalEpisodes = malInfo.totalEpisodes;
         watchedEpisodes = malInfo.watched;
         malStatus = malInfo.status;
+      }
+      // Not on the user's MAL list: take the episode count from the mapping DB.
+      if (!(totalEpisodes > 0) && episodeCountMap[Number(item.MalID)]) {
+        totalEpisodes = episodeCountMap[Number(item.MalID)];
       }
 
       if (type === "Anime" || type === "Manga") {
