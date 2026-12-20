@@ -293,10 +293,22 @@ function renderList({
 
 function createMenus({ keys, write, size, colors = makeColors(false) }) {
   const c = colors;
+  // Queued, not once(): keys that arrive in one chunk (fast typing, paste, a busy moment)
+  // are emitted back to back, before the next nextKey() call could listen again.
+  const typedAhead = [];
+  let waiting = null;
+  keys.on("keypress", (str, key = {}) => {
+    const k = { str, ...key };
+    if (waiting) {
+      const resolve = waiting;
+      waiting = null;
+      resolve(k);
+    } else typedAhead.push(k);
+  });
   const nextKey = () =>
-    new Promise((resolve) =>
-      keys.once("keypress", (str, key = {}) => resolve({ str, ...key })),
-    );
+    typedAhead.length
+      ? Promise.resolve(typedAhead.shift())
+      : new Promise((resolve) => (waiting = resolve));
   const dims = () => {
     const s = size() || {};
     return { width: s.columns || 80, height: s.rows || 24 };
@@ -499,6 +511,7 @@ function createMenus({ keys, write, size, colors = makeColors(false) }) {
 
   async function waitKey(text = "continue") {
     write(`\n\n  ${c.key(" any key ")} ${c.dim(text)}`);
+    typedAhead.length = 0; // a key pressed earlier (say during a download) is not the answer
     await nextKey();
   }
 

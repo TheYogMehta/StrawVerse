@@ -358,6 +358,10 @@ if (opts.help || (!command && !canAsk)) {
 
 process.noDeprecation = true;
 app.commandLine.appendSwitch("log-level", "3"); // keep Chromium's own errors out of the terminal
+// No GPU needed, and no GPU helper process: on Linux, closing the terminal hangs that up too,
+// and Chromium then aborts ("GPU process isn't usable") instead of exiting.
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch("in-process-gpu");
 if (app.dock) app.dock.hide();
 
 // Same data folder as the app (Electron's "userData" for the name "strawverse").
@@ -640,6 +644,22 @@ async function boot() {
       req.on("error", reject);
       req.end(payload);
     });
+
+  // Search and source lists read the app's title database, which the app refreshes at
+  // every start. Do the same; on a first run there is none yet, so wait for it then.
+  const update = b("utils/mappingUpdater")
+    .checkForMappingUpdates()
+    .catch((err) =>
+      logger.warn(`[cli] Title database update failed: ${err.message}`),
+    );
+  const hasTitles = await b("utils/db")
+    .mappingQueryOne("SELECT 1 AS ok FROM anime LIMIT 1")
+    .catch(() => null);
+  if (!hasTitles) {
+    status("Downloading the title database (first run only)...");
+    await update;
+    clearStatus();
+  }
 }
 
 async function activeProvider() {

@@ -195,3 +195,26 @@ test("checklist with confirm and Back rows: Enter ticks, rows act", async () => 
   assert.strictEqual(await p2, null);
   assert.match(t.screen(), /Download ticked {3}tick some first/);
 });
+
+test("keys that arrive together are all handled (typed fast or pasted)", async () => {
+  const t = fakeTerminal();
+  const p = t.menus.select({ items });
+  await t.press(DOWN + "\r"); // one chunk: Down then Enter
+  assert.strictEqual(await p, 3);
+  // Typed ahead into the next screen too.
+  const p2 = t.menus.input("Title:");
+  await t.press("ab\r");
+  assert.strictEqual(await p2, "ab");
+});
+
+test("a key pressed before 'any key' does not dismiss it", async () => {
+  const t = fakeTerminal();
+  await t.press("y"); // e.g. the answer to "Stop downloading?"
+  let done = false;
+  const p = t.menus.waitKey().then(() => (done = true));
+  await new Promise((r) => setImmediate(r));
+  assert.strictEqual(done, false);
+  await t.press("x");
+  await p;
+  assert.strictEqual(done, true);
+});
