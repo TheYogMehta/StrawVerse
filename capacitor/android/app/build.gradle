@@ -8,8 +8,8 @@ android {
         applicationId "app.strawverse.android"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 40
-        versionName "13.1.0"
+        versionCode 41
+        versionName "13.2.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             // Match fetch-ffmpeg.mjs default (arm64-v8a) and avoid bundling unused ABIs

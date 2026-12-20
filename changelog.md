@@ -1,5 +1,36 @@
 # Changelog
 
+# [13.2.0] - 2026-12-20
+
+### Features
+
+- **Scan Missing Episodes (`POST /api/library/scan-missing` & Settings UI):** Added missing-episode scanning in **Settings → Library Tags** (under **Anime Tags**) with live NDJSON progress, cancel support, and a confirmation prompt before queueing missing episodes—scoped to downloaded/local-folder entries (`downloaded.length > 0`).
+- **Optional "Download All" Catalog Button:** Added an opt-in **Download All** button (off by default in **Settings → Anime → Downloads & Media Server**) that scans all pages of the current Anime or Movies & Series catalog/search with rate-limit retry backoff, shows a size/count warning, and queues all unqueued episodes with MAL ID fallback.
+- **Library Progress & Show Overview:** Cards now show `downloaded/total Eps` (with a check icon when complete), and show pages display a `Watched x/y · Downloaded x/y · Missing: ...` summary line. Falls back to the mapping DB for episode totals when not logged into MAL.
+- **Unified Watch/Reading Status & "Not in List" Filter:** Updated the Catalog status filter to query across MAL, AniList, MangaBaka, and local library tags, and added a **Not in List** option.
+
+### UI & Layout
+
+- **Tidier Desktop Layout:** Standardized desktop (`min-width: 769px`) control heights and corner radii (38px / 6px), compacted episode rows to single 50px lines with aligned action buttons, widened the catalog filter bar, aligned page titles and Settings controls, and kept Schedule tabs on one line.
+- **Settings Button Icon Spacing:** Added proper flex gap spacing to `.settings-market-btn` so icons in buttons like **Sync All Trackers** and **Sync** don't touch the label.
+
+### Fixes
+
+- **AniList Session Persistence:** Fixed `getAniListToken()` failing on already-parsed token objects from `getKeyValue`, which caused AniList to appear logged out on app restart.
+- **TrackerCrossSync MAL Fetching:** Added `skipSync` to `MalAddToList` during `TrackerCrossSync` so MAL's list is only synced once at the end instead of re-fetching Page 1 after every single item.
+- **Download-Only History Rows:** Stopped treating unwatched download-only `WatchHistory` rows as watched/started in the local library, Continue Watching, and episode progress bars.
+- **Settings > Release Notes Crash:** Removed the duplicated "Unmapped Folders" modal block inside `ChangelogRenderer` that threw `ReferenceError: unmappedModal is not defined`.
+
+- **What's New Popup:** Added missing `await` on `getKeyValue("Settings", "showWhatsNew")` so the popup respects the saved preference instead of showing on every start.
+- **History Healing After Provider ID Changes:** Fixed SQL errors in `healProviderEntries` (`WatchHistory` provider column / `ReadHistory` table name) while guarding against colliding IDs across providers.
+- **Doubled `.mp4.mp4` Extension:** Fixed `formatEpisodeFilename` falling back to `.mp4` when `ext: ""` was passed under custom anime naming schemes.
+- **Discord RPC Artwork & Dependencies:** Removed the `weserv.nl` proxy wrap on Discord RPC artwork URLs and ran `npm audit fix` on `gui` and `electron` lockfiles.
+
+### Special Thanks to Contributors
+
+- Special thanks to **@AmarilloNL** for contributing the optional **Download All** catalog button, library & show-page progress indicators, the desktop layout polish, and fixes for Release Notes, What's New, history healing, and doubled `.mp4` extensions!
+- Special thanks to **@thevenomviper1234** for their first contribution adding the library missing-episode scanner (`POST /api/library/scan-missing`)!
+
 # [13.1.0] - 2026-12-18
 
 ### Features
