@@ -1328,47 +1328,132 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
     );
   }
 
-  // MAL Status Filter (Watching, Reading, Completed, Plan to Watch/Read, On Hold, Dropped)
+  // Unified List Status Filter (MAL + AniList + MangaBaka + Local Library + Not in List)
   if (
     filters?.malStatus &&
     filters.malStatus !== "All" &&
     filters.malStatus !== ""
   ) {
-    if (!global.MalLoggedIn) {
-      conditions.push("1 = 0");
-    } else {
-      const listTable = isAnime ? "MyAnimeList" : "MyMangaList";
-      let targetStatus = String(filters.malStatus).toLowerCase();
-      if (isAnime && targetStatus === "reading") targetStatus = "watching";
-      if (!isAnime && targetStatus === "watching") targetStatus = "reading";
-      if (isAnime && targetStatus === "plan_to_read")
-        targetStatus = "plan_to_watch";
-      if (!isAnime && targetStatus === "plan_to_watch")
-        targetStatus = "plan_to_read";
+    const rawTarget = String(filters.malStatus).toLowerCase().trim();
+    const isNotInList = rawTarget === "not_in_list";
 
+    const normalizeListStatus = (s) => {
+      const v = String(s || "")
+        .toLowerCase()
+        .trim()
+        .replace(/[\s-]+/g, "_");
+      if (!v) return "";
+      if (v === "watching" || v === "reading" || v === "current" || v === "repeating" || v === "rereading")
+        return "watching";
+      if (v === "completed") return "completed";
+      if (
+        v === "plan_to_watch" ||
+        v === "plan_to_read" ||
+        v === "planning"
+      )
+        return "plan_to_watch";
+      if (v === "on_hold" || v === "paused") return "on_hold";
+      if (v === "dropped") return "dropped";
+      return v;
+    };
+
+    const targetNorm = normalizeListStatus(rawTarget);
+    const malIds = new Set();
+    const alIds = new Set();
+    const mbIds = new Set();
+
+    const matchesStatus = (statusVal) => {
+      if (isNotInList) return Boolean(normalizeListStatus(statusVal));
+      return normalizeListStatus(statusVal) === targetNorm;
+    };
+
+    try {
+      const malTable = isAnime ? "MyAnimeList" : "MyMangaList";
+      const malRows = (await queryAll(`SELECT id, status FROM ${malTable}`)) || [];
+      for (const r of malRows) {
+        if (!matchesStatus(r.status)) continue;
+        const n = parseInt(r.id, 10);
+        if (n > 0) malIds.add(n);
+      }
+    } catch (_) {}
+
+    try {
+      const alTable = isAnime ? "AniListAnime" : "AniListManga";
+      const alRows =
+        (await queryAll(`SELECT id, malid, status FROM ${alTable}`)) || [];
+      for (const r of alRows) {
+        if (!matchesStatus(r.status)) continue;
+        const m = parseInt(r.malid, 10);
+        if (m > 0) malIds.add(m);
+        const a = parseInt(r.id, 10);
+        if (a > 0) alIds.add(a);
+      }
+    } catch (_) {}
+
+    if (!isAnime) {
       try {
-        const rows = await queryAll(
-          `SELECT id FROM ${listTable} WHERE status = ?`,
-          [targetStatus],
-        );
-        const ids = (rows || [])
-          .map((r) => Number(r.id))
-          .filter((id) => !isNaN(id) && id > 0);
-
-        if (ids.length === 0) {
-          conditions.push("1 = 0");
-        } else if (ids.length <= 900) {
-          const placeholders = ids.map(() => "?").join(",");
-          conditions.push(`malid IN (${placeholders})`);
-          params.push(...ids);
-        } else {
-          const safeIds = ids.join(",");
-          conditions.push(`malid IN (${safeIds})`);
+        const mbRows =
+          (await queryAll("SELECT id, malid, status FROM MangaBakaList")) || [];
+        for (const r of mbRows) {
+          if (!matchesStatus(r.status)) continue;
+          const m = parseInt(r.malid, 10);
+          if (m > 0) malIds.add(m);
+          const b = parseInt(r.id, 10);
+          if (b > 0) mbIds.add(b);
         }
-      } catch (err) {
-        logger.error(
-          `Error querying ${listTable} for status ${targetStatus}: ${err.message}`,
-        );
+      } catch (_) {}
+    }
+
+    try {
+      const localTable = isAnime ? "Anime" : "Manga";
+      const localRows =
+        (await queryAll(
+          `SELECT MalID, AnilistID, MangaBakaID, CustomTag FROM ${localTable} WHERE CustomTag IS NOT NULL AND CustomTag != ''`,
+        )) || [];
+      for (const r of localRows) {
+        let tags = [];
+        try {
+          const parsed = JSON.parse(r.CustomTag);
+          if (Array.isArray(parsed)) tags = parsed;
+        } catch {
+          tags = String(r.CustomTag)
+            .split(",")
+            .map((t) => t.trim());
+        }
+        const matched = tags.some((t) => {
+          const norm = normalizeListStatus(t);
+          if (!norm || norm === "downloads") return false;
+          return isNotInList ? true : norm === targetNorm;
+        });
+        if (!matched) continue;
+        const m = parseInt(r.MalID, 10);
+        if (m > 0) malIds.add(m);
+        const a = parseInt(r.AnilistID, 10);
+        if (a > 0) alIds.add(a);
+        const b = parseInt(r.MangaBakaID, 10);
+        if (b > 0) mbIds.add(b);
+      }
+    } catch (_) {}
+
+    const idClauses = [];
+    if (malIds.size > 0) {
+      idClauses.push(`malid IN (${Array.from(malIds).join(",")})`);
+    }
+    if (alIds.size > 0 && tableColNames.includes("anilist_id")) {
+      idClauses.push(`anilist_id IN (${Array.from(alIds).join(",")})`);
+    }
+    if (mbIds.size > 0 && tableColNames.includes("mangabaka_id")) {
+      idClauses.push(`mangabaka_id IN (${Array.from(mbIds).join(",")})`);
+    }
+
+    if (isNotInList) {
+      if (idClauses.length > 0) {
+        conditions.push(`NOT (${idClauses.join(" OR ")})`);
+      }
+    } else {
+      if (idClauses.length > 0) {
+        conditions.push(`(${idClauses.join(" OR ")})`);
+      } else {
         conditions.push("1 = 0");
       }
     }

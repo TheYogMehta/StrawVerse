@@ -104,6 +104,7 @@ const getMalStatusOptions = (type) => {
     },
     { label: "On Hold", value: "on_hold" },
     { label: "Dropped", value: "dropped" },
+    { label: "Not in List", value: "not_in_list" },
   ];
 };
 
@@ -230,7 +231,7 @@ function matchItemFilters(item, filters) {
     if (filters.mapping === "unmapped" && isMapped) return false;
   }
 
-  // 3. MAL Status filter
+  // 3. Watch / Reading Status filter (MAL + AniList + MangaBaka + Local)
   if (
     filters.malStatus &&
     filters.malStatus !== "All" &&
@@ -238,7 +239,9 @@ function matchItemFilters(item, filters) {
   ) {
     const targetStatus = String(filters.malStatus).toLowerCase();
     const itemStatus = String(item.malStatus || "").toLowerCase();
-    if (targetStatus === "watching" || targetStatus === "reading") {
+    if (targetStatus === "not_in_list") {
+      if (itemStatus) return false;
+    } else if (targetStatus === "watching" || targetStatus === "reading") {
       if (itemStatus !== "watching" && itemStatus !== "reading") {
         return false;
       }
@@ -2811,10 +2814,10 @@ export default function Catalog({
                 </select>
               </div>
 
-              {/* MAL Watch / Reading Status */}
+              {/* Watch / Reading Status (MAL + AniList + MangaBaka + Local) */}
               <div className="filter-group">
                 <label className="filter-label">
-                  {type === "Manga" ? "MAL Reading Status" : "MAL Watch Status"}
+                  {type === "Manga" ? "Reading Status" : "Watch Status"}
                 </label>
                 <select
                   value={activeFilters.malStatus || ""}
