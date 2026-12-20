@@ -342,6 +342,11 @@ async function settingfetch() {
       changes = true;
     }
 
+    if (!config?.hasOwnProperty("enableDownloadAll")) {
+      config.enableDownloadAll = false;
+      changes = true;
+    }
+
     if (!config?.hasOwnProperty("upscalePreset")) {
       config.upscalePreset = "off";
       changes = true;
@@ -484,6 +489,7 @@ async function SettingsLoad() {
             imageCacheSizeLimit: 5,
             developerMode: false,
             enableCast: false,
+            enableDownloadAll: false,
             autoSkipIntro: true,
             autoPlayNextEpisode: true,
             subFontSize: 46,
@@ -552,6 +558,10 @@ async function SettingsLoad() {
 
     if (config && !config.hasOwnProperty("enableCast")) {
       config.enableCast = false;
+    }
+
+    if (config && !config.hasOwnProperty("enableDownloadAll")) {
+      config.enableDownloadAll = false;
     }
 
     if (config && !config.hasOwnProperty("upscalePreset")) {

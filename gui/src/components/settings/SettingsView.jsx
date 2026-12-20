@@ -167,6 +167,7 @@ export default function SettingsView({
   const [imageCacheSizeLimit, setImageCacheSizeLimit] = useState(5);
   const [developerMode, setDeveloperMode] = useState(false);
   const [enableCast, setEnableCast] = useState(false);
+  const [enableDownloadAll, setEnableDownloadAll] = useState(false);
   const [enableDiscordRPC, setEnableDiscordRPC] = useState(false);
   const [downloadNotification, setDownloadNotification] = useState(true);
   const [animeDownloadLocation, setAnimeDownloadLocation] = useState("");
@@ -1278,6 +1279,7 @@ export default function SettingsView({
         setImageCacheSizeLimit(s.imageCacheSizeLimit || 5);
         setDeveloperMode(s.developerMode);
         setEnableCast(Boolean(s.enableCast));
+        setEnableDownloadAll(Boolean(s.enableDownloadAll));
         setEnableDiscordRPC(Boolean(s.enableDiscordRPC));
         setDownloadNotification(
           s.downloadNotification !== undefined ? s.downloadNotification : true,
@@ -1560,6 +1562,8 @@ export default function SettingsView({
       dirty.developerMode = developerMode;
     if (enableCast !== Boolean(settings.enableCast))
       dirty.enableCast = enableCast;
+    if (enableDownloadAll !== Boolean(settings.enableDownloadAll))
+      dirty.enableDownloadAll = enableDownloadAll;
     if (enableDiscordRPC !== Boolean(settings.enableDiscordRPC))
       dirty.enableDiscordRPC = enableDiscordRPC;
     if (
@@ -1760,6 +1764,7 @@ export default function SettingsView({
           : "") ||
       developerMode !== settings.developerMode ||
       enableCast !== Boolean(settings.enableCast) ||
+      enableDownloadAll !== Boolean(settings.enableDownloadAll) ||
       enableDiscordRPC !== Boolean(settings.enableDiscordRPC) ||
       downloadNotification !==
         (settings.downloadNotification !== undefined
@@ -1840,6 +1845,7 @@ export default function SettingsView({
     ffmpegCustomPath,
     developerMode,
     enableCast,
+    enableDownloadAll,
     enableDiscordRPC,
     downloadNotification,
     animeDownloadLocation,
@@ -2812,6 +2818,21 @@ export default function SettingsView({
                     />
                   </div>
                 </div>
+
+                <SettingsRow
+                  label="Download All Button"
+                  desc="Shows a Download All button on Anime and Movies & Series catalogs and search results. It queues every episode of every title in the current source (matching your search and filters), skips episodes you already have, and warns with a size estimate first, as this can reach several TB."
+                >
+                  <Dropdown
+                    value={String(enableDownloadAll)}
+                    onChange={(val) => setEnableDownloadAll(val === "true")}
+                    options={[
+                      { value: "true", label: "Enabled" },
+                      { value: "false", label: "Disabled" },
+                    ]}
+                    minWidth={200}
+                  />
+                </SettingsRow>
               </div>
             </div>
           )}
