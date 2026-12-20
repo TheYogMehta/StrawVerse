@@ -170,6 +170,7 @@ export default function SettingsView({
   const [enableCast, setEnableCast] = useState(false);
   const [enableDownloadAll, setEnableDownloadAll] = useState(false);
   const [enableDiscordRPC, setEnableDiscordRPC] = useState(false);
+  const [backgroundMode, setBackgroundMode] = useState("off");
   const [downloadNotification, setDownloadNotification] = useState(true);
   const [animeDownloadLocation, setAnimeDownloadLocation] = useState("");
   const [mangaDownloadLocation, setMangaDownloadLocation] = useState("");
@@ -1387,6 +1388,7 @@ export default function SettingsView({
         setEnableCast(Boolean(s.enableCast));
         setEnableDownloadAll(Boolean(s.enableDownloadAll));
         setEnableDiscordRPC(Boolean(s.enableDiscordRPC));
+        setBackgroundMode(s.backgroundMode || "off");
         setDownloadNotification(
           s.downloadNotification !== undefined ? s.downloadNotification : true,
         );
@@ -1672,6 +1674,8 @@ export default function SettingsView({
       dirty.enableDownloadAll = enableDownloadAll;
     if (enableDiscordRPC !== Boolean(settings.enableDiscordRPC))
       dirty.enableDiscordRPC = enableDiscordRPC;
+    if (backgroundMode !== (settings.backgroundMode || "off"))
+      dirty.backgroundMode = backgroundMode;
     if (
       downloadNotification !==
       (settings.downloadNotification !== undefined
@@ -1872,6 +1876,7 @@ export default function SettingsView({
       enableCast !== Boolean(settings.enableCast) ||
       enableDownloadAll !== Boolean(settings.enableDownloadAll) ||
       enableDiscordRPC !== Boolean(settings.enableDiscordRPC) ||
+      backgroundMode !== (settings.backgroundMode || "off") ||
       downloadNotification !==
         (settings.downloadNotification !== undefined
           ? settings.downloadNotification
@@ -1953,6 +1958,7 @@ export default function SettingsView({
     enableCast,
     enableDownloadAll,
     enableDiscordRPC,
+    backgroundMode,
     downloadNotification,
     animeDownloadLocation,
     mangaDownloadLocation,
@@ -2217,6 +2223,24 @@ export default function SettingsView({
                       options={[
                         { value: "true", label: "Enabled" },
                         { value: "false", label: "Disabled" },
+                      ]}
+                      minWidth={200}
+                    />
+                  </SettingsRow>
+                )}
+                {!isMobileApp() && (
+                  <SettingsRow
+                    label="Keep Running in Background"
+                    desc="Close the window but keep StrawVerse in the tray, so downloads and episode checks continue with less memory. Open it again from the tray icon."
+                  >
+                    <Dropdown
+                      value={backgroundMode}
+                      onChange={setBackgroundMode}
+                      options={[
+                        { value: "off", label: "Off" },
+                        { value: "close", label: "When closed" },
+                        { value: "minimize", label: "When minimized" },
+                        { value: "both", label: "When closed or minimized" },
                       ]}
                       minWidth={200}
                     />
