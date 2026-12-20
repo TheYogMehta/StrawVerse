@@ -68,7 +68,7 @@ test("multiSelect ticks with Space, a toggles all, Esc is back", async () => {
   const p4 = t.menus.multiSelect({ items: list });
   await t.press(" ", ESC);
   assert.strictEqual(await p4, null);
-  assert.match(t.screen(), /\[x\] EP 1/);
+  assert.match(t.screen(), /● EP 1/);
 });
 
 test("input types, erases and cancels", async () => {
@@ -134,8 +134,8 @@ test("screens fill the terminal: title bar on top, keys on the last line", () =>
   assert.strictEqual(lines.length, 20);
   assert.match(lines[0], /^ StrawVerse +Search {2}› {2}frieren/);
   assert.strictEqual(lines[0].length, 59);
-  assert.match(lines[4], /› Frieren {3}TV · 28 eps/);
-  assert.strictEqual(lines[19].trim(), "q quit");
+  assert.match(lines[4], /^ ► Frieren {3}TV · 28 eps/);
+  assert.strictEqual(lines[19].trim(), "q  quit");
   assert.ok(
     lines.every((l) => l.length <= 59),
     "no line wider than the terminal",
@@ -153,4 +153,29 @@ test("screens fill the terminal: title bar on top, keys on the last line", () =>
     /\x1b\[[0-9;]*m/,
     "no colors when they are off",
   );
+});
+
+test("logo: large when wide, small when narrower, none when tiny", () => {
+  const { logo, box, makeColors, plainText } = require("./cli-menu");
+  const c = makeColors(true);
+  const large = logo(c, 120).map(plainText);
+  assert.strictEqual(large.length, 6);
+  assert.ok(Math.max(...large.map((l) => l.length)) <= 84);
+  const small = logo(c, 70).map(plainText);
+  assert.strictEqual(small.length, 3);
+  assert.ok(Math.max(...small.map((l) => l.length)) <= 52);
+  assert.strictEqual(logo(c, 40), null);
+  assert.ok(logo(makeColors(false), 120).every((l) => !/\x1b/.test(l)));
+
+  const panel = box(
+    ["short", c.green("styled line"), "x".repeat(80)],
+    30,
+    c,
+    "A title",
+  );
+  assert.ok(
+    panel.map(plainText).every((l) => l.length === 30),
+    "every panel line is 30 wide",
+  );
+  assert.match(plainText(panel[0]), /^┌─ A title ─+┐$/);
 });

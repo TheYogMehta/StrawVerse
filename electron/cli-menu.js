@@ -1,30 +1,139 @@
 // Keyboard menus for the interactive command line. No dependencies: readline keypress events.
 // Takes its input and output as arguments so tests can drive it without a terminal.
+// Only characters the default Windows console fonts have (WGL4): no rounded corners or emoji.
 
 const QUIT = Symbol("quit");
 const CLEAR = "\x1b[2J\x1b[3J\x1b[H";
 const ANSI = /\x1b\[[0-9;]*m/g;
 
+const PINK = [236, 72, 153];
+const PURPLE = [139, 92, 246];
+
 const plainText = (s) => String(s).replace(ANSI, "");
+const visibleLength = (s) => plainText(s).length;
 
 // Colors of the app's default theme; all no-ops when color is off.
 function makeColors(enabled) {
   const sgr = (open) => (s) =>
     enabled ? `\x1b[${open}m${s}\x1b[0m` : String(s);
-  const fg = (r, g, b) => sgr(`38;2;${r};${g};${b}`);
+  const rgb = (r, g, b) => sgr(`38;2;${r};${g};${b}`);
+  const chip = (r, g, b) => sgr(`1;38;2;255;255;255;48;2;${r};${g};${b}`);
   return {
     enabled,
+    rgb,
+    chip,
     bold: sgr("1"),
     dim: sgr("2"),
-    accent: fg(167, 139, 250), // the app's purple, a bit lighter for dark terminals
-    pink: fg(236, 72, 153),
-    green: fg(74, 222, 128),
-    red: fg(248, 113, 113),
-    yellow: fg(250, 204, 21),
-    brand: sgr("1;38;2;255;255;255;48;2;236;72;153"),
-    bar: sgr("38;2;230;225;255;48;2;55;40;90"),
+    accent: rgb(167, 139, 250), // the app's purple, a bit lighter for dark terminals
+    pink: rgb(...PINK),
+    green: rgb(74, 222, 128),
+    red: rgb(248, 113, 113),
+    yellow: rgb(250, 204, 21),
+    line: rgb(88, 70, 140), // box borders
+    brand: chip(...PINK),
+    bar: sgr("38;2;230;225;255;48;2;45;33;75"),
     selected: sgr("1;38;2;255;255;255;48;2;91;60;170"),
+    key: sgr("1;38;2;230;225;255;48;2;60;48;100"),
+    // Left-to-right color fade over the characters of one line; `shade` characters get it darker.
+    gradient(text, from = PINK, to = PURPLE, shade = null) {
+      if (!enabled) return text;
+      const chars = [...text];
+      const last = Math.max(1, chars.length - 1);
+      return (
+        chars
+          .map((ch, i) => {
+            if (ch === " ") return ch;
+            const k = shade && shade.test(ch) ? 0.45 : 1; // the logo outline reads as a shadow
+            const mix = (a, b) => Math.round((a + ((b - a) * i) / last) * k);
+            return `\x1b[38;2;${mix(from[0], to[0])};${mix(from[1], to[1])};${mix(from[2], to[2])}m${ch}`;
+          })
+          .join("") + "\x1b[0m"
+      );
+    },
   };
+}
+
+// 5-pixel-high letters, drawn two pixel rows per text row with half blocks.
+const FONT = {
+  S: [".###", "#...", ".##.", "...#", "###."],
+  T: ["#####", "..#..", "..#..", "..#..", "..#.."],
+  R: ["###.", "#..#", "###.", "#.#.", "#..#"],
+  A: [".##.", "#..#", "####", "#..#", "#..#"],
+  W: ["#...#", "#...#", "#.#.#", "##.##", "#...#"],
+  V: ["#...#", "#...#", "#...#", ".#.#.", "..#.."],
+  E: ["####", "#...", "###.", "#...", "####"],
+};
+
+function bigText(word) {
+  const pixels = [0, 1, 2, 3, 4, 5].map((y) =>
+    [...word]
+      .map((ch) => FONT[ch][y] || ".".repeat(FONT[ch][0].length))
+      .join("."),
+  );
+  const lines = [];
+  for (let y = 0; y < 6; y += 2) {
+    let line = "";
+    for (let x = 0; x < pixels[0].length; x++) {
+      const top = pixels[y][x] === "#";
+      const bottom = pixels[y + 1][x] === "#";
+      line += top && bottom ? "█" : top ? "▀" : bottom ? "▄" : " ";
+    }
+    lines.push(line.trimEnd());
+  }
+  return lines;
+}
+
+// The large logo for wide terminals: 6 rows, 84 columns.
+const LARGE = {
+  S: ["███████╗", "██╔════╝", "███████╗", "╚════██║", "███████║", "╚══════╝"],
+  T: [
+    "████████╗",
+    "╚══██╔══╝",
+    "   ██║   ",
+    "   ██║   ",
+    "   ██║   ",
+    "   ╚═╝   ",
+  ],
+  R: ["██████╗ ", "██╔══██╗", "██████╔╝", "██╔══██╗", "██║  ██║", "╚═╝  ╚═╝"],
+  A: [" █████╗ ", "██╔══██╗", "███████║", "██╔══██║", "██║  ██║", "╚═╝  ╚═╝"],
+  W: [
+    "██╗    ██╗",
+    "██║    ██║",
+    "██║ █╗ ██║",
+    "██║███╗██║",
+    "╚███╔███╔╝",
+    " ╚══╝╚══╝ ",
+  ],
+  V: [
+    "██╗   ██╗",
+    "██║   ██║",
+    "██║   ██║",
+    "╚██╗ ██╔╝",
+    " ╚████╔╝ ",
+    "  ╚═══╝  ",
+  ],
+  E: ["███████╗", "██╔════╝", "█████╗  ", "██╔══╝  ", "███████╗", "╚══════╝"],
+};
+
+function largeText(word) {
+  return [0, 1, 2, 3, 4, 5].map((y) =>
+    [...word]
+      .map((ch) => LARGE[ch][y])
+      .join("")
+      .trimEnd(),
+  );
+}
+
+// The logo that fits the terminal width, or none.
+function logo(c, width = 120) {
+  if (width >= 90) {
+    // Solid blocks in the gradient, the outline a darker purple: a drop shadow.
+    return largeText("STRAWVERSE").map((l) =>
+      c.gradient(l, PINK, PURPLE, /[╗╔╝╚═║]/),
+    );
+  }
+  if (width >= 56) return bigText("STRAWVERSE").map((l) => c.gradient(l));
+  return null;
 }
 
 function fit(text, width) {
@@ -35,7 +144,7 @@ function fit(text, width) {
 
 // Styled text that is too wide loses its styles and gets cut.
 function fitStyled(text, width) {
-  return plainText(text).length > width ? fit(plainText(text), width) : text;
+  return visibleLength(text) > width ? fit(plainText(text), width) : text;
 }
 
 // First visible row of a list so the cursor stays on screen.
@@ -61,6 +170,29 @@ function progressBar(fraction, width, c = makeColors(false)) {
   return c.green("█".repeat(full)) + c.dim("░".repeat(width - full));
 }
 
+// A panel: lines inside a thin border, with an optional title in the top edge.
+function box(lines, width, c, title = "") {
+  const inner = width - 4;
+  const name = title ? fit(plainText(title), inner - 2) : "";
+  const top = name
+    ? c.line("┌─ ") +
+      c.bold(c.accent(name)) +
+      c.line(" " + "─".repeat(Math.max(0, width - 5 - name.length)) + "┐")
+    : c.line("┌" + "─".repeat(width - 2) + "┐");
+  const body = lines.map((l) => {
+    const text = fitStyled(l, inner);
+    return (
+      c.line("│") +
+      " " +
+      text +
+      " ".repeat(Math.max(0, inner - visibleLength(text))) +
+      " " +
+      c.line("│")
+    );
+  });
+  return [top, ...body, c.line("└" + "─".repeat(width - 2) + "┘")];
+}
+
 function titleBar(title, width, c) {
   const brand = " StrawVerse ";
   const rest = fit(
@@ -72,13 +204,39 @@ function titleBar(title, width, c) {
 
 function keyHints(hints, c) {
   return hints
-    .map(([k, what]) => `${c.bold(k)} ${c.dim(what)}`)
-    .join(c.dim("   "));
+    .map(([k, what]) => `${c.key(` ${k} `)} ${c.dim(what)}`)
+    .join("  ");
 }
 
+// Screen parts above a list: a banner (main menu) or the title bar, then a panel and/or header lines.
+function screenTop({ c, title, banner, panel, header, w }) {
+  const top = banner
+    ? ["", ...banner.map((l) => "  " + fitStyled(l, w - 2)), ""]
+    : [titleBar(title, w, c), ""];
+  if (panel) {
+    const lines = Array.isArray(panel.lines) ? panel.lines : [panel.lines];
+    top.push(
+      ...box(lines, Math.min(w - 2, 100), c, panel.title).map((l) => " " + l),
+      "",
+    );
+  }
+  const headerLines = Array.isArray(header)
+    ? header
+    : header
+      ? String(header).split("\n")
+      : [];
+  if (headerLines.length) {
+    top.push(...headerLines.map((l) => "  " + fitStyled(l, w - 2)), "");
+  }
+  return top;
+}
+
+// items: { label, hint?, icon?, color?, hintColor?, value, disabled? }; color names are keys of c.
 function renderList({
   c,
   title,
+  banner,
+  panel,
   header,
   items,
   cursor,
@@ -88,39 +246,44 @@ function renderList({
   height,
 }) {
   const w = width - 1;
-  const headerLines = (
-    Array.isArray(header) ? header : header ? String(header).split("\n") : []
-  ).map((l) => "  " + fitStyled(l, w - 2));
-  const top = [titleBar(title, w, c), ""];
-  if (headerLines.length) top.push(...headerLines, "");
-  const bottomHeight = 3; // more-indicator, blank, hints
+  const top = screenTop({ c, title, banner, panel, header, w });
+  const bottomHeight = 3; // scroll position, blank, key hints
   const listHeight = Math.max(3, height - top.length - bottomHeight);
   const start = scrollStart(items.length, cursor, listHeight);
+  const rowWidth = Math.min(w - 1, 100);
   const rows = items.slice(start, start + listHeight).map((item, i) => {
     const idx = start + i;
-    const on = idx === cursor;
-    const box = checked ? (checked.has(idx) ? "[x] " : "[ ] ") : "";
-    const room = w - 4 - box.length;
+    const tick = checked ? (checked.has(idx) ? "● " : "○ ") : "";
+    const icon = item.icon ? `${item.icon} ` : "";
+    const room = rowWidth - 4 - tick.length - icon.length;
     const label = fit(item.label, room);
     const hint = item.hint ? fit(item.hint, room - label.length - 3) : "";
     const tail = hint ? `   ${hint}` : "";
-    if (on) return c.pink(" ›") + c.selected(` ${box}${label}${tail} `);
-    if (item.disabled) return c.dim(`   ${box}${label}${tail}`);
-    const styledBox = checked
+    if (idx === cursor) {
+      return (
+        c.pink(" ►") +
+        c.selected(` ${tick}${icon}${label}${tail}`.padEnd(rowWidth - 2))
+      );
+    }
+    if (item.disabled) return c.dim(`   ${tick}${icon}${label}${tail}`);
+    const tickStyled = checked
       ? checked.has(idx)
-        ? c.green(box)
-        : c.dim(box)
+        ? c.green(tick)
+        : c.dim(tick)
       : "";
-    return `   ${styledBox}${label}${hint ? c.dim(tail) : ""}`;
+    const iconStyled = icon ? (c[item.color] || c.accent)(icon) : "";
+    const tailStyled = hint ? (c[item.hintColor] || c.dim)(tail) : "";
+    return `   ${tickStyled}${iconStyled}${label}${tailStyled}`;
   });
   const more =
     items.length > listHeight
       ? c.dim(
-          `   ${start + 1}-${Math.min(items.length, start + listHeight)} of ${items.length}`,
+          `   ${start > 0 ? "▲" : " "} ${start + 1}-${Math.min(items.length, start + listHeight)} of ${items.length} ${start + listHeight < items.length ? "▼" : ""}`,
         )
       : "";
-  const used = top.length + rows.length;
-  const filler = Array(Math.max(0, height - used - bottomHeight)).fill("");
+  const filler = Array(
+    Math.max(0, height - top.length - rows.length - bottomHeight),
+  ).fill("");
   return (
     CLEAR +
     [...top, ...rows, ...filler, more, "", "  " + keyHints(hints, c)].join("\n")
@@ -143,8 +306,14 @@ function createMenus({ keys, write, size, colors = makeColors(false) }) {
   const isEnter = (k) => k.name === "return" || k.name === "enter";
 
   // Arrow-key list. Resolves to the chosen item's value, null for back (Esc), QUIT for q.
-  // items: { label, hint?, value, disabled? }
-  async function select({ title = "", header = "", items, cursor = 0 }) {
+  async function select({
+    title = "",
+    banner,
+    panel,
+    header,
+    items,
+    cursor = 0,
+  }) {
     if (!items.some((i) => !i.disabled)) return null;
     let pos =
       items[cursor] && !items[cursor].disabled
@@ -158,7 +327,17 @@ function createMenus({ keys, write, size, colors = makeColors(false) }) {
     ];
     for (;;) {
       write(
-        renderList({ c, title, header, items, cursor: pos, hints, ...dims() }),
+        renderList({
+          c,
+          title,
+          banner,
+          panel,
+          header,
+          items,
+          cursor: pos,
+          hints,
+          ...dims(),
+        }),
       );
       const k = await nextKey();
       if (k.name === "up" || k.str === "k") pos = nextEnabled(items, pos, -1);
@@ -181,7 +360,13 @@ function createMenus({ keys, write, size, colors = makeColors(false) }) {
   }
 
   // Checklist. Resolves to the ticked values (in list order), null for back.
-  async function multiSelect({ title = "", header = "", items, checked = [] }) {
+  async function multiSelect({
+    title = "",
+    panel,
+    header,
+    items,
+    checked = [],
+  }) {
     if (!items.length) return null;
     const ticks = new Set(checked);
     let pos = 0;
@@ -197,6 +382,7 @@ function createMenus({ keys, write, size, colors = makeColors(false) }) {
         renderList({
           c,
           title,
+          panel,
           header,
           items,
           cursor: pos,
@@ -230,17 +416,14 @@ function createMenus({ keys, write, size, colors = makeColors(false) }) {
   }
 
   // One line of text (Enter = done, Esc = back -> null). With a title it gets its own screen.
-  async function input(prompt, { title, header } = {}) {
+  async function input(prompt, { title, panel, header } = {}) {
     let text = "";
     if (title !== undefined) {
-      const { width } = dims();
-      const lines = [titleBar(title, width - 1, c), ""];
-      for (const l of [].concat(header || []))
-        lines.push("  " + fitStyled(l, width - 3));
-      if (header) lines.push("");
+      const w = dims().width - 1;
+      const top = screenTop({ c, title, panel, header, w });
       write(
         CLEAR +
-          lines.join("\n") +
+          top.join("\n") +
           "\n  " +
           keyHints(
             [
@@ -251,7 +434,7 @@ function createMenus({ keys, write, size, colors = makeColors(false) }) {
           ) +
           "\n\n",
       );
-      write(`  ${c.pink("›")} ${c.bold(prompt)} `);
+      write(`  ${c.pink("►")} ${c.bold(prompt)} `);
     } else {
       write(`\n${prompt}`);
     }
@@ -283,8 +466,8 @@ function createMenus({ keys, write, size, colors = makeColors(false) }) {
     }
   }
 
-  async function waitKey(text = "Press any key to continue") {
-    write(`\n  ${c.dim(text)}`);
+  async function waitKey(text = "continue") {
+    write(`\n\n  ${c.key(" any key ")} ${c.dim(text)}`);
     await nextKey();
   }
 
@@ -311,5 +494,9 @@ module.exports = {
   scrollStart,
   nextEnabled,
   plainText,
+  bigText,
+  largeText,
+  logo,
+  box,
   QUIT,
 };
