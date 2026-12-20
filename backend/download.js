@@ -360,7 +360,11 @@ async function downloadAnimeSingle(
         const downloadedList = Array.isArray(animeMapping.DownloadedEpisodes)
           ? animeMapping.DownloadedEpisodes
           : [];
-        if (downloadedList.map(Number).includes(num)) {
+        // Season-folder layouts list "s1_e5"; anime episodes download into season 1.
+        if (
+          downloadedList.includes(`s1_e${num}`) ||
+          downloadedList.map(Number).includes(num)
+        ) {
           return {
             error: true,
             message: `Ep ${number} was not added as it's already downloaded.`,
