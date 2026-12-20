@@ -168,7 +168,7 @@ export default function TrackerSyncCards({
           marginBottom: 8,
         }}
       >
-        <h2 className="settings-section-title" style={{ margin: 0 }}>
+        <h2 className="settings-section-title" style={{ margin: 0, flex: 1 }}>
           Tracker Integrations
         </h2>
         {connectedCount >= 2 && (

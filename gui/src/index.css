@@ -1877,3 +1877,112 @@ body:not(.swal2-toast-shown)
   color: white;
   box-shadow: 0 2px 8px rgba(124, 58, 237, 0.3);
 }
+
+/* Page header consistency: every page title and the controls beside it look the same (desktop). */
+@media (min-width: 769px) {
+  h1.catalog-title,
+  h1.tracker-main-title,
+  h1.market-title,
+  h1.logs-title,
+  h1.settings-title {
+    font-size: 26px;
+    font-weight: 800;
+    line-height: 33px;
+    margin: 0;
+  }
+  button.btn-pause-toggle,
+  button.btn-refresh,
+  button.btn-header-action,
+  button.btn-log-action {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+  }
+  button.btn-log-action {
+    width: 38px;
+    padding: 0;
+    justify-content: center;
+  }
+  /* Same title position on every page as on Home: 24px from the top, 16px from the sidebar. */
+  div.downloads-tracker-container {
+    padding: 26px 16px 24px;
+  }
+  div.market-wrapper,
+  div.logs-wrapper {
+    padding-top: 24px;
+  }
+  div.settings-top-section {
+    padding-top: 22px;
+  }
+  /* Schedule tabs stay pills but on one line, as tall as the other header controls. */
+  button.discover-sub-tab {
+    height: 38px;
+    white-space: nowrap;
+    box-sizing: border-box;
+  }
+}
+
+/* Settings: one control column. Every dropdown and button in a settings row has the same width and height (desktop). */
+@media (min-width: 769px) {
+  .settings-row-item:not(.vertical-layout) > .settings-row-control > .input-group,
+  .settings-row-item:not(.vertical-layout) > .settings-row-control .settings-connect-link:only-child,
+  .settings-row-item:not(.vertical-layout) > .settings-row-control .settings-logout-btn:only-child {
+    width: 300px;
+    max-width: none;
+    box-sizing: border-box;
+  }
+  .settings-row-control .settings-connect-link,
+  .settings-row-control .settings-logout-btn,
+  .settings-wrapper button.settings-market-btn,
+  .settings-wrapper button.update-btn-secondary,
+  .settings-wrapper button.update-btn-premium {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+    justify-content: center;
+    display: flex;
+    align-items: center;
+    margin-top: 0;
+  }
+  .settings-row-control .settings-text-input {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+  }
+  .settings-row-control input.settings-color-input,
+  .settings-wrapper button.theme-reset-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 6px;
+  }
+}
+
+/* Remaining controls: one height and corner radius (desktop). List-row buttons stay compact. */
+@media (min-width: 769px) {
+  button.btn-install,
+  button.btn-in-use,
+  button.btn-reinstall,
+  button.btn-remove,
+  button.btn-clear-logs,
+  button.tag-type-btn,
+  button.btn-create-tag,
+  input.create-tag-input {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+  }
+  button.btn-install,
+  button.btn-in-use,
+  button.btn-reinstall,
+  button.btn-remove,
+  button.btn-clear-logs,
+  button.tag-type-btn,
+  button.btn-create-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  button.schedule-row-action-btn {
+    border-radius: 6px;
+  }
+}

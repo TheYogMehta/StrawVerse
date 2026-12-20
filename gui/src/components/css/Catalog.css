@@ -2343,3 +2343,27 @@ html[style*="--catalog-columns: 12"] .img-container {
   background: #ef4444;
   color: #ffffff;
 }
+
+/* Tidy filter bar (desktop): filters fill the row like the card grid, controls match 38px/6px, and the sticky bar has a clear bottom edge. */
+@media (min-width: 769px) {
+  .catalog-sticky-top {
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 16px;
+  }
+  .catalog-sticky-top .filter-panel {
+    margin-bottom: 0;
+  }
+  .filter-group {
+    max-width: none;
+  }
+  .filter-select {
+    height: 38px;
+    border-radius: 6px;
+  }
+  .search-form,
+  .catalog-filter-btn {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+  }
+}

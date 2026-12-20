@@ -2218,3 +2218,63 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Uniform controls: one height and corner radius per row, aligned on the bottom edge (desktop). */
+@media (min-width: 769px) {
+  .actions-row,
+  .tracking-group {
+    align-items: flex-end;
+  }
+  .quick-actions-wrapper {
+    margin-top: 0;
+  }
+  .actions-row .btn-action-base,
+  .actions-row .btn-link-mal,
+  .bulk-actions .btn-bulk,
+  .bulk-actions .search-input-box {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+  }
+  .actions-row .btn-action-base,
+  .actions-row .btn-link-mal,
+  .bulk-actions .btn-bulk {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  /* Episode rows on one line: title, progress, buttons, watched mark. Buttons keep one column with or without a progress bar. */
+  .item-card {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 16px;
+  }
+  .item-card-row-top {
+    display: contents;
+  }
+  .item-card-title-group {
+    order: 1;
+  }
+  .item-card-row-bottom {
+    order: 3;
+    width: auto;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+  .item-card-top-actions {
+    display: contents;
+  }
+  .item-card-top-actions > * {
+    order: 4;
+  }
+  .item-card-top-actions > .item-progress-bar-wrap {
+    order: 2;
+  }
+  .actions-row .mal-chip {
+    height: 38px !important; /* chip sizes are inline styles in InfoView.jsx */
+    border-radius: 6px !important;
+  }
+}
