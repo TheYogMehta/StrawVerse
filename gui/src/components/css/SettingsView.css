@@ -160,6 +160,10 @@
 }
 
 .settings-market-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   background-color: var(--bg-tertiary);
   border: 1px solid var(--border);
   color: white;
