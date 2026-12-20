@@ -42,6 +42,7 @@ async function getAniListClientId() {
 async function getAniListToken() {
   const raw = await getKeyValue("Settings", "anilistToken").catch(() => null);
   if (!raw) return null;
+  if (typeof raw === "object") return raw?.access_token || null;
   try {
     const parsed = JSON.parse(raw);
     return parsed?.access_token || null;
