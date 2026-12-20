@@ -10,10 +10,12 @@ const {
   invalidateCache,
   resolveDownloadFolder,
 } = require("../utils/AnimeManga");
-const { MetadataRemove, MetadataAdd } = require("../utils/Metadata");
+const { MetadataRemove, MetadataAdd, FindMapping } = require("../utils/Metadata");
 const {
   getBaseDownloadDir,
   cleanupEmptyDownloadFolder,
+  fetchAllEpisodes,
+  downloadAnimeMulti,
 } = require("../download");
 const {
   isVideoFile,
@@ -2410,6 +2412,186 @@ router.post("/api/library/map-item", async (req, res) => {
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// ─── Scan library for missing episodes and optionally queue them ───
+router.post("/api/library/scan-missing", async (req, res) => {
+  const { type: rawType, queue: shouldQueue, id: singleId } = req.body || {};
+  const type = normalizeLibraryType(rawType || "Anime");
+
+  if (type !== "Anime") {
+    return res
+      .status(400)
+      .json({ error: "Missing-episode scanning is currently supported for Anime only." });
+  }
+
+  // Stream progress back as NDJSON so the frontend can show a progress bar
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("X-Accel-Buffering", "no");
+  if (typeof res.flushHeaders === "function") res.flushHeaders();
+
+  try {
+    const config = await settingfetch();
+    const dlDir =
+      config?.CustomDownloadLocationAnime ||
+      (await getBaseDownloadDir("Anime"));
+    const { paths: libPaths } = getEffectiveLibraryPaths("Anime", config);
+    const checkPaths = [...new Set([...libPaths, dlDir].filter(Boolean))];
+
+    // If a single id was given, scan just that entry; otherwise scan all
+    let libraryEntries;
+    if (singleId) {
+      const row = await queryOne(
+        "SELECT id, title, provider, MalID, folder_name FROM Anime WHERE id = ?",
+        [singleId],
+      );
+      libraryEntries = row ? [row] : [];
+    } else {
+      libraryEntries = await queryAll(
+        "SELECT id, title, provider, MalID, folder_name FROM Anime",
+      );
+    }
+
+    if (!libraryEntries || libraryEntries.length === 0) {
+      res.write(
+        JSON.stringify({ done: true, scanned: 0, totalMissing: 0, results: [] }) + "\n",
+      );
+      return res.end();
+    }
+
+    const allResults = [];
+    let totalMissing = 0;
+
+    for (let i = 0; i < libraryEntries.length; i++) {
+      const entry = libraryEntries[i];
+
+      // Report progress
+      try {
+        res.write(
+          JSON.stringify({
+            progress: true,
+            current: i + 1,
+            total: libraryEntries.length,
+            title: entry.title || entry.id,
+          }) + "\n",
+        );
+      } catch (_) {}
+
+      // Skip entries with no provider — we can't fetch episodes without one
+      if (!entry.provider) continue;
+
+      try {
+        const providerObj = await providerFetch("Anime", entry.provider);
+        if (!providerObj?.provider) continue;
+
+        // Fetch all available episodes from the provider
+        const allEpisodes = await fetchAllEpisodes(providerObj, entry.id);
+        if (!allEpisodes || allEpisodes.length === 0) continue;
+
+        // Find what's already downloaded
+        const mapping = await FindMapping(
+          "Anime",
+          entry.id,
+          entry.MalID ? String(entry.MalID) : null,
+          checkPaths,
+        );
+        const downloaded = Array.isArray(mapping?.DownloadedEpisodes)
+          ? mapping.DownloadedEpisodes
+          : [];
+
+        // Convert downloaded list to comparable numbers/strings
+        const downloadedSet = new Set(
+          downloaded.map((ep) => {
+            if (typeof ep === "string" && ep.startsWith("s")) return ep;
+            return Number(ep);
+          }),
+        );
+
+        // Find episodes that exist on the provider but aren't downloaded
+        const missing = allEpisodes.filter((ep) => {
+          const num = Number(ep.number);
+          if (isNaN(num)) return false;
+          // Check both plain number and season-prefixed format
+          if (downloadedSet.has(num)) return false;
+          if (ep.season !== undefined && ep.season !== null) {
+            if (downloadedSet.has(`s${Number(ep.season)}_e${num}`)) return false;
+          }
+          return true;
+        });
+
+        if (missing.length > 0) {
+          totalMissing += missing.length;
+          allResults.push({
+            id: entry.id,
+            title: entry.title,
+            provider: entry.provider,
+            malid: entry.MalID || null,
+            totalAvailable: allEpisodes.length,
+            totalDownloaded: downloaded.length,
+            missingCount: missing.length,
+            missingEpisodes: missing.map((ep) => ({
+              id: ep.id,
+              number: ep.number,
+              season: ep.season ?? null,
+              title: ep.title ?? null,
+            })),
+          });
+        }
+      } catch (err) {
+        logger.warn(
+          `[scan-missing] Failed to scan "${entry.title || entry.id}": ${err.message}`,
+        );
+      }
+    }
+
+    // If requested, queue all missing episodes for download
+    let queued = 0;
+    if (shouldQueue && allResults.length > 0) {
+      for (const result of allResults) {
+        try {
+          const episodes = result.missingEpisodes.map((ep) => ({
+            id: ep.id,
+            number: ep.number,
+            season: ep.season,
+          }));
+
+          await downloadAnimeMulti(
+            result.provider,
+            result.id,
+            episodes,
+            result.title,
+            "sub",
+            result.malid ? parseInt(result.malid) : null,
+          );
+          queued += episodes.length;
+        } catch (err) {
+          logger.warn(
+            `[scan-missing] Failed to queue "${result.title}": ${err.message}`,
+          );
+        }
+      }
+    }
+
+    res.write(
+      JSON.stringify({
+        done: true,
+        scanned: libraryEntries.length,
+        totalMissing,
+        queued: shouldQueue ? queued : 0,
+        results: allResults,
+      }) + "\n",
+    );
+    res.end();
+  } catch (err) {
+    logger.error(`[scan-missing] ${err.message}`);
+    try {
+      res.write(
+        JSON.stringify({ done: true, error: err.message }) + "\n",
+      );
+    } catch (_) {}
+    res.end();
   }
 });
 
