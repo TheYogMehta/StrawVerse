@@ -165,6 +165,8 @@ strawverse-cli queue run                          # finish what is in the queue
 - **Linux / macOS:** run the app binary with `--cli --`, e.g. `./StrawVerse.AppImage --cli -- search frieren`.
 - **From source:** `npm run cli -- search frieren`.
 
+Run it without a command (`npm run cli`) for menus instead: search, pick a title with the arrow keys, then download the missing episodes or tick the ones you want (Space). Esc goes back, q quits. The menus work from source and on Linux / macOS; the installed Windows launcher only runs commands for now.
+
 Run `--help` for all options. When a source shows a Cloudflare "Verify you are human" check, a small StrawVerse window opens for the click, like in the app.
 
 ## Videos

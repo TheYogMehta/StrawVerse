@@ -1,18 +1,21 @@
 // StrawVerse command line: search, inspect and download anime without opening the app window.
 // Runs on Electron, not plain Node: sources behind Cloudflare need its browser to pass the check.
-//   dev:       npm run cli -- <command>      (from the repository root)
+//   dev:       npm run cli -- <command>      (from the repository root; no command = menus)
 //   installed: strawverse-cli <command> (Windows), strawverse --cli -- <command> (Linux, macOS)
 const { app } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const Module = require("node:module");
 const crypto = require("node:crypto");
+const { createMenus, QUIT } = require("./cli-menu");
 const readline = require("node:readline");
 const { parseArgs } = require("node:util");
+const { PassThrough } = require("node:stream");
 
 const USAGE = `StrawVerse command line
 
 Usage: strawverse <command> [options]
+       strawverse                (no command, in a terminal: menus to search and download)
 
 Commands:
   search <title>          Search anime (the same search as the app)
@@ -177,8 +180,74 @@ module.exports = {
   parseCli,
 };
 
-// Plain Node (the unit tests) only gets the helpers above.
-if (!process.versions.electron) return;
+// Relay: plain Node starts the Electron part and passes the terminal through.
+// On Windows the Electron exe is a GUI program and gets no terminal of its own
+// (no key input at all), so menus, prompts and the progress line need this.
+function runRelay() {
+  const { spawn } = require("node:child_process");
+  const net = require("node:net");
+  const os = require("node:os");
+  const tty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  const size = () =>
+    `${process.stdout.columns || 80};${process.stdout.rows || 24}`;
+  const userArgs = process.argv.slice(2);
+  if (userArgs[0] === "--") userArgs.shift();
+  const start = (keysPath) => {
+    const child = spawn(
+      require("electron"), // in plain Node: the path of the Electron binary
+      [__filename, "--", ...userArgs],
+      {
+        cwd: __dirname,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          ...(keysPath
+            ? { STRAWVERSE_CLI_KEYS: keysPath, STRAWVERSE_CLI_SIZE: size() }
+            : {}),
+        },
+      },
+    );
+    child.stdout.pipe(process.stdout);
+    child.stderr.pipe(process.stderr);
+    // Without a terminal Ctrl+C arrives as a signal here; with one it reaches the child as a key.
+    // Rough on purpose: a killed child leaves a running ffmpeg behind; only happens without a terminal.
+    process.on("SIGINT", () => child.kill());
+    child.on("close", (code, signal) => {
+      if (tty) process.stdin.setRawMode(false);
+      process.exit(code ?? (signal ? 1 : 0));
+    });
+  };
+  if (!tty) return start(null);
+
+  // Keys go over a local socket, not the child's stdin: on Windows Electron cannot
+  // exit while a read on its stdin pipe is pending.
+  const id = `strawverse-cli-${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
+  const keysPath =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\${id}`
+      : path.join(os.tmpdir(), `${id}.sock`);
+  let sock = null;
+  const pending = [];
+  const send = (d) => (sock ? sock.write(d) : pending.push(d));
+  const server = net.createServer((s) => {
+    server.close(); // one connection: the child's
+    sock = s;
+    sock.on("error", () => {}); // keys typed while the child exits
+    pending.splice(0).forEach((d) => sock.write(d));
+  });
+  server.listen(keysPath, () => {
+    process.stdin.setRawMode(true);
+    process.stdin.on("data", send);
+    process.stdout.on("resize", () => send(`\x1b]sv;${size()}\x07`));
+    start(keysPath);
+  });
+}
+
+// Plain Node: the unit tests get the helpers above, "node cli.js" runs the relay.
+if (!process.versions.electron) {
+  if (require.main === module) runRelay();
+  return;
+}
 
 // ----------------------------------------------------------------------------
 
@@ -201,6 +270,20 @@ const epNum = (n) =>
 const plural = (n, word) =>
   `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
 
+// Keys and screen size come from our own terminal (Linux, macOS) or from the relay.
+const relayed = Boolean(process.env.STRAWVERSE_CLI_KEYS);
+const canAsk = relayed || Boolean(process.stdin.isTTY);
+const term = {
+  isTTY: relayed || Boolean(process.stdout.isTTY),
+  columns: Number(String(process.env.STRAWVERSE_CLI_SIZE).split(";")[0]) || 80,
+  rows: Number(String(process.env.STRAWVERSE_CLI_SIZE).split(";")[1]) || 24,
+  keys: new PassThrough(),
+};
+const termSize = () =>
+  !relayed && process.stdout.isTTY
+    ? { columns: process.stdout.columns, rows: process.stdout.rows }
+    : { columns: term.columns, rows: term.rows };
+
 let parsed;
 try {
   parsed = parseCli(argv);
@@ -210,7 +293,7 @@ try {
   return;
 }
 const { command, args, opts } = parsed;
-if (opts.help || !command) {
+if (opts.help || (!command && !canAsk)) {
   out(USAGE);
   app.exit(opts.help ? 0 : 2);
   return;
@@ -236,17 +319,59 @@ if (!app.requestSingleInstanceLock()) {
   return;
 }
 
+if (canAsk) {
+  if (!relayed) process.stdin.setRawMode(true);
+  const input = relayed
+    ? require("node:net").connect(process.env.STRAWVERSE_CLI_KEYS)
+    : process.stdin;
+  input.on("error", () => process.emit("SIGINT")); // the relay is gone
+  input.on("data", (chunk) => {
+    // The relay sends terminal resizes in-band: ESC ] sv;<cols>;<rows> BEL
+    const text = chunk
+      .toString("utf8")
+      .replace(/\x1b\]sv;(\d+);(\d+)\x07/g, (_, c, r) => {
+        term.columns = Number(c);
+        term.rows = Number(r);
+        return "";
+      });
+    if (text) term.keys.write(text);
+  });
+  // The relay closed (its window was closed): stop like Ctrl+C instead of downloading unseen.
+  input.on("end", () => process.emit("SIGINT"));
+  if (relayed) input.unref(); // the socket alone does not keep the command running
+  readline.emitKeypressEvents(term.keys, { escapeCodeTimeout: 50 }); // a lone Esc = back, quickly
+  term.keys.on("keypress", (_s, key) => {
+    if (key?.ctrl && key.name === "c") process.emit("SIGINT");
+  });
+}
+
+// Every exit after this point: give the terminal back its normal mode first.
+function finish(code) {
+  if (canAsk && !relayed) {
+    try {
+      process.stdin.setRawMode(false);
+    } catch (_) {}
+  }
+  app.exit(code);
+}
+
+const menus = createMenus({
+  keys: term.keys,
+  write: (s) => process.stdout.write(s),
+  size: termSize,
+});
+
 let statusShown = false;
 function status(text) {
-  if (!process.stdout.isTTY) return;
-  const width = (process.stdout.columns || 80) - 1;
+  if (!term.isTTY) return;
+  const width = (termSize().columns || 80) - 1;
   process.stdout.write("\r" + text.slice(0, width).padEnd(width));
   statusShown = true;
 }
 function clearStatus() {
   if (!statusShown) return;
   process.stdout.write(
-    "\r" + " ".repeat((process.stdout.columns || 80) - 1) + "\r",
+    "\r" + " ".repeat((termSize().columns || 80) - 1) + "\r",
   );
   statusShown = false;
 }
@@ -535,14 +660,9 @@ async function cmdInfo() {
 }
 
 async function confirm(question) {
-  if (!process.stdin.isTTY) return false;
-  const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
-  const answer = await new Promise((resolve) => rl.question(question, resolve));
-  rl.close();
-  return /^y(es)?$/i.test(String(answer).trim());
+  if (!canAsk) return false;
+  const answer = await menus.input(question);
+  return /^y(es)?$/i.test(String(answer || "").trim());
 }
 
 async function qualitySetting() {
@@ -553,7 +673,9 @@ async function qualitySetting() {
 async function runQueue() {
   if (queue.isQueuePaused()) {
     out(
-      "The download queue is paused, so nothing downloads now. Run `queue resume` to start it.",
+      inMenus
+        ? "The download queue is paused, so nothing downloads now. Resume it under Download queue."
+        : "The download queue is paused, so nothing downloads now. Run `queue resume` to start it.",
     );
     return 0;
   }
@@ -641,10 +763,15 @@ async function cmdDownload() {
     return 0;
   }
 
+  return queueEpisodes(info, todo, subDub);
+}
+
+// Queue these episodes of one title and download them (with the rest of the queue).
+async function queueEpisodes(info, episodes, subDub) {
   await queue.loadQueue();
   const res = await api("/api/download/Anime/Multi", {
     id: info.id,
-    Episodes: todo.map((e) => ({ ...e })),
+    Episodes: episodes.map((e) => ({ ...e })),
     Title: info.title,
     provider: info.provider,
     malid: info.malid || info.MalID || null,
@@ -730,7 +857,7 @@ async function cmdDownloadAll() {
     return 0;
   }
   if (!opts.yes) {
-    if (!process.stdin.isTTY) {
+    if (!canAsk) {
       throw new Error(
         "download-all needs --yes when it cannot ask (no terminal input).",
       );
@@ -744,6 +871,11 @@ async function cmdDownloadAll() {
     }
   }
 
+  return queueTitles(titles, subDub);
+}
+
+// Queue every episode of these catalog titles, then download them.
+async function queueTitles(titles, subDub) {
   await queue.loadQueue();
   let queued = 0;
   const failed = [];
@@ -786,6 +918,18 @@ async function cmdDownloadAll() {
   return failed.length ? 1 : code;
 }
 
+// The queue as stored (what the app's Downloads page shows), without starting it.
+async function readQueue() {
+  const { queryAll, getKeyValue, unwrapJson } = b("utils/db");
+  const rows = await queryAll(
+    "SELECT Title, EpNum, SubDub FROM DownloadQueue ORDER BY added_at ASC",
+  );
+  const paused = /^(true|1)$/i.test(
+    String(unwrapJson(await getKeyValue("Settings", "isQueuePaused"))),
+  );
+  return { rows, paused };
+}
+
 async function cmdQueue() {
   const sub = args[0];
   if (sub === "run" || sub === "resume") {
@@ -797,13 +941,7 @@ async function cmdQueue() {
     throw new Error(
       `Unknown queue command "${sub}" (use: queue, queue run, queue resume)`,
     );
-  const { queryAll, getKeyValue, unwrapJson } = b("utils/db");
-  const rows = await queryAll(
-    "SELECT Title, EpNum, SubDub FROM DownloadQueue ORDER BY added_at ASC",
-  );
-  const paused = /^(true|1)$/i.test(
-    String(unwrapJson(await getKeyValue("Settings", "isQueuePaused"))),
-  );
+  const { rows, paused } = await readQueue();
   if (!rows.length) {
     out("The download queue is empty.");
     return 0;
@@ -813,6 +951,296 @@ async function cmdQueue() {
     out(`  ${r.Title}  EP ${epNum(r.EpNum)}${r.SubDub ? `  ${r.SubDub}` : ""}`);
   }
   out(`\nRun \`queue ${paused ? "resume" : "run"}\` to download them.`);
+  return 0;
+}
+
+// ---- Menus (no command given) ---------------------------------------------
+
+let inMenus = false;
+
+async function showError(err) {
+  clearStatus();
+  out(`\nError: ${err.message}`);
+  await menus.waitKey();
+}
+
+// Downloads print their progress like the commands do; then back to the menu.
+async function runAndWait(fn) {
+  menus.clear();
+  await fn();
+  await menus.waitKey("Press any key to go back");
+}
+
+function resultLabel(r) {
+  const bits = [
+    r.type,
+    (r.episodes || r.totalEpisodes) && `${r.episodes || r.totalEpisodes} eps`,
+    r.year,
+  ].filter(Boolean);
+  return `${r.title}${bits.length ? `  (${bits.join(", ")})` : ""}`;
+}
+
+async function menuSearch() {
+  const keyword = (
+    await menus.input("Search anime (Esc to go back): ")
+  )?.trim();
+  if (!keyword) return;
+  const results = [];
+  let page = 0;
+  let hasNext = true;
+  const loadPage = async () => {
+    status(`Searching "${keyword}"...`);
+    const res = await api("/api/list/Anime/search", {
+      keyword,
+      filters: { page: ++page, keyword },
+    });
+    clearStatus();
+    if (res?.error) throw new Error(res.message || res.error);
+    const found = res?.results || [];
+    results.push(...found);
+    hasNext = Boolean(res?.hasNextPage) && found.length > 0;
+  };
+  await loadPage();
+  if (!results.length) {
+    out(`\nNothing found for "${keyword}".`);
+    await menus.waitKey();
+    return;
+  }
+  let cursor = 0;
+  for (;;) {
+    const items = results.map((r, i) => {
+      const notOnSource = r.isMapped === false && !r.isUnmapped;
+      return {
+        label:
+          resultLabel(r) +
+          (notOnSource ? "  - not on an installed source" : ""),
+        value: i,
+        disabled: notOnSource,
+      };
+    });
+    if (hasNext) items.push({ label: "More results...", value: "more" });
+    const choice = await menus.select({
+      header: `Search: ${keyword}`,
+      items,
+      cursor,
+    });
+    if (choice === QUIT) return QUIT;
+    if (choice === null) return;
+    if (choice === "more") {
+      cursor = results.length;
+      await loadPage();
+      continue;
+    }
+    cursor = choice;
+    const r = results[choice];
+    const source = r.provider && r.provider !== "mal" ? r.provider : "mal";
+    try {
+      if (
+        (await menuTitle({ source, id: r.id }, r.malid || r.MalID)) === QUIT
+      ) {
+        return QUIT;
+      }
+    } catch (err) {
+      await showError(err);
+    }
+  }
+}
+
+async function menuTitle(target, malid) {
+  menus.clear();
+  status("Loading title...");
+  const info = await resolveTitle(target, malid);
+  let { episodes, downloaded } = await fetchEpisodes(info);
+  const langs = describeLangs(episodes);
+  let subDub = langs.length && !langs.includes("sub") ? langs[0] : "sub";
+  const quality = await qualitySetting();
+  let cursor = 0;
+  for (;;) {
+    const missing = episodes.filter((e) => !downloaded.has(Number(e.number)));
+    const header = [
+      info.title || "(no title)",
+      `Source: ${info.provider}${info.malid ? `   MyAnimeList: ${info.malid}` : ""}`,
+      `Episodes: ${episodes.length ? `${formatRanges(episodes.map((e) => e.number))} (${episodes.length})` : "none listed"}`,
+      `Downloaded: ${downloaded.size ? `${formatRanges([...downloaded])} (${downloaded.size})` : "none"}`,
+      `Audio: ${subDub}   Quality: ${quality}`,
+    ].join("\n");
+    const items = [];
+    if (missing.length) {
+      items.push({
+        label: `Download missing episodes (${missing.length}, about ${estimateSize([missing.length], quality).text})`,
+        value: "missing",
+      });
+    }
+    if (episodes.length)
+      items.push({ label: "Choose episodes...", value: "choose" });
+    if (langs.includes("sub") && langs.includes("dub")) {
+      items.push({
+        label: `Switch to ${subDub === "sub" ? "dub" : "sub"}`,
+        value: "lang",
+      });
+    }
+    items.push({ label: "Back", value: null });
+    const choice = await menus.select({ header, items, cursor });
+    if (choice === QUIT) return QUIT;
+    if (choice === null) return;
+    cursor = items.findIndex((i) => i.value === choice);
+    let toQueue = null;
+    if (choice === "lang") subDub = subDub === "sub" ? "dub" : "sub";
+    else if (choice === "missing") toQueue = missing;
+    else if (choice === "choose") {
+      toQueue = await menus.multiSelect({
+        header: `${info.title}: pick episodes (${subDub})`,
+        items: episodes.map((e) => ({
+          label:
+            `EP ${epNum(e.number)}` +
+            (e.title && e.title !== `Episode ${e.number}`
+              ? `  ${e.title}`
+              : "") +
+            (downloaded.has(Number(e.number)) ? "  (downloaded)" : ""),
+          value: e,
+        })),
+      });
+    }
+    if (toQueue && toQueue.length) {
+      await runAndWait(() => queueEpisodes(info, toQueue, subDub));
+      ({ episodes, downloaded } = await fetchEpisodes(info)); // what is downloaded now
+      cursor = 0;
+    }
+  }
+}
+
+async function menuQueue() {
+  for (;;) {
+    const { rows, paused } = await readQueue();
+    const header = rows.length
+      ? `Download queue: ${plural(rows.length, "episode")}${paused ? " (paused)" : ""}\n` +
+        rows
+          .slice(0, 8)
+          .map((r) => `  ${r.Title}  EP ${epNum(r.EpNum)}`)
+          .join("\n") +
+        (rows.length > 8 ? `\n  ... and ${rows.length - 8} more` : "")
+      : "The download queue is empty.";
+    const items = [];
+    if (rows.length) {
+      items.push({
+        label: paused ? "Resume and download" : "Download now",
+        value: "run",
+      });
+    }
+    items.push({ label: "Back", value: null });
+    const choice = await menus.select({ header, items });
+    if (choice === QUIT) return QUIT;
+    if (choice === null) return;
+    await runAndWait(async () => {
+      await queue.loadQueue();
+      if (queue.isQueuePaused()) await queue.resumeQueue();
+      await runQueue();
+    });
+  }
+}
+
+async function menuDownloadAll() {
+  const provider = await activeProvider();
+  const keyword = (
+    await menus.input(
+      `Download every title on ${provider} matching (Enter for all, Esc to go back): `,
+    )
+  )?.trim();
+  if (keyword === undefined) return; // Esc
+  const { titles: found } = await scanSource(keyword);
+  const titles = found.filter((t) => !(t.isMapped === false && !t.isUnmapped));
+  const scope = `on ${provider}${keyword ? ` matching "${keyword}"` : ""}`;
+  if (!titles.length) {
+    out(`\nNo titles ${scope}.`);
+    await menus.waitKey();
+    return;
+  }
+  const quality = await qualitySetting();
+  const size = estimateSize(
+    titles.map((t) => t.episodes),
+    quality,
+  );
+  const header = [
+    `${plural(titles.length, "title")} ${scope}.`,
+    `Estimated size: about ${size.text} (${plural(size.episodes, "episode")} at ${quality}). Check your free disk space first.`,
+    "Episodes you already downloaded or queued are skipped.",
+  ].join("\n");
+  let cursor = 0;
+  for (;;) {
+    const items = [
+      { label: "Show the titles", value: "list" },
+      { label: "Download everything (sub)", value: "sub" },
+      { label: "Download everything (dub)", value: "dub" },
+      { label: "Back", value: null },
+    ];
+    const choice = await menus.select({ header, items, cursor });
+    if (choice === QUIT) return QUIT;
+    if (choice === null) return;
+    cursor = items.findIndex((i) => i.value === choice);
+    if (choice === "list") {
+      let at = 0;
+      for (;;) {
+        const pick = await menus.select({
+          header: `${plural(titles.length, "title")} ${scope}`,
+          items: titles.map((t, i) => ({
+            label: `${t.title}  (${t.episodes || "?"} eps)`,
+            value: i,
+          })),
+          cursor: at,
+        });
+        if (pick === QUIT) return QUIT;
+        if (pick === null) break;
+        at = pick;
+        const t = titles[pick];
+        const source = t.provider && t.provider !== "mal" ? t.provider : "mal";
+        try {
+          if (
+            (await menuTitle({ source, id: t.id }, t.malid || t.MalID)) === QUIT
+          ) {
+            return QUIT;
+          }
+        } catch (err) {
+          await showError(err);
+        }
+      }
+      continue;
+    }
+    await runAndWait(() => queueTitles(titles, choice));
+    return;
+  }
+}
+
+async function runMenus() {
+  inMenus = true;
+  const provider = await activeProvider().catch(() => "the source");
+  let cursor = 0;
+  for (;;) {
+    const { rows } = await readQueue();
+    const items = [
+      { label: "Search anime", value: "search" },
+      { label: `Download queue (${rows.length})`, value: "queue" },
+      { label: `Download everything on ${provider}...`, value: "all" },
+      { label: "Quit", value: QUIT },
+    ];
+    const choice = await menus.select({
+      header: "StrawVerse",
+      items,
+      cursor,
+    });
+    if (choice === QUIT || choice === null) break;
+    cursor = items.findIndex((i) => i.value === choice);
+    try {
+      const action = {
+        search: menuSearch,
+        queue: menuQueue,
+        all: menuDownloadAll,
+      }[choice];
+      if ((await action()) === QUIT) break;
+    } catch (err) {
+      await showError(err);
+    }
+  }
+  menus.clear();
   return 0;
 }
 
@@ -833,13 +1261,13 @@ process.on("SIGINT", () => {
       .terminateAll()
       .catch(() => {});
   } catch (_) {}
-  app.exit(130);
+  finish(130);
 });
 
 app.whenReady().then(async () => {
   let code = 0;
   try {
-    const run = COMMANDS[command];
+    const run = command ? COMMANDS[command] : runMenus;
     if (!run) {
       throw new Error(
         `Unknown command "${command}". Run with --help for usage.`,
@@ -852,5 +1280,5 @@ app.whenReady().then(async () => {
     process.stderr.write(`Error: ${err.message}\n`);
     code = 1;
   }
-  app.exit(code ?? 0);
+  finish(code ?? 0);
 });
