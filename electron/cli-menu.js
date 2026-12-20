@@ -253,7 +253,8 @@ function renderList({
   const rowWidth = Math.min(w - 1, 100);
   const rows = items.slice(start, start + listHeight).map((item, i) => {
     const idx = start + i;
-    const tick = checked ? (checked.has(idx) ? "● " : "○ ") : "";
+    const tick =
+      checked && !item.noTick ? (checked.has(idx) ? "● " : "○ ") : "";
     const icon = item.icon ? `${item.icon} ` : "";
     const room = rowWidth - 4 - tick.length - icon.length;
     const label = fit(item.label, room);
@@ -266,7 +267,7 @@ function renderList({
       );
     }
     if (item.disabled) return c.dim(`   ${tick}${icon}${label}${tail}`);
-    const tickStyled = checked
+    const tickStyled = tick
       ? checked.has(idx)
         ? c.green(tick)
         : c.dim(tick)
@@ -360,22 +361,50 @@ function createMenus({ keys, write, size, colors = makeColors(false) }) {
   }
 
   // Checklist. Resolves to the ticked values (in list order), null for back.
+  // With confirmLabel(n) it ends in a confirm row and a Back row, and Enter on an item ticks it.
   async function multiSelect({
     title = "",
     panel,
     header,
     items,
     checked = [],
+    confirmLabel,
   }) {
     if (!items.length) return null;
     const ticks = new Set(checked);
     let pos = 0;
+    const ticked = () =>
+      items.filter((_, i) => ticks.has(i)).map((i) => i.value);
+    const toggle = (i) => (ticks.has(i) ? ticks.delete(i) : ticks.add(i));
     for (;;) {
+      const rows = confirmLabel
+        ? [
+            ...items,
+            {
+              label: confirmLabel(ticks.size),
+              hint: ticks.size ? "" : "tick some first",
+              icon: "↓",
+              color: ticks.size ? "green" : "dim",
+              noTick: true,
+              action: "confirm",
+            },
+            {
+              label: "Back",
+              icon: "«",
+              color: "dim",
+              noTick: true,
+              action: "back",
+            },
+          ]
+        : items;
+      const onAction = Boolean(rows[pos]?.action);
       const hints = [
         ["↑↓", "move"],
         ["space", "tick"],
         ["a", "all/none"],
-        ["enter", ticks.size ? `download ${ticks.size}` : "confirm"],
+        confirmLabel
+          ? ["enter", onAction ? "choose" : "tick"]
+          : ["enter", ticks.size ? `download ${ticks.size}` : "confirm"],
         ["esc", "back"],
       ];
       write(
@@ -384,7 +413,7 @@ function createMenus({ keys, write, size, colors = makeColors(false) }) {
           title,
           panel,
           header,
-          items,
+          items: rows,
           cursor: pos,
           checked: ticks,
           hints,
@@ -392,23 +421,25 @@ function createMenus({ keys, write, size, colors = makeColors(false) }) {
         }),
       );
       const k = await nextKey();
+      const last = rows.length - 1;
       if (k.name === "up" || k.str === "k")
-        pos = (pos - 1 + items.length) % items.length;
+        pos = (pos - 1 + rows.length) % rows.length;
       else if (k.name === "down" || k.str === "j")
-        pos = (pos + 1) % items.length;
+        pos = (pos + 1) % rows.length;
       else if (k.name === "pageup") pos = Math.max(0, pos - page());
-      else if (k.name === "pagedown")
-        pos = Math.min(items.length - 1, pos + page());
+      else if (k.name === "pagedown") pos = Math.min(last, pos + page());
       else if (k.name === "home") pos = 0;
-      else if (k.name === "end") pos = items.length - 1;
-      else if (k.name === "space" || k.str === " ") {
-        if (ticks.has(pos)) ticks.delete(pos);
-        else ticks.add(pos);
-      } else if (k.str === "a" && !k.ctrl) {
+      else if (k.name === "end") pos = last;
+      else if ((k.name === "space" || k.str === " ") && !onAction) toggle(pos);
+      else if (k.str === "a" && !k.ctrl) {
         if (ticks.size === items.length) ticks.clear();
         else items.forEach((_, i) => ticks.add(i));
       } else if (isEnter(k)) {
-        return items.filter((_, i) => ticks.has(i)).map((i) => i.value);
+        if (rows[pos].action === "back") return null;
+        if (rows[pos].action === "confirm") {
+          if (ticks.size) return ticked();
+        } else if (confirmLabel) toggle(pos);
+        else return ticked();
       } else if (isBack(k)) {
         return null;
       }

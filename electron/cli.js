@@ -144,6 +144,28 @@ function estimateSize(episodeCounts, quality) {
   return { text, episodes, unknown, mbPerEpisode };
 }
 
+// The downloader appends retry notes to the episode caption; split them off so they
+// can be shown calmly. segment: a segment being retried; secondPass: how many get a last try.
+const RETRY_NOTES = [
+  [/Download error on segment (\d+)! Retrying.*$/, "segment"],
+  [/Segment (\d+) failed, will retry after the rest finish.*$/, "segment"],
+  [/Retrying (\d+) failed segment\(s\) one by one.*$/, "secondPass"],
+];
+function splitRetryNote(caption) {
+  const text = String(caption || "");
+  for (const [re, kind] of RETRY_NOTES) {
+    const m = re.exec(text);
+    if (m) {
+      return {
+        base: text.slice(0, m.index).trimEnd(),
+        segment: kind === "segment" ? Number(m[1]) : null,
+        secondPass: kind === "secondPass" ? Number(m[1]) : 0,
+      };
+    }
+  }
+  return { base: text, segment: null, secondPass: 0 };
+}
+
 // "1.2.0" < "1.10"? Numeric parts, missing ones count as 0.
 function versionBelow(current, latest) {
   if (!current || !latest) return false;
@@ -205,6 +227,7 @@ module.exports = {
   estimateSize,
   parseCli,
   versionBelow,
+  splitRetryNote,
 };
 
 // Relay: plain Node starts the Electron part and passes the terminal through.
@@ -287,6 +310,7 @@ let argv =
 if (argv[0] === "--") argv = argv.slice(1);
 
 let inMenus = false; // set by runMenus
+let onDownloadScreen = false; // in the menus, progress shows only on a download screen
 
 // In the menus, printed lines line up with the menu text.
 const indent = (line) =>
@@ -398,8 +422,9 @@ const menus = createMenus({
 });
 
 let statusShown = false;
+let statusHeld = false; // a question is on the status line (cancel a download)
 function status(text) {
-  if (!term.isTTY) return;
+  if (!term.isTTY || statusHeld) return;
   const width = (termSize().columns || 80) - 1;
   const visible = plainText(text);
   process.stdout.write(
@@ -472,24 +497,64 @@ require.cache[discordPath] = {
 const failures = [];
 const failedEpids = new Set();
 const completedEpids = new Set();
+// Set when the user cancels downloads from the menus: "clear" (empty the queue) or "pause".
+let cancelling = null;
+
+// Segments being retried for the episode on screen, so retries show as one calm note.
+const retries = { epid: null, segments: new Set(), secondPass: 0, at: 0 };
+
 global.sendToRenderer = (channel, payload) => {
   if (!payload) return;
   if (channel === "download-logger") {
+    // Segments still in flight after a pause or cancel report late; don't draw them over a menu.
+    if ((inMenus && !onDownloadScreen) || cancelling) return;
+    const { base, segment, secondPass } = splitRetryNote(
+      payload.caption || "Downloading",
+    );
+    if (String(payload.epid) !== retries.epid) {
+      retries.epid = String(payload.epid);
+      retries.segments.clear();
+      retries.secondPass = 0;
+    }
+    if (segment !== null) retries.segments.add(segment);
+    if (secondPass) retries.secondPass = secondPass;
+    if (segment !== null || secondPass) retries.at = Date.now();
     const total = Number(payload.totalSegments) || 0;
     const done = Number(payload.currentSegments) || 0;
-    const pct =
+    // Retries are normal on a slow server; the note goes away when they stop.
+    const recent = Date.now() - retries.at < 15000 && done < total;
+    const note = !recent
+      ? ""
+      : retries.secondPass
+        ? `retrying ${plural(retries.secondPass, "segment")} once more`
+        : retries.segments.size
+          ? `retrying ${plural(retries.segments.size, "segment")} (slow server)`
+          : "";
+    const pct = (cells) =>
       total > 0
-        ? ` ${progressBar(done / total, 20, c)} ${Math.floor((done / total) * 100)}%`
+        ? ` ${progressBar(done / total, cells, c)} ${Math.floor((done / total) * 100)}%`
         : "";
     const extra = [payload.downloadSpeed, payload.eta && `ETA ${payload.eta}`]
       .filter(Boolean)
       .join(", ");
-    status(
-      `${inMenus ? `  ${c.pink("►")} ` : ""}${payload.caption || "Downloading"}${pct}${extra ? c.dim(`  ${extra}`) : ""}`,
-    );
+    // Too long for the line: drop speed/ETA, use a shorter bar, then shorten the title; keep the note.
+    const lead = inMenus ? `  ${c.pink("►")} ` : "";
+    const noteText = note ? `  ${c.yellow(`· ${note}`)}` : "";
+    const more = extra ? c.dim(`  ${extra}`) : "";
+    const room = (termSize().columns || 80) - 1;
+    const width = (s) => plainText(s).length;
+    const fits = width(lead + base + pct(20) + noteText + more) <= room;
+    const tail = (fits ? pct(20) : pct(10)) + noteText;
+    const left = room - width(lead + tail);
+    const title =
+      fits || base.length <= left
+        ? base
+        : `${base.slice(0, Math.max(10, left - 1))}…`;
+    status(lead + title + tail + (fits ? more : ""));
   } else if (channel === "download-complete") {
     if (payload.epid) completedEpids.add(String(payload.epid));
   } else if (channel === "download-error") {
+    if (cancelling) return; // stopped on purpose, not a failure
     failures.push(payload.message || payload.title);
     if (payload.epid) failedEpids.add(String(payload.epid));
     warn(`${c.red("Failed:")} ${payload.message || payload.title}`);
@@ -716,6 +781,7 @@ async function qualitySetting() {
 
 // Wait until the queue (this run's episodes and anything queued before) is done.
 async function runQueue() {
+  if (cancelling) return finishCancel();
   if (queue.isQueuePaused()) {
     out(
       inMenus
@@ -739,7 +805,7 @@ async function runQueue() {
         out(
           `${inMenus ? c.green("● ") : ""}${c.green("Done:")} ${item.Title} EP ${epNum(item.EpNum)}`,
         );
-      } else {
+      } else if (!cancelling) {
         dropped++;
         warn(
           `Removed from the queue: ${item.Title} EP ${epNum(item.EpNum)} (details in app.log)`,
@@ -747,6 +813,7 @@ async function runQueue() {
       }
     }
     pending = now;
+    if (cancelling) return finishCancel();
     if (items.length === 0) break;
     if (items.length !== lastCount && !statusShown) {
       status(`${items.length} in the queue...`);
@@ -762,6 +829,35 @@ async function runQueue() {
       : `${inMenus ? c.green("● ") : ""}${c.bold("Queue finished.")}`,
   );
   return failed ? 1 : 0;
+}
+
+// Make the cancel stick (episodes queued after it too) and say what happened.
+async function finishCancel() {
+  // The running episode stops at its next segment; give it a moment so the report is true.
+  // A segment stuck in retries can take longer, then it stops by itself afterwards.
+  for (let i = 0; i < 20 && queue.isWorkerBusy(); i++) {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  const stillStopping = queue.isWorkerBusy();
+  // removeQueue() with no epid empties everything, the running episode too (the app's
+  // "remove all" keeps that one).
+  if (cancelling === "clear") await queue.removeQueue();
+  else if (!queue.isQueuePaused()) await queue.pauseQueue();
+  clearStatus();
+  const left = ((await queue.getQueue()) || []).length;
+  out(
+    cancelling === "clear"
+      ? `${c.yellow("■")} Cancelled. The download queue is empty.`
+      : `${c.yellow("■")} Paused. ${plural(left, "episode")} ${left === 1 ? "stays" : "stay"} in the queue: resume under Download queue.`,
+  );
+  if (stillStopping) {
+    out(
+      c.dim(
+        "The current episode stops as soon as its last segments come back.",
+      ),
+    );
+  }
+  return 0;
 }
 
 async function cmdDownload() {
@@ -927,6 +1023,7 @@ async function queueTitles(titles, subDub) {
   let queued = 0;
   const failed = [];
   for (let i = 0; i < titles.length; i++) {
+    if (cancelling) break;
     const t = titles[i];
     status(`Queuing ${i + 1}/${titles.length}: ${t.title}`);
     try {
@@ -1013,10 +1110,49 @@ async function showError(err) {
 }
 
 // Downloads print their progress like the commands do; then back to the menu.
+// Esc while downloading asks: clear the queue, pause it, or keep going.
 async function runAndWait(title, fn) {
   menus.screen(title);
-  await fn();
+  out(`${c.key(" esc ")} ${c.dim("cancel")}`);
+  out("");
+  let asking = false;
+  const ask = `${c.yellow("■")} Stop downloading?  ${c.key(" y ")} ${c.dim("cancel all")}  ${c.key(" p ")} ${c.dim("pause")}  ${c.key(" other key ")} ${c.dim("keep going")}`;
+  const onKey = (_s, k = {}) => {
+    if (cancelling) return;
+    if (!asking) {
+      if (k.name !== "escape") return;
+      asking = true;
+      clearStatus();
+      statusHeld = true;
+      process.stdout.write(indent(ask));
+      return;
+    }
+    asking = false;
+    process.stdout.write("\r\x1b[2K");
+    statusHeld = false;
+    if (k.name === "y") cancelling = "clear";
+    else if (k.name === "p") cancelling = "pause";
+    if (cancelling) {
+      status(
+        `  ${c.yellow("►")} ${cancelling === "clear" ? "Cancelling" : "Pausing"}...`,
+      );
+      // Stop right away; runQueue notices and reports.
+      (cancelling === "clear" ? queue.removeQueue() : queue.pauseQueue()).catch(
+        () => {},
+      );
+    }
+  };
+  term.keys.on("keypress", onKey);
+  onDownloadScreen = true;
+  try {
+    await fn();
+  } finally {
+    term.keys.off("keypress", onKey);
+    statusHeld = false;
+    onDownloadScreen = false;
+  }
   await menus.waitKey("back to the menu");
+  cancelling = null; // late error reports of the stopped episode stay quiet until here
 }
 
 // The first lines of a text, wrapped to the terminal.
@@ -1235,6 +1371,8 @@ async function menuTitle(target, malid, trail) {
     else if (choice === "choose") {
       toQueue = await menus.multiSelect({
         title: crumbs(trail, title, "Episodes"),
+        confirmLabel: (n) =>
+          n ? `Download ${plural(n, "episode")}` : "Download ticked episodes",
         panel: {
           title,
           lines: [

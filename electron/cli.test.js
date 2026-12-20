@@ -8,6 +8,7 @@ const {
   estimateSize,
   parseCli,
   versionBelow,
+  splitRetryNote,
 } = require("./cli");
 
 test("parseEpisodeList: single numbers, ranges and all", () => {
@@ -109,4 +110,34 @@ test("versionBelow: numeric parts, v prefix, missing parts as 0", () => {
   assert.equal(versionBelow("2.0", "2.0.1"), true);
   assert.equal(versionBelow("", "1.0"), false);
   assert.equal(versionBelow("1.0", undefined), false);
+});
+
+test("splitRetryNote: takes the downloader's retry text off the caption", () => {
+  const base = "Downloading EP 2 Initial D ( 1080p )";
+  assert.deepEqual(
+    splitRetryNote(
+      `${base}Download error on segment 57! Retrying in 1s (attempt 2/4)...`,
+    ),
+    { base, segment: 57, secondPass: 0 },
+  );
+  assert.deepEqual(
+    splitRetryNote(
+      `${base}Segment 9 failed, will retry after the rest finish...`,
+    ),
+    { base, segment: 9, secondPass: 0 },
+  );
+  assert.deepEqual(
+    splitRetryNote(`${base}Retrying 3 failed segment(s) one by one...`),
+    { base, segment: null, secondPass: 3 },
+  );
+  assert.deepEqual(splitRetryNote(`${base} (Remuxing 40%)`), {
+    base: `${base} (Remuxing 40%)`,
+    segment: null,
+    secondPass: 0,
+  });
+  assert.deepEqual(splitRetryNote(undefined), {
+    base: "",
+    segment: null,
+    secondPass: 0,
+  });
 });

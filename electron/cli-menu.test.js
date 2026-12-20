@@ -179,3 +179,19 @@ test("logo: large when wide, small when narrower, none when tiny", () => {
   );
   assert.match(plainText(panel[0]), /^┌─ A title ─+┐$/);
 });
+
+test("checklist with confirm and Back rows: Enter ticks, rows act", async () => {
+  const t = fakeTerminal();
+  const list = [1, 2, 3].map((n) => ({ label: `EP ${n}`, value: n }));
+  const confirmLabel = (n) => (n ? `Download ${n}` : "Download ticked");
+  // Enter ticks EP 1, Space ticks EP 3, then End is Back; Up is the confirm row.
+  const p = t.menus.multiSelect({ items: list, confirmLabel });
+  await t.press("\r", DOWN, DOWN, " ", "\x1b[F", UP, "\r");
+  assert.deepStrictEqual(await p, [1, 3]);
+  assert.match(t.screen(), /Download 2/);
+  // The confirm row does nothing while nothing is ticked; Back returns null.
+  const p2 = t.menus.multiSelect({ items: list, confirmLabel });
+  await t.press("\x1b[F", UP, "\r", DOWN, "\r");
+  assert.strictEqual(await p2, null);
+  assert.match(t.screen(), /Download ticked {3}tick some first/);
+});
