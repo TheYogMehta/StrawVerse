@@ -281,14 +281,6 @@ async function UpdateDiscordRPC(
     }
   }
 
-  if (
-    resolvedImage &&
-    resolvedImage.startsWith("http") &&
-    !resolvedImage.includes("catbox.moe")
-  ) {
-    resolvedImage = `https://images.weserv.nl/?url=${encodeURIComponent(resolvedImage)}`;
-  }
-
   let Activity = {
     details: `Idle`,
     state: `${
