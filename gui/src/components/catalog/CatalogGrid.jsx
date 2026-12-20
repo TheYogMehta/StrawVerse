@@ -277,12 +277,31 @@ export default function CatalogGrid({
                         (item.isSingleMovie !== false &&
                           String(item.type || "").toLowerCase() === "movie" &&
                           item.Downloaded.length === 1));
+                    const unit = type === "Manga" ? "Chs" : "Eps";
+                    const have = item.Downloaded.length;
+                    const total = Number(item.totalEpisodes) || 0;
+                    const allDownloaded = total > 0 && have >= total;
                     return (
-                      <div className="indicator-badge">
-                        <Download size={12} className="u-style-16" />
+                      <div
+                        className="indicator-badge"
+                        title={
+                          allDownloaded
+                            ? `All ${total} ${unit.toLowerCase()} downloaded`
+                            : total > 0
+                              ? `${have} of ${total} ${unit.toLowerCase()} downloaded`
+                              : `${have} ${unit.toLowerCase()} downloaded`
+                        }
+                      >
+                        {allDownloaded ? (
+                          <CheckCircle size={12} className="u-style-16" />
+                        ) : (
+                          <Download size={12} className="u-style-16" />
+                        )}
                         {isSingleMovieCard
                           ? "Movie"
-                          : `${item.Downloaded.length} ${type === "Manga" ? "Chs" : "Eps"}`}
+                          : total > 0
+                            ? `${Math.min(have, total)}/${total} ${unit}`
+                            : `${have} ${unit}`}
                       </div>
                     );
                   })()}

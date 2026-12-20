@@ -1605,7 +1605,15 @@ router.get("/api/history/progress", async (req, res) => {
       params.push(resolvedTitle);
     }
 
-    const history = await queryAll(sql, params);
+    // Downloads add a history row with no progress; it is not a started episode.
+    const history = (await queryAll(sql, params)).filter(
+      (h) =>
+        !isVideo ||
+        h.is_completed === 1 ||
+        Number(h.duration) > 0 ||
+        Number(h.time_spent) > 0 ||
+        Number(h[currentCol]) > 0,
+    );
 
     if (history.length > 0) {
       hasBefore = true;
@@ -1928,8 +1936,9 @@ router.get("/api/history/list", async (req, res) => {
       req.query.shelf === "true" ||
       req.query.shelf_only === "true" ||
       req.query.include_hidden === "false";
+    // Downloads add a history row with no progress; keep those off the Continue Watching shelf.
     const watchWhereClause = shelfOnly
-      ? "WHERE (w.hidden IS NULL OR w.hidden = 0)"
+      ? "WHERE (w.hidden IS NULL OR w.hidden = 0) AND (w.is_completed = 1 OR w.duration > 0 OR w.time_spent > 0)"
       : "";
     const movieWhereClause = shelfOnly
       ? "WHERE (m.hidden IS NULL OR m.hidden = 0)"
