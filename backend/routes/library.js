@@ -10,7 +10,11 @@ const {
   invalidateCache,
   resolveDownloadFolder,
 } = require("../utils/AnimeManga");
-const { MetadataRemove, MetadataAdd, FindMapping } = require("../utils/Metadata");
+const {
+  MetadataRemove,
+  MetadataAdd,
+  FindMapping,
+} = require("../utils/Metadata");
 const {
   getBaseDownloadDir,
   cleanupEmptyDownloadFolder,
@@ -2432,7 +2436,10 @@ router.post("/api/library/scan-missing", async (req, res) => {
   if (type !== "Anime") {
     return res
       .status(400)
-      .json({ error: "Missing-episode scanning is currently supported for Anime only." });
+      .json({
+        error:
+          "Missing-episode scanning is currently supported for Anime only.",
+      });
   }
 
   // Stream progress back as NDJSON so the frontend can show a progress bar
@@ -2459,19 +2466,27 @@ router.post("/api/library/scan-missing", async (req, res) => {
       libraryEntries = row ? [row] : [];
     } else {
       libraryEntries = await queryAll(
-        "SELECT id, title, provider, MalID, folder_name FROM Anime",
+        `SELECT id, title, provider, MalID, folder_name FROM Anime
+         WHERE (folder_name IS NOT NULL AND folder_name != '')
+            OR LOWER(COALESCE(CustomTag, '')) LIKE '%downloads%'`,
       );
     }
 
     if (!libraryEntries || libraryEntries.length === 0) {
       res.write(
-        JSON.stringify({ done: true, scanned: 0, totalMissing: 0, results: [] }) + "\n",
+        JSON.stringify({
+          done: true,
+          scanned: 0,
+          totalMissing: 0,
+          results: [],
+        }) + "\n",
       );
       return res.end();
     }
 
     const allResults = [];
     let totalMissing = 0;
+    let scannedCount = 0;
 
     for (let i = 0; i < libraryEntries.length; i++) {
       const entry = libraryEntries[i];
@@ -2495,11 +2510,7 @@ router.post("/api/library/scan-missing", async (req, res) => {
         const providerObj = await providerFetch("Anime", entry.provider);
         if (!providerObj?.provider) continue;
 
-        // Fetch all available episodes from the provider
-        const allEpisodes = await fetchAllEpisodes(providerObj, entry.id);
-        if (!allEpisodes || allEpisodes.length === 0) continue;
-
-        // Find what's already downloaded
+        // Find what's already downloaded before hitting the provider
         const mapping = await FindMapping(
           "Anime",
           entry.id,
@@ -2509,6 +2520,12 @@ router.post("/api/library/scan-missing", async (req, res) => {
         const downloaded = Array.isArray(mapping?.DownloadedEpisodes)
           ? mapping.DownloadedEpisodes
           : [];
+        if (downloaded.length === 0) continue;
+        scannedCount++;
+
+        // Fetch all available episodes from the provider
+        const allEpisodes = await fetchAllEpisodes(providerObj, entry.id);
+        if (!allEpisodes || allEpisodes.length === 0) continue;
 
         // Convert downloaded list to comparable numbers/strings
         const downloadedSet = new Set(
@@ -2525,7 +2542,8 @@ router.post("/api/library/scan-missing", async (req, res) => {
           // Check both plain number and season-prefixed format
           if (downloadedSet.has(num)) return false;
           if (ep.season !== undefined && ep.season !== null) {
-            if (downloadedSet.has(`s${Number(ep.season)}_e${num}`)) return false;
+            if (downloadedSet.has(`s${Number(ep.season)}_e${num}`))
+              return false;
           }
           return true;
         });
@@ -2586,7 +2604,7 @@ router.post("/api/library/scan-missing", async (req, res) => {
     res.write(
       JSON.stringify({
         done: true,
-        scanned: libraryEntries.length,
+        scanned: scannedCount,
         totalMissing,
         queued: shouldQueue ? queued : 0,
         results: allResults,
@@ -2596,9 +2614,7 @@ router.post("/api/library/scan-missing", async (req, res) => {
   } catch (err) {
     logger.error(`[scan-missing] ${err.message}`);
     try {
-      res.write(
-        JSON.stringify({ done: true, error: err.message }) + "\n",
-      );
+      res.write(JSON.stringify({ done: true, error: err.message }) + "\n");
     } catch (_) {}
     res.end();
   }

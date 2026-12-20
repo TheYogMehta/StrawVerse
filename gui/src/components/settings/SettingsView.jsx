@@ -16,6 +16,7 @@ import {
   Check,
   FolderOpen,
   RotateCcw,
+  Search,
   X,
 } from "lucide-react";
 import { swalSuccess, swalError, swalConfirm } from "../../utils/swal";
@@ -177,6 +178,8 @@ export default function SettingsView({
   const [mangaLibraryPaths, setMangaLibraryPaths] = useState([]);
   const [moviesLibraryPaths, setMoviesLibraryPaths] = useState([]);
   const [tagRescanState, setTagRescanState] = useState(null);
+  const [missingScanState, setMissingScanState] = useState(null);
+  const missingScanAbortRef = useRef(null);
   const [unmappedModal, setUnmappedModal] = useState({
     open: false,
     loading: false,
@@ -592,6 +595,109 @@ export default function SettingsView({
       swalError("Scan Failed", err.message || "Could not scan library.");
     } finally {
       setTagRescanState(null);
+    }
+  };
+
+  const streamScanMissing = async (queue = false) => {
+    const controller = new AbortController();
+    missingScanAbortRef.current = controller;
+    setMissingScanState({
+      current: 0,
+      total: 0,
+      title: queue ? "Queueing missing episodes..." : "Starting scan...",
+      queueing: queue,
+    });
+
+    const response = await fetch("/api/library/scan-missing", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "Anime", queue }),
+      signal: controller.signal,
+    });
+    if (!response.ok || !response.body) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalResult = null;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const msg = JSON.parse(line);
+          if (msg.done) {
+            finalResult = msg;
+          } else if (msg.progress) {
+            setMissingScanState({
+              current: msg.current || 0,
+              total: msg.total || 0,
+              title: msg.title || "",
+              queueing: queue,
+            });
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (finalResult?.error) {
+      throw new Error(finalResult.error);
+    }
+    return finalResult;
+  };
+
+  const handleScanMissingEpisodes = async () => {
+    if (missingScanState) return;
+    try {
+      const scanResult = await streamScanMissing(false);
+      setMissingScanState(null);
+      if (!scanResult || scanResult.totalMissing === 0) {
+        swalSuccess(
+          "No Missing Episodes",
+          `Scanned ${scanResult?.scanned || 0} anime in your local library. Everything is up to date.`,
+        );
+        return;
+      }
+
+      const results = Array.isArray(scanResult.results)
+        ? scanResult.results
+        : [];
+      const preview = results
+        .slice(0, 6)
+        .map((r) => `${r.title || r.id} (${r.missingCount} missing)`)
+        .join(", ");
+      const extra =
+        results.length > 6 ? `, and ${results.length - 6} more` : "";
+      const confirm = await swalConfirm(
+        `Found ${scanResult.totalMissing} Missing Episode${scanResult.totalMissing === 1 ? "" : "s"}`,
+        `Across ${results.length} anime in your library: ${preview}${extra}. Queue all missing episodes for download?`,
+        "Queue Missing",
+      );
+      if (!confirm.isConfirmed) return;
+
+      const queueResult = await streamScanMissing(true);
+      setMissingScanState(null);
+      swalSuccess(
+        "Queued Missing Episodes",
+        `Queued ${queueResult?.queued || 0} episode${queueResult?.queued === 1 ? "" : "s"} for download.`,
+      );
+    } catch (err) {
+      if (err?.name !== "AbortError") {
+        swalError(
+          "Scan Failed",
+          err?.message || "Failed to scan library for missing episodes.",
+        );
+      }
+    } finally {
+      missingScanAbortRef.current = null;
+      setMissingScanState(null);
     }
   };
 
@@ -4182,6 +4288,137 @@ export default function SettingsView({
                   </button>
                 </div>
               </div>
+
+              {/* Library-wide Anime missing episodes scan */}
+              {tagType === "Anime" && (
+                <div
+                  style={{
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "10px",
+                    marginBottom: "14px",
+                    padding: "12px 14px",
+                    borderRadius: "10px",
+                    background: "var(--bg-tertiary, rgba(255,255,255,0.03))",
+                    border:
+                      "1px solid var(--border-color, rgba(255,255,255,0.08))",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "12px",
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: "0.9rem" }}>
+                        Scan Missing Episodes
+                      </div>
+                      <div
+                        className="settings-row-hint"
+                        style={{ marginTop: "2px" }}
+                      >
+                        Checks your local Anime library against providers for
+                        undownloaded episodes.
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", gap: "8px" }}>
+                      {missingScanState && (
+                        <button
+                          type="button"
+                          onClick={() => missingScanAbortRef.current?.abort()}
+                          className="btn-create-tag"
+                          style={{
+                            background: "var(--bg-secondary)",
+                            color: "var(--text-main)",
+                          }}
+                        >
+                          <X size={15} />
+                          Cancel
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleScanMissingEpisodes}
+                        disabled={
+                          missingScanState !== null || tagRescanState !== null
+                        }
+                        className="btn-create-tag"
+                      >
+                        <Search
+                          size={15}
+                          className={missingScanState ? "spin" : ""}
+                        />
+                        {missingScanState
+                          ? missingScanState.queueing
+                            ? "Queueing..."
+                            : "Scanning..."
+                          : "Scan Missing Episodes"}
+                      </button>
+                    </div>
+                  </div>
+                  {missingScanState && (
+                    <div style={{ width: "100%" }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          fontSize: "0.78rem",
+                          color: "var(--text-muted)",
+                          marginBottom: "4px",
+                        }}
+                      >
+                        <span
+                          style={{
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                            maxWidth: "75%",
+                          }}
+                        >
+                          {missingScanState.title}
+                        </span>
+                        <span>
+                          {missingScanState.total > 0
+                            ? `${missingScanState.current} / ${missingScanState.total}`
+                            : "Preparing..."}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          height: "6px",
+                          width: "100%",
+                          background: "rgba(255,255,255,0.08)",
+                          borderRadius: "999px",
+                          overflow: "hidden",
+                        }}
+                      >
+                        <div
+                          style={{
+                            height: "100%",
+                            width:
+                              missingScanState.total > 0
+                                ? `${Math.min(
+                                    100,
+                                    Math.round(
+                                      (missingScanState.current /
+                                        missingScanState.total) *
+                                        100,
+                                    ),
+                                  )}%`
+                                : "20%",
+                            background: "var(--accent-primary, #e5484d)",
+                            transition: "width 0.15s ease",
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Create Tag Bar */}
               <div className="create-tag-container">
