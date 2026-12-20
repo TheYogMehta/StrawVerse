@@ -104,3 +104,53 @@ test("nextEnabled stays put when nothing else is selectable", () => {
   assert.strictEqual(nextEnabled(one, 0, 1), 0);
   assert.strictEqual(nextEnabled(one, 0, -1), 0);
 });
+
+test("progressBar fills by fraction and clamps", () => {
+  const { progressBar } = require("./cli-menu");
+  assert.strictEqual(progressBar(0, 4), "░░░░");
+  assert.strictEqual(progressBar(0.5, 4), "██░░");
+  assert.strictEqual(progressBar(2, 4), "████");
+  assert.strictEqual(progressBar(NaN, 4), "░░░░");
+});
+
+test("screens fill the terminal: title bar on top, keys on the last line", () => {
+  const { renderList, makeColors, plainText } = require("./cli-menu");
+  const screen = renderList({
+    c: makeColors(true),
+    title: "Search  ›  frieren",
+    header: ["A header line"],
+    items: [
+      { label: "Frieren", hint: "TV · 28 eps", value: 1 },
+      { label: "Hidden", value: 2, disabled: true },
+    ],
+    cursor: 0,
+    hints: [["q", "quit"]],
+    width: 60,
+    height: 20,
+  });
+  const lines = plainText(screen.replace("\x1b[2J\x1b[3J\x1b[H", "")).split(
+    "\n",
+  );
+  assert.strictEqual(lines.length, 20);
+  assert.match(lines[0], /^ StrawVerse +Search {2}› {2}frieren/);
+  assert.strictEqual(lines[0].length, 59);
+  assert.match(lines[4], /› Frieren {3}TV · 28 eps/);
+  assert.strictEqual(lines[19].trim(), "q quit");
+  assert.ok(
+    lines.every((l) => l.length <= 59),
+    "no line wider than the terminal",
+  );
+  assert.doesNotMatch(
+    renderList({
+      c: makeColors(false),
+      title: "",
+      items: [{ label: "x", value: 1 }],
+      cursor: 0,
+      hints: [],
+      width: 40,
+      height: 10,
+    }),
+    /\x1b\[[0-9;]*m/,
+    "no colors when they are off",
+  );
+});

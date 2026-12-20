@@ -56,7 +56,9 @@ test("estimateSize: matches the app's Download All estimate", () => {
   assert.equal(estimateSize([10], "720p").mbPerEpisode, 180);
   assert.equal(estimateSize([10], "weird").mbPerEpisode, 350);
   assert.equal(estimateSize([1], "1080p").text, "350 MB");
-  assert.equal(estimateSize([3], "1080p").text, "2 GB"); // 1050 MB
+  assert.equal(estimateSize([3], "1080p").text, "1.1 GB"); // 1050 MB, rounded up
+  assert.equal(estimateSize([28], "1080p").text, "9.6 GB"); // 9800 MB
+  assert.equal(estimateSize([30], "1080p").text, "11 GB"); // 10.25 GB
 });
 
 test("parseCli: commands, options and validation", () => {

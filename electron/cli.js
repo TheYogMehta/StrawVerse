@@ -7,7 +7,13 @@ const path = require("node:path");
 const fs = require("node:fs");
 const Module = require("node:module");
 const crypto = require("node:crypto");
-const { createMenus, QUIT } = require("./cli-menu");
+const {
+  createMenus,
+  makeColors,
+  progressBar,
+  plainText,
+  QUIT,
+} = require("./cli-menu");
 const readline = require("node:readline");
 const { parseArgs } = require("node:util");
 const { PassThrough } = require("node:stream");
@@ -129,9 +135,11 @@ function estimateSize(episodeCounts, quality) {
   const text =
     gb >= 1024
       ? `${(gb / 1024).toFixed(1)} TB`
-      : gb >= 1
+      : gb >= 10
         ? `${Math.ceil(gb)} GB`
-        : `${mb} MB`;
+        : gb >= 1
+          ? `${(Math.ceil(gb * 10) / 10).toFixed(1)} GB` // one season: 1.1 GB, not 2 GB
+          : `${mb} MB`;
   return { text, episodes, unknown, mbPerEpisode };
 }
 
@@ -259,8 +267,14 @@ let argv =
 // URL-like one (its guard against protocol-link injection), e.g. pahe:3630 or "re:zero".
 if (argv[0] === "--") argv = argv.slice(1);
 
+let inMenus = false; // set by runMenus
+
+// In the menus, printed lines line up with the menu text.
+const indent = (line) =>
+  inMenus ? String(line).replace(/^(\n*)(?=.)/, "$1  ") : String(line);
+
 function out(line = "") {
-  process.stdout.write(line + "\n");
+  process.stdout.write(indent(line) + "\n");
 }
 
 // The queue table stores episode numbers as 3.0; show 3.
@@ -355,17 +369,26 @@ function finish(code) {
   app.exit(code);
 }
 
+// Colors only on a terminal, and never with NO_COLOR (https://no-color.org).
+const c = makeColors(term.isTTY && !process.env.NO_COLOR);
 const menus = createMenus({
   keys: term.keys,
   write: (s) => process.stdout.write(s),
   size: termSize,
+  colors: c,
 });
 
 let statusShown = false;
 function status(text) {
   if (!term.isTTY) return;
   const width = (termSize().columns || 80) - 1;
-  process.stdout.write("\r" + text.slice(0, width).padEnd(width));
+  const visible = plainText(text);
+  process.stdout.write(
+    "\r" +
+      (visible.length > width
+        ? visible.slice(0, width)
+        : text + " ".repeat(width - visible.length)),
+  );
   statusShown = true;
 }
 function clearStatus() {
@@ -377,7 +400,7 @@ function clearStatus() {
 }
 function warn(text) {
   clearStatus();
-  process.stderr.write(text + "\n");
+  process.stderr.write(indent(text) + "\n");
 }
 
 app.on("second-instance", () => {
@@ -435,19 +458,22 @@ global.sendToRenderer = (channel, payload) => {
   if (channel === "download-logger") {
     const total = Number(payload.totalSegments) || 0;
     const done = Number(payload.currentSegments) || 0;
-    const pct = total > 0 ? ` ${Math.floor((done / total) * 100)}%` : "";
+    const pct =
+      total > 0
+        ? ` ${progressBar(done / total, 20, c)} ${Math.floor((done / total) * 100)}%`
+        : "";
     const extra = [payload.downloadSpeed, payload.eta && `ETA ${payload.eta}`]
       .filter(Boolean)
       .join(", ");
     status(
-      `${payload.caption || "Downloading"}${pct}${extra ? ` (${extra})` : ""}`,
+      `${inMenus ? "  " : ""}${payload.caption || "Downloading"}${pct}${extra ? c.dim(`  ${extra}`) : ""}`,
     );
   } else if (channel === "download-complete") {
     if (payload.epid) completedEpids.add(String(payload.epid));
   } else if (channel === "download-error") {
     failures.push(payload.message || payload.title);
     if (payload.epid) failedEpids.add(String(payload.epid));
-    warn(`Failed: ${payload.message || payload.title}`);
+    warn(`${c.red("Failed:")} ${payload.message || payload.title}`);
   }
 };
 
@@ -691,7 +717,7 @@ async function runQueue() {
       if (now.has(epid) || failedEpids.has(epid)) continue;
       clearStatus();
       if (completedEpids.has(epid)) {
-        out(`Done: ${item.Title} EP ${epNum(item.EpNum)}`);
+        out(`${c.green("Done:")} ${item.Title} EP ${epNum(item.EpNum)}`);
       } else {
         dropped++;
         warn(
@@ -956,40 +982,71 @@ async function cmdQueue() {
 
 // ---- Menus (no command given) ---------------------------------------------
 
-let inMenus = false;
+const crumbs = (...parts) => parts.filter(Boolean).join("  ›  ");
 
 async function showError(err) {
   clearStatus();
-  out(`\nError: ${err.message}`);
+  out(`\n${c.red("Error:")} ${err.message}`);
   await menus.waitKey();
 }
 
 // Downloads print their progress like the commands do; then back to the menu.
-async function runAndWait(fn) {
-  menus.clear();
+async function runAndWait(title, fn) {
+  menus.screen(title);
   await fn();
   await menus.waitKey("Press any key to go back");
 }
 
-function resultLabel(r) {
-  const bits = [
+// The first lines of a text, wrapped to the terminal.
+function wrapLines(text, width, maxLines) {
+  const words = String(text || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ");
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    if (!word) continue;
+    if (line && (line + " " + word).length > width) {
+      lines.push(line);
+      line = word;
+      if (lines.length === maxLines) break;
+    } else line = line ? `${line} ${word}` : word;
+  }
+  if (lines.length < maxLines && line) lines.push(line);
+  else if (lines.length === maxLines) lines[maxLines - 1] += " …";
+  return lines;
+}
+
+const notOnSource = (r) => r.isMapped === false && !r.isUnmapped;
+
+function resultHint(r) {
+  const eps = r.episodes || r.totalEpisodes;
+  return [
     r.type,
-    (r.episodes || r.totalEpisodes) && `${r.episodes || r.totalEpisodes} eps`,
+    eps && `${eps} eps`,
     r.year,
-  ].filter(Boolean);
-  return `${r.title}${bits.length ? `  (${bits.join(", ")})` : ""}`;
+    notOnSource(r) && "not on an installed source",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 async function menuSearch() {
   const keyword = (
-    await menus.input("Search anime (Esc to go back): ")
+    await menus.input("Search anime:", {
+      title: "Search",
+      header: c.dim(
+        "The same search as the app. Tip: add the season, e.g. frieren season 2.",
+      ),
+    })
   )?.trim();
   if (!keyword) return;
   const results = [];
   let page = 0;
   let hasNext = true;
   const loadPage = async () => {
-    status(`Searching "${keyword}"...`);
+    status(`  Searching "${keyword}"...`);
     const res = await api("/api/list/Anime/search", {
       keyword,
       filters: { page: ++page, keyword },
@@ -1006,21 +1063,21 @@ async function menuSearch() {
     await menus.waitKey();
     return;
   }
+  const trail = crumbs("Search", `"${keyword}"`);
   let cursor = 0;
   for (;;) {
-    const items = results.map((r, i) => {
-      const notOnSource = r.isMapped === false && !r.isUnmapped;
-      return {
-        label:
-          resultLabel(r) +
-          (notOnSource ? "  - not on an installed source" : ""),
-        value: i,
-        disabled: notOnSource,
-      };
-    });
-    if (hasNext) items.push({ label: "More results...", value: "more" });
+    const items = results.map((r, i) => ({
+      label: r.title,
+      hint: resultHint(r),
+      value: i,
+      disabled: notOnSource(r),
+    }));
+    if (hasNext) items.push({ label: "More results…", value: "more" });
     const choice = await menus.select({
-      header: `Search: ${keyword}`,
+      title: trail,
+      header: c.dim(
+        `${plural(results.length, "result")}${hasNext ? " so far" : ""}`,
+      ),
       items,
       cursor,
     });
@@ -1035,52 +1092,94 @@ async function menuSearch() {
     const r = results[choice];
     const source = r.provider && r.provider !== "mal" ? r.provider : "mal";
     try {
-      if (
-        (await menuTitle({ source, id: r.id }, r.malid || r.MalID)) === QUIT
-      ) {
-        return QUIT;
-      }
+      const done = await menuTitle(
+        { source, id: r.id },
+        r.malid || r.MalID,
+        trail,
+      );
+      if (done === QUIT) return QUIT;
     } catch (err) {
       await showError(err);
     }
   }
 }
 
-async function menuTitle(target, malid) {
-  menus.clear();
-  status("Loading title...");
+async function menuTitle(target, malid, trail) {
+  menus.screen(trail);
+  status("  Loading title...");
   const info = await resolveTitle(target, malid);
   let { episodes, downloaded } = await fetchEpisodes(info);
   const langs = describeLangs(episodes);
   let subDub = langs.length && !langs.includes("sub") ? langs[0] : "sub";
   const quality = await qualitySetting();
+  const title = info.title || "(no title)";
+  const about = (n) => `about ${estimateSize([n], quality).text}`;
   let cursor = 0;
   for (;;) {
+    const total = episodes.length;
     const missing = episodes.filter((e) => !downloaded.has(Number(e.number)));
+    const have = total - missing.length;
+    const meta = [
+      info.type,
+      info.status,
+      info.year || info.releaseDate,
+      total ? plural(total, "episode") : "no episodes listed",
+      info.provider,
+      info.malid && `MAL ${info.malid}`,
+    ].filter(Boolean);
     const header = [
-      info.title || "(no title)",
-      `Source: ${info.provider}${info.malid ? `   MyAnimeList: ${info.malid}` : ""}`,
-      `Episodes: ${episodes.length ? `${formatRanges(episodes.map((e) => e.number))} (${episodes.length})` : "none listed"}`,
-      `Downloaded: ${downloaded.size ? `${formatRanges([...downloaded])} (${downloaded.size})` : "none"}`,
-      `Audio: ${subDub}   Quality: ${quality}`,
-    ].join("\n");
+      c.bold(c.accent(title)),
+      c.dim(meta.join(" · ")),
+      ...wrapLines(
+        info.description,
+        Math.min(90, termSize().columns - 4),
+        2,
+      ).map((l) => c.dim(l)),
+      "",
+      total
+        ? `${progressBar(total ? have / total : 0, 24, c)}  ${
+            have === total
+              ? c.green(`All ${total} downloaded`)
+              : `${have} of ${total} downloaded`
+          }`
+        : c.yellow("This source lists no episodes for it."),
+      c.dim(`Audio ${subDub} · Quality ${quality}`),
+    ];
     const items = [];
-    if (missing.length) {
+    if (total && have === 0) {
       items.push({
-        label: `Download missing episodes (${missing.length}, about ${estimateSize([missing.length], quality).text})`,
+        label: total === 1 ? "Download" : "Download this season",
+        hint: `${plural(total, "episode")} · ${about(total)}`,
         value: "missing",
       });
     }
-    if (episodes.length)
-      items.push({ label: "Choose episodes...", value: "choose" });
+    if (have > 0 && missing.length) {
+      items.push({
+        label: "Download missing episodes",
+        hint: `${missing.length} of ${total}: ${formatRanges(missing.map((e) => e.number))} · ${about(missing.length)}`,
+        value: "missing",
+      });
+    }
+    if (total > 1)
+      items.push({
+        label: "Choose episodes",
+        hint: "tick the ones you want",
+        value: "choose",
+      });
     if (langs.includes("sub") && langs.includes("dub")) {
       items.push({
-        label: `Switch to ${subDub === "sub" ? "dub" : "sub"}`,
+        label: `Audio: ${subDub}`,
+        hint: `switch to ${subDub === "sub" ? "dub" : "sub"}`,
         value: "lang",
       });
     }
     items.push({ label: "Back", value: null });
-    const choice = await menus.select({ header, items, cursor });
+    const choice = await menus.select({
+      title: crumbs(trail, title),
+      header,
+      items,
+      cursor,
+    });
     if (choice === QUIT) return QUIT;
     if (choice === null) return;
     cursor = items.findIndex((i) => i.value === choice);
@@ -1089,20 +1188,29 @@ async function menuTitle(target, malid) {
     else if (choice === "missing") toQueue = missing;
     else if (choice === "choose") {
       toQueue = await menus.multiSelect({
-        header: `${info.title}: pick episodes (${subDub})`,
+        title: crumbs(trail, title, "Episodes"),
+        header: [
+          c.bold(c.accent(title)),
+          c.dim(`${subDub} · ${quality} · downloaded episodes are skipped`),
+        ],
         items: episodes.map((e) => ({
-          label:
-            `EP ${epNum(e.number)}` +
-            (e.title && e.title !== `Episode ${e.number}`
-              ? `  ${e.title}`
-              : "") +
-            (downloaded.has(Number(e.number)) ? "  (downloaded)" : ""),
+          label: `Episode ${epNum(e.number)}`,
+          hint: [
+            e.title && e.title !== `Episode ${e.number}` && e.title,
+            downloaded.has(Number(e.number)) && "downloaded",
+          ]
+            .filter(Boolean)
+            .join(" · "),
           value: e,
         })),
       });
+      if (toQueue)
+        toQueue = toQueue.filter((e) => !downloaded.has(Number(e.number)));
     }
     if (toQueue && toQueue.length) {
-      await runAndWait(() => queueEpisodes(info, toQueue, subDub));
+      await runAndWait(crumbs(title, "Downloading"), () =>
+        queueEpisodes(info, toQueue, subDub),
+      );
       ({ episodes, downloaded } = await fetchEpisodes(info)); // what is downloaded now
       cursor = 0;
     }
@@ -1112,14 +1220,22 @@ async function menuTitle(target, malid) {
 async function menuQueue() {
   for (;;) {
     const { rows, paused } = await readQueue();
+    const shown = Math.max(3, termSize().rows - 14);
     const header = rows.length
-      ? `Download queue: ${plural(rows.length, "episode")}${paused ? " (paused)" : ""}\n` +
-        rows
-          .slice(0, 8)
-          .map((r) => `  ${r.Title}  EP ${epNum(r.EpNum)}`)
-          .join("\n") +
-        (rows.length > 8 ? `\n  ... and ${rows.length - 8} more` : "")
-      : "The download queue is empty.";
+      ? [
+          `${c.bold(plural(rows.length, "episode"))} waiting${paused ? c.yellow("  (paused)") : ""}`,
+          "",
+          ...rows
+            .slice(0, shown)
+            .map(
+              (r) =>
+                `${c.dim("•")} ${r.Title}  ${c.dim(`EP ${epNum(r.EpNum)}${r.SubDub ? ` · ${r.SubDub}` : ""}`)}`,
+            ),
+          ...(rows.length > shown
+            ? [c.dim(`… and ${rows.length - shown} more`)]
+            : []),
+        ]
+      : [c.dim("The download queue is empty.")];
     const items = [];
     if (rows.length) {
       items.push({
@@ -1128,10 +1244,14 @@ async function menuQueue() {
       });
     }
     items.push({ label: "Back", value: null });
-    const choice = await menus.select({ header, items });
+    const choice = await menus.select({
+      title: "Download queue",
+      header,
+      items,
+    });
     if (choice === QUIT) return QUIT;
     if (choice === null) return;
-    await runAndWait(async () => {
+    await runAndWait(crumbs("Download queue", "Downloading"), async () => {
       await queue.loadQueue();
       if (queue.isQueuePaused()) await queue.resumeQueue();
       await runQueue();
@@ -1141,14 +1261,18 @@ async function menuQueue() {
 
 async function menuDownloadAll() {
   const provider = await activeProvider();
+  const trail = crumbs("Download everything", provider);
   const keyword = (
-    await menus.input(
-      `Download every title on ${provider} matching (Enter for all, Esc to go back): `,
-    )
+    await menus.input("Only titles matching (Enter for all):", {
+      title: trail,
+      header: c.dim(
+        `Queues every episode of every title on ${provider}. You see the size first.`,
+      ),
+    })
   )?.trim();
   if (keyword === undefined) return; // Esc
   const { titles: found } = await scanSource(keyword);
-  const titles = found.filter((t) => !(t.isMapped === false && !t.isUnmapped));
+  const titles = found.filter((t) => !notOnSource(t));
   const scope = `on ${provider}${keyword ? ` matching "${keyword}"` : ""}`;
   if (!titles.length) {
     out(`\nNo titles ${scope}.`);
@@ -1161,19 +1285,23 @@ async function menuDownloadAll() {
     quality,
   );
   const header = [
-    `${plural(titles.length, "title")} ${scope}.`,
-    `Estimated size: about ${size.text} (${plural(size.episodes, "episode")} at ${quality}). Check your free disk space first.`,
-    "Episodes you already downloaded or queued are skipped.",
-  ].join("\n");
+    c.bold(`${plural(titles.length, "title")} ${scope}`),
+    `${c.yellow(`About ${size.text}`)} ${c.dim(`(${plural(size.episodes, "episode")} at ${quality}). Check your free disk space first.`)}`,
+    c.dim("Episodes you already downloaded or queued are skipped."),
+  ];
   let cursor = 0;
   for (;;) {
     const items = [
-      { label: "Show the titles", value: "list" },
-      { label: "Download everything (sub)", value: "sub" },
-      { label: "Download everything (dub)", value: "dub" },
+      {
+        label: "Show the titles",
+        hint: "open one to download just that",
+        value: "list",
+      },
+      { label: "Download everything", hint: "sub", value: "sub" },
+      { label: "Download everything", hint: "dub", value: "dub" },
       { label: "Back", value: null },
     ];
-    const choice = await menus.select({ header, items, cursor });
+    const choice = await menus.select({ title: trail, header, items, cursor });
     if (choice === QUIT) return QUIT;
     if (choice === null) return;
     cursor = items.findIndex((i) => i.value === choice);
@@ -1181,9 +1309,10 @@ async function menuDownloadAll() {
       let at = 0;
       for (;;) {
         const pick = await menus.select({
-          header: `${plural(titles.length, "title")} ${scope}`,
+          title: crumbs(trail, "Titles"),
           items: titles.map((t, i) => ({
-            label: `${t.title}  (${t.episodes || "?"} eps)`,
+            label: t.title,
+            hint: `${t.episodes || "?"} eps`,
             value: i,
           })),
           cursor: at,
@@ -1194,46 +1323,265 @@ async function menuDownloadAll() {
         const t = titles[pick];
         const source = t.provider && t.provider !== "mal" ? t.provider : "mal";
         try {
-          if (
-            (await menuTitle({ source, id: t.id }, t.malid || t.MalID)) === QUIT
-          ) {
-            return QUIT;
-          }
+          const done = await menuTitle(
+            { source, id: t.id },
+            t.malid || t.MalID,
+            crumbs(trail, "Titles"),
+          );
+          if (done === QUIT) return QUIT;
         } catch (err) {
           await showError(err);
         }
       }
       continue;
     }
-    await runAndWait(() => queueTitles(titles, choice));
+    await runAndWait(crumbs(trail, "Downloading"), () =>
+      queueTitles(titles, choice),
+    );
     return;
+  }
+}
+
+// ---- Settings: the download settings of the app's Anime page, saved the same way.
+
+const NAMING = [
+  { value: "plex_jellyfin", label: "Plex / Jellyfin Standard (Auto-padded)" },
+  { value: "default", label: "Default / Compact (1Ep.mp4)" },
+  { value: "series_s_ep", label: "Series S#EP# (One Piece S1EP1.mp4)" },
+  { value: "episode_only", label: "Episode Only (Episode 01.mp4)" },
+];
+const QUALITIES = [
+  { value: "1080p", label: "1080p (Full HD)" },
+  { value: "720p", label: "720p (HD)" },
+  { value: "480p", label: "480p (SD)" },
+  { value: "360p", label: "360p (Data Saver)" },
+];
+const CONTAINERS = [
+  { value: "mp4", label: "MP4 (.mp4)", hint: "plays everywhere (default)" },
+  { value: "mkv", label: "Matroska (.mkv)", hint: "keeps styled subtitles" },
+];
+const ONOFF = [
+  { value: true, label: "Enabled" },
+  { value: false, label: "Disabled" },
+];
+
+const defaultFolder = () =>
+  path.join(b("utils/DirectoryMaker").getDownloadsFolder(), "Anime");
+const labelOf = (options, value) =>
+  (options.find((o) => o.value === value) || {}).label || String(value ?? "");
+
+async function pickOption(title, options, current) {
+  const at = Math.max(
+    0,
+    options.findIndex((o) => o.value === current),
+  );
+  return menus.select({
+    title,
+    items: options.map((o) => ({
+      label: o.label,
+      hint: [o.hint, o.value === current && "current"]
+        .filter(Boolean)
+        .join(" · "),
+      value: o,
+    })),
+    cursor: at,
+  });
+}
+
+async function pickFolder(current) {
+  const choice = await menus.select({
+    title: crumbs("Settings", "Download folder"),
+    header: [
+      `Now: ${c.bold(current || defaultFolder())}${current ? "" : c.dim("  (default)")}`,
+    ],
+    items: [
+      { label: "Type a folder", value: "type" },
+      ...(current
+        ? [
+            {
+              label: "Use the default",
+              hint: defaultFolder(),
+              value: "default",
+            },
+          ]
+        : []),
+      { label: "Back", value: null },
+    ],
+  });
+  if (choice === QUIT || choice === null) return choice;
+  if (choice === "default") return { value: null };
+  const typed = (
+    await menus.input("Folder:", {
+      title: crumbs("Settings", "Download folder"),
+      header: c.dim(
+        "A full path, e.g. D:\\Anime. It is created if it does not exist.",
+      ),
+    })
+  )
+    ?.trim()
+    .replace(/^["']|["']$/g, "");
+  if (!typed) return null;
+  if (!path.isAbsolute(typed))
+    throw new Error(`"${typed}" is not a full path.`);
+  fs.mkdirSync(typed, { recursive: true });
+  return { value: typed };
+}
+
+async function menuSettings() {
+  let cursor = 0;
+  for (;;) {
+    const s = await settings.settingfetch();
+    const provider = await activeProvider().catch(() => "");
+    const sources = Object.keys(global.Anime_providers || {}).sort();
+    const rows = [
+      {
+        key: "Animeprovider",
+        label: "Anime source",
+        hint: provider || "none",
+        pick: () =>
+          pickOption(
+            crumbs("Settings", "Anime source"),
+            sources.map((n) => ({ value: n, label: n })),
+            provider,
+          ),
+      },
+      {
+        key: "quality",
+        label: "Preferred quality",
+        hint: labelOf(QUALITIES, s.quality || "1080p"),
+        pick: () =>
+          pickOption(
+            crumbs("Settings", "Preferred quality"),
+            QUALITIES,
+            s.quality || "1080p",
+          ),
+      },
+      {
+        key: "CustomDownloadLocationAnime",
+        label: "Download folder",
+        hint: s.CustomDownloadLocationAnime || `${defaultFolder()} (default)`,
+        pick: () => pickFolder(s.CustomDownloadLocationAnime),
+      },
+      {
+        key: "animeNamingScheme",
+        label: "File naming",
+        hint: labelOf(NAMING, s.animeNamingScheme || "default"),
+        pick: () =>
+          pickOption(
+            crumbs("Settings", "File naming"),
+            NAMING,
+            s.animeNamingScheme || "default",
+          ),
+      },
+      {
+        key: "downloadContainer",
+        label: "Download container",
+        hint: labelOf(
+          CONTAINERS,
+          s.downloadContainer === "mkv" ? "mkv" : "mp4",
+        ),
+        pick: () =>
+          pickOption(
+            crumbs("Settings", "Download container"),
+            CONTAINERS,
+            s.downloadContainer === "mkv" ? "mkv" : "mp4",
+          ),
+      },
+    ];
+    // Only in builds that have the app's opt-in Download All setting.
+    if (Object.prototype.hasOwnProperty.call(s, "enableDownloadAll")) {
+      rows.push({
+        key: "enableDownloadAll",
+        label: "Download everything",
+        hint: `${s.enableDownloadAll === true ? "Enabled" : "Disabled"} · the app's Download All button`,
+        pick: () =>
+          pickOption(
+            crumbs("Settings", "Download everything"),
+            ONOFF,
+            s.enableDownloadAll === true,
+          ),
+      });
+    }
+    const items = [
+      ...rows.map((r, i) => ({ label: r.label, hint: r.hint, value: i })),
+      { label: "Back", value: null },
+    ];
+    const choice = await menus.select({
+      title: "Settings",
+      header: c.dim("Shared with the app. Changes are saved right away."),
+      items,
+      cursor,
+    });
+    if (choice === QUIT) return QUIT;
+    if (choice === null) return;
+    cursor = choice;
+    try {
+      const picked = await rows[choice].pick();
+      if (picked === QUIT) return QUIT;
+      if (picked)
+        await settings.settingupdate({ [rows[choice].key]: picked.value });
+    } catch (err) {
+      await showError(err);
+    }
   }
 }
 
 async function runMenus() {
   inMenus = true;
-  const provider = await activeProvider().catch(() => "the source");
-  let cursor = 0;
+  let last = "search"; // the cursor stays on the last choice, even when the list changes
   for (;;) {
     const { rows } = await readQueue();
+    const s = await settings.settingfetch();
+    const provider = await activeProvider().catch(() => "no source");
     const items = [
-      { label: "Search anime", value: "search" },
-      { label: `Download queue (${rows.length})`, value: "queue" },
-      { label: `Download everything on ${provider}...`, value: "all" },
-      { label: "Quit", value: QUIT },
+      {
+        label: "Search anime",
+        hint: "find a title and download it",
+        value: "search",
+      },
+      {
+        label: "Download queue",
+        hint: rows.length ? `${rows.length} waiting` : "empty",
+        value: "queue",
+      },
     ];
+    if (s.enableDownloadAll === true) {
+      items.push({
+        label: "Download everything",
+        hint: `every title on ${provider}`,
+        value: "all",
+      });
+    }
+    items.push(
+      {
+        label: "Settings",
+        hint: "source, quality, folder, naming",
+        value: "settings",
+      },
+      { label: "Quit", value: QUIT },
+    );
     const choice = await menus.select({
-      header: "StrawVerse",
+      title: "",
+      header: [
+        c.bold(c.accent("Anime downloads from the terminal")),
+        c.dim(
+          `${provider} · ${opts.quality || s.quality || "1080p"} · ${s.CustomDownloadLocationAnime || defaultFolder()}`,
+        ),
+      ],
       items,
-      cursor,
+      cursor: Math.max(
+        0,
+        items.findIndex((i) => i.value === last),
+      ),
     });
     if (choice === QUIT || choice === null) break;
-    cursor = items.findIndex((i) => i.value === choice);
+    last = choice;
     try {
       const action = {
         search: menuSearch,
         queue: menuQueue,
         all: menuDownloadAll,
+        settings: menuSettings,
       }[choice];
       if ((await action()) === QUIT) break;
     } catch (err) {
@@ -1277,7 +1625,7 @@ app.whenReady().then(async () => {
     code = await run();
   } catch (err) {
     clearStatus();
-    process.stderr.write(`Error: ${err.message}\n`);
+    process.stderr.write(`${c.red("Error:")} ${err.message}\n`);
     code = 1;
   }
   finish(code ?? 0);
