@@ -6,6 +6,7 @@
   "scripts": {
     "dev:gui": "npm run dev --prefix gui",
     "dev:desktop": "cd electron && npm start",
+    "cli": "cd electron && npx electron cli.js --",
     "start:desktop": "npm run build:gui && cd electron && npm start",
     "build": "npm run build:gui",
     "build:gui": "npm run build --prefix gui",
