@@ -258,7 +258,13 @@ async function MalGetUsername(accessToken) {
 }
 
 // Add To List
-async function MalAddToList(type = "anime", malid, status, numVal = 0) {
+async function MalAddToList(
+  type = "anime",
+  malid,
+  status,
+  numVal = 0,
+  options = {},
+) {
   try {
     if (!global.MalLoggedIn || !MalAcount?.access_token) {
       throw new Error("Not logged into MyAnimeList");
@@ -303,7 +309,9 @@ async function MalAddToList(type = "anime", malid, status, numVal = 0) {
       }
     } catch (_) {}
 
-    await MalSyncType(type, true);
+    if (!options?.skipSync) {
+      await MalSyncType(type, true);
+    }
 
     return { title: "MyAnimeList Update Success!", icon: "success" };
   } catch (err) {
@@ -632,7 +640,9 @@ async function MalRemoveFromList(type = "anime", malid) {
       await run(`DELETE FROM ${table} WHERE id = ?`, [String(malid)]);
     } catch (_) {}
 
-    await MalSyncType(type, true);
+    if (!options?.skipSync) {
+      await MalSyncType(type, true);
+    }
 
     return { title: "Removed from MyAnimeList successfully!", icon: "success" };
   } catch (err) {
@@ -653,5 +663,6 @@ module.exports = {
   MalFetchList,
   MalSearch,
   MalGetUsername,
+  MalSyncType,
   autoTrackMAL,
 };

@@ -1,6 +1,6 @@
 const { logger } = require("./AppLogger");
 const { queryAll } = require("./db");
-const { MalAddToList } = require("./mal");
+const { MalAddToList, MalSyncType } = require("./mal");
 const { AniListSyncAll, AniListUpdateEntry } = require("./anilist");
 const { MangaBakaGetUserList, MangaBakaUpdateEntry } = require("./mangabaka");
 
@@ -173,7 +173,9 @@ async function crossSyncTrackers({ refreshRemote = true } = {}) {
               : mal?.status ||
                 (al?.status === "planning" ? "plan_to_watch" : "watching");
             await callWithRateLimit("mal", () =>
-              MalAddToList("anime", malid, nextStatus, targetProg),
+              MalAddToList("anime", malid, nextStatus, targetProg, {
+                skipSync: true,
+              }),
             );
             stats.animePushedToMal++;
           } catch (_) {}
@@ -263,7 +265,9 @@ async function crossSyncTrackers({ refreshRemote = true } = {}) {
           try {
             const nextStatus = isComp ? "completed" : mal?.status || "reading";
             await callWithRateLimit("mal", () =>
-              MalAddToList("manga", malid, nextStatus, targetProg),
+              MalAddToList("manga", malid, nextStatus, targetProg, {
+                skipSync: true,
+              }),
             );
             stats.mangaPushedToMal++;
           } catch (_) {}
@@ -305,6 +309,13 @@ async function crossSyncTrackers({ refreshRemote = true } = {}) {
           }
         }
       }
+    }
+
+    if (stats.animePushedToMal > 0) {
+      await MalSyncType("anime", true).catch(() => {});
+    }
+    if (stats.mangaPushedToMal > 0) {
+      await MalSyncType("manga", true).catch(() => {});
     }
 
     logger.info(`[TrackerCrossSync] Completed: ${JSON.stringify(stats)}`);
