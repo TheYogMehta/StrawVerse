@@ -1099,6 +1099,7 @@ async function menuSearch() {
         value: "more",
       });
     }
+    items.push(BACK);
     const choice = await menus.select({
       title: trail,
       header: `${c.bold(plural(results.length, "result"))}${c.dim(hasNext ? " so far" : "")} ${c.dim(`for "${keyword}"`)}`,
@@ -1367,13 +1368,16 @@ async function menuDownloadAll() {
         const pick = await menus.select({
           title: crumbs(trail, "Titles"),
           header: c.dim(`${plural(titles.length, "title")} ${scope}`),
-          items: titles.map((t, i) => ({
-            label: t.title,
-            hint: `${t.episodes || "?"} eps`,
-            icon: "►",
-            color: "pink",
-            value: i,
-          })),
+          items: [
+            ...titles.map((t, i) => ({
+              label: t.title,
+              hint: `${t.episodes || "?"} eps`,
+              icon: "►",
+              color: "pink",
+              value: i,
+            })),
+            BACK,
+          ],
           cursor: at,
         });
         if (pick === QUIT) return QUIT;
@@ -1437,15 +1441,17 @@ async function pickOption(name, options, current) {
   return menus.select({
     title: crumbs("Settings", name),
     header: c.bold(c.accent(name)),
-    items: options.map((o) => ({
-      label: o.label,
-      hint: [o.hint, o.value === current && "current"]
-        .filter(Boolean)
-        .join(" · "),
-      icon: o.value === current ? "●" : "○",
-      color: o.value === current ? "green" : "dim",
-      value: o,
-    })),
+    items: options
+      .map((o) => ({
+        label: o.label,
+        hint: [o.hint, o.value === current && "current"]
+          .filter(Boolean)
+          .join(" · "),
+        icon: o.value === current ? "●" : "○",
+        color: o.value === current ? "green" : "dim",
+        value: o,
+      }))
+      .concat(BACK),
     cursor: at,
   });
 }
