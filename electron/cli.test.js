@@ -7,6 +7,7 @@ const {
   downloadedEpisodeNumbers,
   estimateSize,
   parseCli,
+  versionBelow,
 } = require("./cli");
 
 test("parseEpisodeList: single numbers, ranges and all", () => {
@@ -99,4 +100,13 @@ test("downloadedEpisodeNumbers: plain numbers and season-folder keys", () => {
   );
   assert.deepEqual([...downloadedEpisodeNumbers(undefined)], []);
   assert.deepEqual([...downloadedEpisodeNumbers(["s1_e1", 1])], [1]);
+});
+
+test("versionBelow: numeric parts, v prefix, missing parts as 0", () => {
+  assert.equal(versionBelow("1.2.0", "1.10"), true);
+  assert.equal(versionBelow("1.10", "1.9.9"), false);
+  assert.equal(versionBelow("v2.0", "2.0.0"), false);
+  assert.equal(versionBelow("2.0", "2.0.1"), true);
+  assert.equal(versionBelow("", "1.0"), false);
+  assert.equal(versionBelow("1.0", undefined), false);
 });

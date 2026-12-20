@@ -144,6 +144,23 @@ function estimateSize(episodeCounts, quality) {
   return { text, episodes, unknown, mbPerEpisode };
 }
 
+// "1.2.0" < "1.10"? Numeric parts, missing ones count as 0.
+function versionBelow(current, latest) {
+  if (!current || !latest) return false;
+  const a = String(current)
+    .replace(/^v/, "")
+    .split(".")
+    .map((n) => parseInt(n, 10) || 0);
+  const b = String(latest)
+    .replace(/^v/, "")
+    .split(".")
+    .map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
+  }
+  return false;
+}
+
 function parseCli(argv) {
   const { values, positionals } = parseArgs({
     args: argv,
@@ -187,6 +204,7 @@ module.exports = {
   downloadedEpisodeNumbers,
   estimateSize,
   parseCli,
+  versionBelow,
 };
 
 // Relay: plain Node starts the Electron part and passes the terminal through.
@@ -1506,23 +1524,280 @@ async function pickFolder(current) {
   return { value: typed };
 }
 
+// ---- Sources: the app's Marketplace for anime extensions.
+
+const OFFICIAL_OWNER = "TheYogMehta";
+const ownerOf = (o) => String(o || OFFICIAL_OWNER).replace(/^@/, "");
+const sourceKey = (owner, name) => `${ownerOf(owner)}/${name}`.toLowerCase();
+
+// One entry per installed source: the app registers each under several keys
+// (pahe, TheYogMehta/pahe, @TheYogMehta/pahe).
+function installedSources() {
+  const found = new Map();
+  for (const p of Object.values(global.Anime_providers || {})) {
+    if (!p?.name) continue;
+    const owner = ownerOf(p.repoOwner);
+    const key = sourceKey(owner, p.name);
+    if (!found.has(key)) {
+      found.set(key, {
+        key,
+        name: p.name,
+        owner,
+        version: p.version || "",
+        official: owner.toLowerCase() === OFFICIAL_OWNER.toLowerCase(),
+      });
+    }
+  }
+  const list = [...found.values()];
+  for (const s of list) {
+    const sameName = list.filter(
+      (o) => o.name.toLowerCase() === s.name.toLowerCase(),
+    ).length;
+    s.label = s.official && sameName === 1 ? s.name : `${s.name} @${s.owner}`;
+    // The value the app's Marketplace saves when you pick a source.
+    s.value = s.official ? s.name : `@${s.owner}/${s.name}`;
+  }
+  return list.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+async function activeSourceKey() {
+  try {
+    const p = (await settings.providerFetch("Anime"))?.provider;
+    return p?.name ? sourceKey(p.repoOwner, p.name) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function extensionTask(task, item) {
+  const reply = await api("/api/extensions", {
+    args: [
+      task,
+      "Anime",
+      item.name,
+      ownerOf(item.repoOwner || item.owner),
+      item.repoBaseUrl,
+      item.MinAppVersion,
+    ],
+  });
+  const res = reply?.result; // the route answers { ok, result: { type, message } }
+  if (res?.type !== "success") {
+    throw new Error(
+      res?.message || reply?.error || `Could not ${task} ${item.name}.`,
+    );
+  }
+  return res.message;
+}
+
+async function menuSource(market, key) {
+  let cursor = 0;
+  for (;;) {
+    const local = installedSources().find((s) => s.key === key);
+    const inUse = Boolean(local) && (await activeSourceKey()) === key;
+    const name = (market || local).name;
+    const owner = ownerOf(market?.repoOwner || local?.owner);
+    const update =
+      local && market && versionBelow(local.version, market.version);
+    const lines = [
+      c.dim(`by @${owner}`),
+      ...wrapLines(
+        market?.description,
+        Math.min(100, termSize().columns - 3) - 4,
+        3,
+      ).map((l) => c.dim(l)),
+      "",
+      local
+        ? `${c.green("● Installed")} v${local.version || "?"}${inUse ? `  ${c.chip(91, 60, 170)(" in use ")}` : ""}${update ? `  ${c.yellow(`v${market.version} available`)}` : ""}`
+        : `${c.dim("○ Not installed")}${market?.version ? c.dim(`  v${market.version}`) : ""}`,
+      ...(market ? [] : [c.dim("Not in your extension repositories.")]),
+    ];
+    const items = [];
+    if (!local) {
+      items.push({ label: "Install", icon: "↓", color: "green", value: "add" });
+    }
+    if (local && !inUse) {
+      items.push({
+        label: "Use as anime source",
+        icon: "►",
+        color: "pink",
+        value: "use",
+      });
+    }
+    if (local && market) {
+      items.push(
+        update
+          ? {
+              label: `Update to v${market.version}`,
+              icon: "↓",
+              color: "yellow",
+              value: "add",
+            }
+          : { label: "Reinstall", icon: "↓", color: "dim", value: "add" },
+      );
+    }
+    if (local) {
+      items.push({ label: "Remove", icon: "×", color: "red", value: "remove" });
+    }
+    items.push(BACK);
+    const choice = await menus.select({
+      title: crumbs("Settings", "Sources", name),
+      panel: { title: name, lines },
+      items,
+      cursor,
+    });
+    if (choice === QUIT) return QUIT;
+    if (choice === null) return;
+    cursor = 0;
+    try {
+      if (choice === "use") {
+        await settings.settingupdate({ Animeprovider: local.value });
+        continue;
+      }
+      if (choice === "remove") {
+        const sure = await menus.select({
+          title: crumbs("Settings", "Sources", name, "Remove"),
+          panel: {
+            title: `Remove ${name}?`,
+            lines: [
+              inUse
+                ? c.yellow(
+                    "It is your anime source now; StrawVerse picks another one.",
+                  )
+                : c.dim("You can install it again later."),
+            ],
+          },
+          items: [
+            { label: `Remove ${name}`, icon: "×", color: "red", value: "yes" },
+            { label: "Cancel", icon: "«", color: "dim", value: null },
+          ],
+          cursor: 1,
+        });
+        if (sure === QUIT) return QUIT;
+        if (sure !== "yes") continue;
+      }
+      menus.screen(crumbs("Settings", "Sources", name));
+      status(
+        `${c.pink("►")} ${choice === "remove" ? "Removing" : "Installing"} ${name}...`,
+      );
+      const message = await extensionTask(choice, market || local);
+      clearStatus();
+      out(`${c.green("●")} ${message}`);
+      await menus.waitKey();
+      if (choice === "remove" && !market) return; // nothing left to show
+    } catch (err) {
+      await showError(err);
+    }
+  }
+}
+
+async function menuSources() {
+  let lastKey = null; // the cursor stays on the same source when the list re-sorts
+  for (;;) {
+    menus.screen(crumbs("Settings", "Sources"));
+    status(`${c.pink("►")} Loading your extension repositories...`);
+    const market = await settings
+      .fetchAggregatedMarketplace("Anime")
+      .catch(() => ({ items: [], repos: [] }));
+    clearStatus();
+    const installed = installedSources();
+    const active = await activeSourceKey();
+    const byKey = new Map(installed.map((s) => [s.key, s]));
+    const entries = (market.items || []).map((m) => ({
+      market: m,
+      key: sourceKey(m.repoOwner, m.name),
+    }));
+    const listed = new Set(entries.map((e) => e.key));
+    for (const s of installed) {
+      if (!listed.has(s.key)) entries.push({ market: null, key: s.key });
+    }
+    // Installed first, then by name.
+    entries.sort(
+      (a, b) =>
+        Number(byKey.has(b.key)) - Number(byKey.has(a.key)) ||
+        a.key.localeCompare(b.key),
+    );
+    const items = entries.map((e, i) => {
+      const local = byKey.get(e.key);
+      const m = e.market;
+      const name = (m || local).name;
+      const owner = ownerOf(m?.repoOwner || local?.owner);
+      const update = local && m && versionBelow(local.version, m.version);
+      return {
+        label:
+          owner.toLowerCase() === OFFICIAL_OWNER.toLowerCase()
+            ? name
+            : `${name} @${owner}`,
+        hint: [
+          local ? `v${local.version || "?"}` : m?.version && `v${m.version}`,
+          e.key === active && "in use",
+          update && `update to v${m.version}`,
+          !local && "not installed",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        hintColor: update ? "yellow" : e.key === active ? "green" : "dim",
+        icon: local ? "●" : "○",
+        color: local ? "green" : "dim",
+        value: i,
+      };
+    });
+    items.push(BACK);
+    const repos = market.repos || [];
+    const lines = [
+      `${c.bold(String(installed.length))} installed · ${(market.items || []).length} available from ${repos.length} ${repos.length === 1 ? "repository" : "repositories"}`,
+      repos.length && !(market.items || []).length
+        ? c.yellow(
+            "Could not load the repositories (offline?). Installed sources are still listed.",
+          )
+        : c.dim("The same list as the app's Marketplace. Enter for options."),
+    ];
+    const choice = await menus.select({
+      title: crumbs("Settings", "Sources"),
+      panel: { title: "Anime sources", lines },
+      items,
+      cursor: Math.max(
+        0,
+        entries.findIndex((e) => e.key === lastKey),
+      ),
+    });
+    if (choice === QUIT) return QUIT;
+    if (choice === null) return;
+    lastKey = entries[choice].key;
+    if (
+      (await menuSource(entries[choice].market, entries[choice].key)) === QUIT
+    ) {
+      return QUIT;
+    }
+  }
+}
+
 async function menuSettings() {
   let cursor = 0;
   for (;;) {
     const s = await settings.settingfetch();
-    const provider = await activeProvider().catch(() => "");
-    const sources = Object.keys(global.Anime_providers || {}).sort();
+    const sources = installedSources();
+    const activeKey = await activeSourceKey();
+    const active = sources.find((x) => x.key === activeKey);
     const rows = [
       {
         key: "Animeprovider",
         label: "Anime source",
-        hint: provider || "none",
+        hint: active?.label || "none",
         pick: () =>
           pickOption(
             "Anime source",
-            sources.map((n) => ({ value: n, label: n })),
-            provider,
+            sources.map((x) => ({
+              value: x.value,
+              label: x.label,
+              hint: x.version && `v${x.version}`,
+            })),
+            active?.value,
           ),
+      },
+      {
+        label: "Get more sources",
+        hint: "install, update or remove extensions",
+        pick: menuSources,
       },
       {
         key: "quality",
@@ -1598,7 +1873,7 @@ async function menuSettings() {
     try {
       const picked = await rows[choice].pick();
       if (picked === QUIT) return QUIT;
-      if (picked) {
+      if (picked && rows[choice].key) {
         await settings.settingupdate({ [rows[choice].key]: picked.value });
       }
     } catch (err) {
