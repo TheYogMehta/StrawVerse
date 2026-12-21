@@ -23,6 +23,7 @@ const crypto = require("crypto");
 const { getHeaders } = require("./proxyHeaders");
 const { isLanguagePreferred, settingfetch } = require("./settings");
 const { selectBestQualityVariant } = require("./constants");
+const { pickAudioLine } = require("./hlsAudio");
 const {
   extractDomain,
   getDomainConcurrency,
@@ -177,8 +178,10 @@ class downloader {
     isM3U8 = true,
     fileBase = null,
     minDownloadSpeed = null,
+    subdub = null,
   }) {
     this.directory = directory;
+    this.subdub = subdub;
     this.fileBase = fileBase;
     this.quality = quality;
     this.minDownloadSpeed = minDownloadSpeed;
@@ -542,20 +545,16 @@ class downloader {
           if (audioLines.length > 0) {
             const currentSettings = (await settingfetch()) || {};
             const preferredDub = currentSettings?.PreferredDub || "English";
-            let chosenLine =
-              audioLines.find((l) => {
-                const name = (l.match(/NAME="([^"]+)"/i) || [])[1] || "";
-                const lang = (l.match(/LANGUAGE="([^"]+)"/i) || [])[1] || "";
-                return (
-                  /URI=/i.test(l) &&
-                  (name.toLowerCase().includes(preferredDub.toLowerCase()) ||
-                    lang.toLowerCase().includes(preferredDub.toLowerCase()))
-                );
-              }) ||
-              audioLines.find(
-                (l) => /DEFAULT=YES/i.test(l) && /URI=/i.test(l),
-              ) ||
-              audioLines.find((l) => /URI=/i.test(l));
+            const chosenLine = pickAudioLine(
+              audioLines,
+              this.subdub,
+              preferredDub,
+            );
+            if (chosenLine && audioLines.length > 1) {
+              logger.info(
+                `[Download] Audio track for ${this.subdub || "default"}: ${(chosenLine.match(/NAME="([^"]+)"/i) || [])[1] || "unnamed"}`,
+              );
+            }
 
             if (chosenLine) {
               const uMatch =
