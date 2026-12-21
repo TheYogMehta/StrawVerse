@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { swalSuccess, swalError, swalConfirm } from "../../utils/swal";
+import AppIconRows from "./AppIconRows";
 import { isMobileApp } from "../../utils/nativeBridge";
 import {
   apiPost,
@@ -2598,6 +2599,8 @@ export default function SettingsView({
                     <RefreshCw size={16} />
                   </button>
                 </div>
+
+                <AppIconRows />
               </div>
               {/* Storage & Cache */}
               <div className="settings-section glass-panel">

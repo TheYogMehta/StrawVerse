@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launcher icon presets (Settings > Theme): the sketch tinted, on a matching background -->
+    <color name="app_icon_tint_red">#FF8A80</color>
+    <color name="app_icon_bg_red">#9C554B</color>
+    <color name="app_icon_tint_blue">#82B1FF</color>
+    <color name="app_icon_bg_blue">#4F6D96</color>
+    <color name="app_icon_tint_purple">#B388FF</color>
+    <color name="app_icon_bg_purple">#6D5396</color>
+    <color name="app_icon_tint_green">#8FD694</color>
+    <color name="app_icon_bg_green">#578357</color>
+</resources>
