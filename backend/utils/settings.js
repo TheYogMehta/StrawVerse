@@ -103,6 +103,8 @@ async function settingupdate(newSettings = {}) {
       if (v === undefined) continue;
       if (k === "downloadContainer") {
         config[k] = v === "mkv" ? "mkv" : "mp4";
+      } else if (k === "backgroundMode") {
+        config[k] = ["close", "minimize", "both"].includes(v) ? v : "off";
       } else if (k === "castHwEncoder") {
         const normEnc = String(v || "auto").toLowerCase();
         config[k] = validEncoders.has(normEnc) ? normEnc : "auto";

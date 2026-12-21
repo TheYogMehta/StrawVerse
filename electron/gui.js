@@ -64,6 +64,8 @@ const {
   protocol,
   shell,
   session,
+  Tray,
+  nativeImage,
 } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const { exec } = require("child_process");
@@ -143,9 +145,9 @@ app.on("second-instance", (event, commandLine) => {
     "[Protocol] second-instance triggered. Command line: " +
       JSON.stringify(commandLine),
   );
-  if (global.win) {
-    if (global.win.isMinimized()) global.win.restore();
-    global.win.focus();
+  // Not while starting up: that would open a second window.
+  if (inBackground || (global.win && !global.win.isDestroyed())) {
+    showMainWindow();
   }
   const url = commandLine.find((arg) => {
     const cleanArg = arg.replace(/^['"]|['"]$/g, "");
@@ -222,6 +224,7 @@ const {
   loadAllScrapers,
   disableWhatsNew,
   settingupdate,
+  settingfetch,
 } = require(path.join(backendDir, "utils", "settings"));
 const { loadQueue, continuousExecution } = require(
   path.join(backendDir, "utils", "queue"),
@@ -412,6 +415,78 @@ function mergeCookie(headers, dbCookieStr) {
     .join("; ");
 }
 
+// Background mode (Settings > General): closing and/or minimizing closes the window but keeps
+// the app running in the tray. Downloads and episode checks run in this process, and the
+// interface's memory is freed until the window is opened again.
+let tray = null;
+let inBackground = false;
+let quitting = false;
+let toldAboutTray = false;
+app.on("before-quit", () => {
+  quitting = true;
+});
+
+async function backgroundModeAllows(trigger) {
+  try {
+    const mode = (await settingfetch())?.backgroundMode;
+    return mode === trigger || mode === "both";
+  } catch (_) {
+    return false;
+  }
+}
+
+function showMainWindow() {
+  if (global.win && !global.win.isDestroyed()) {
+    if (global.win.isMinimized()) global.win.restore();
+    global.win.show();
+    global.win.focus();
+    return;
+  }
+  inBackground = false;
+  if (tray) {
+    tray.destroy();
+    tray = null;
+  }
+  createWindow();
+}
+
+function goToBackground(win) {
+  if (!win || win.isDestroyed() || quitting) return;
+  inBackground = true;
+  if (!tray) {
+    const icon = nativeImage.createFromPath(
+      path.join(
+        __dirname,
+        process.platform === "win32"
+          ? "./assets/luffy.ico"
+          : "./assets/luffy.png",
+      ),
+    );
+    tray = new Tray(
+      process.platform === "win32"
+        ? icon
+        : icon.resize({ height: process.platform === "darwin" ? 16 : 22 }),
+    );
+    tray.setToolTip("StrawVerse (running in the background)");
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: "Open StrawVerse", click: showMainWindow },
+        { type: "separator" },
+        { label: "Quit", click: () => app.quit() },
+      ]),
+    );
+    tray.on("click", showMainWindow);
+  }
+  win.destroy();
+  if (!toldAboutTray && Notification.isSupported()) {
+    toldAboutTray = true;
+    new Notification({
+      title: "StrawVerse is still running",
+      body: "Downloads continue in the background. Open it again from the tray icon.",
+    }).show();
+  }
+}
+
 const createWindow = () => {
   global.win = new BrowserWindow({
     resizable: true,
@@ -434,6 +509,27 @@ const createWindow = () => {
 
   global.win.maximize();
   nativeTheme.themeSource = "dark";
+
+  const win = global.win;
+  let closeConfirmed = false;
+  win.on("session-end", () => {
+    quitting = true; // Windows is shutting down: close for real
+  });
+  win.on("close", (event) => {
+    if (quitting || closeConfirmed) return;
+    event.preventDefault();
+    backgroundModeAllows("close").then((toBackground) => {
+      if (toBackground) return goToBackground(win);
+      closeConfirmed = true;
+      if (!win.isDestroyed()) win.close();
+    });
+  });
+  win.on("minimize", () => {
+    backgroundModeAllows("minimize").then((toBackground) => {
+      // Destroying the window while Windows is still minimizing it crashes the app.
+      if (toBackground) setTimeout(() => goToBackground(win), 300);
+    });
+  });
 
   global.win.webContents.on("did-finish-load", () => {
     global.win.webContents.setVisualZoomLevelLimits(1, 1);
@@ -742,6 +838,8 @@ const createWindow = () => {
   });
 
   global.win.on("closed", async () => {
+    const background = inBackground; // read now: the window may be reopened while this runs
+    if (global.win === win) global.win = null;
     if (global.ScrapperWindow && !global.ScrapperWindow.isDestroyed()) {
       await ExitScrapperWindow();
     }
@@ -753,7 +851,7 @@ const createWindow = () => {
 
     await StopDiscordRPC();
 
-    if (process.platform !== "darwin") {
+    if (process.platform !== "darwin" && !background) {
       app.quit();
     }
   });
@@ -913,21 +1011,10 @@ app.whenReady().then(async () => {
     });
   }, 1500);
   globalShortcut.register("CommandOrControl+Shift+I", () => {});
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    } else {
-      const win = BrowserWindow.getAllWindows()[0];
-      if (win) {
-        if (win.isMinimized()) win.restore();
-        win.show();
-        win.focus();
-      }
-    }
-  });
+  app.on("activate", showMainWindow);
 
   app.on("window-all-closed", () => {
-    if (process.platform !== "darwin") {
+    if (process.platform !== "darwin" && !inBackground) {
       app.quit();
     }
   });
@@ -1121,6 +1208,7 @@ ipcMain.handle("download-update", async () => {
 });
 
 ipcMain.handle("install-update", () => {
+  quitting = true; // the updater closes the windows before it quits
   autoUpdater.quitAndInstall();
 });
 
