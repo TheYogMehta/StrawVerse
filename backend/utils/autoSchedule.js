@@ -308,16 +308,22 @@ async function runAutoScheduleTick() {
   }
 }
 
+let firstTickTimer = null;
+
 function startAutoScheduleWorker() {
   if (workerTimer) return;
   workerTimer = setInterval(runAutoScheduleTick, 60 * 1000);
-  setTimeout(runAutoScheduleTick, 15 * 1000);
+  firstTickTimer = setTimeout(runAutoScheduleTick, 15 * 1000);
 }
 
 function stopAutoScheduleWorker() {
   if (workerTimer) {
     clearInterval(workerTimer);
     workerTimer = null;
+  }
+  if (firstTickTimer) {
+    clearTimeout(firstTickTimer);
+    firstTickTimer = null;
   }
 }
 

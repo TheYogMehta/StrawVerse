@@ -16,8 +16,8 @@
     "build:android": "npm run sync:android && cd capacitor/android && ./gradlew assembleRelease",
     "lint": "npm run lint --prefix gui",
     "lint:fix": "npm run lint --prefix gui -- --fix",
-    "test": "node --test backend/utils/*.test.js",
-    "test:watch": "node --test --watch backend/utils/*.test.js",
+    "test": "node --require ./backend/utils/testSetup.js --test backend/utils/*.test.js",
+    "test:watch": "node --require ./backend/utils/testSetup.js --test --watch backend/utils/*.test.js",
     "release": "bash release.sh"
   }
 }

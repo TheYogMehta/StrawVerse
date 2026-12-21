@@ -1,0 +1,22 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Electron 42 ships Node 24
+          node-version: 24
+          cache: npm
+          cache-dependency-path: electron/package-lock.json
+      # The backend's packages live in electron/; skip the Electron and ffmpeg downloads.
+      - run: npm ci --ignore-scripts
+        working-directory: electron
+      - run: npm test

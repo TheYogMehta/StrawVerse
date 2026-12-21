@@ -1,4 +1,4 @@
-// Run: NODE_PATH=electron/node_modules node --test backend/utils/routesSmoke.test.js
+// Run: npm test (or node --require ./backend/utils/testSetup.js --test backend/utils/routesSmoke.test.js)
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
@@ -11,6 +11,10 @@ test("backend routes load cleanly without syntax or module errors", (t) => {
   process.env.STRAWVERSE_DATA_DIR = tmpDir;
 
   t.after(() => {
+    // Loading the routes starts the sync WebSocket and the schedule worker;
+    // stop them so the test process can exit.
+    require("./wsClient").stopWsClient();
+    require("./autoSchedule").stopAutoScheduleWorker();
     if (prevDataDir === undefined) {
       delete process.env.STRAWVERSE_DATA_DIR;
     } else {
