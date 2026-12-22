@@ -482,9 +482,14 @@ async function autoTrackMangaBaka(type, mediaId, number) {
     const resolved = await resolveMangaBakaSeries(mediaId);
     if (!resolved?.seriesId) return false;
 
-    const currentRead = resolved.cached
-      ? parseInt(resolved.cached.read || 0, 10)
-      : 0;
+    if (!resolved.cached) {
+      logger.info(
+        `[MangaBaka Auto-Tracking] Skipping Manga ${mediaId} (Series ID: ${resolved.seriesId}) because it is not in your MangaBaka list`,
+      );
+      return false;
+    }
+
+    const currentRead = parseInt(resolved.cached.read || 0, 10);
     if (number <= currentRead) return false;
 
     const total =

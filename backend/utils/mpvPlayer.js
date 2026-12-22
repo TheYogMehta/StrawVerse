@@ -29,7 +29,11 @@ const {
   sortSourcesByPreferredQuality,
   detectIsSingleMovie,
 } = require("./constants");
-const { checkWatchPrompt, acceptWatchPrompt } = require("./watchPrompt");
+const {
+  checkWatchPrompt,
+  acceptWatchPrompt,
+  declineWatchPrompt,
+} = require("./watchPrompt");
 
 function formatTrackerNames(trackersToAdd = []) {
   return trackersToAdd
@@ -2476,6 +2480,26 @@ async function playInMpv(window, options) {
                   .catch((err) => {
                     logger.warn(
                       `[MPV] Quick-add watching failed: ${err.message}`,
+                    );
+                  });
+              } else if (!accepted && promptPayload) {
+                declineWatchPrompt(promptPayload)
+                  .then(() => {
+                    if (client && !client.destroyed) {
+                      client.write(
+                        JSON.stringify({
+                          command: [
+                            "show-text",
+                            "Won't ask again for this title",
+                            2000,
+                          ],
+                        }) + "\n",
+                      );
+                    }
+                  })
+                  .catch((err) => {
+                    logger.warn(
+                      `[MPV] Decline watch prompt failed: ${err.message}`,
                     );
                   });
               }

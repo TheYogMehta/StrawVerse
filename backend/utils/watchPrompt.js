@@ -1,4 +1,74 @@
 const { parseTags } = require("./constants");
+const { getKeyValue, setKeyValue } = require("./db");
+
+const DECLINED_PROMPTS_KEY = "declined_watch_prompts";
+
+function buildWatchPromptKeys({
+  type = "Anime",
+  id = null,
+  malid = null,
+  anilistId = null,
+  mangabakaId = null,
+} = {}) {
+  const keys = [];
+  const normType =
+    String(type || "").toLowerCase() === "manga" ? "manga" : "anime";
+  const cleanId = String(id || "").trim();
+  if (cleanId) keys.push(`${normType}:${cleanId}`);
+  if (malid && String(malid).trim()) keys.push(`mal:${String(malid).trim()}`);
+  if (anilistId && String(anilistId).trim()) {
+    keys.push(`anilist:${String(anilistId).trim()}`);
+  }
+  if (mangabakaId && String(mangabakaId).trim()) {
+    keys.push(`mangabaka:${String(mangabakaId).trim()}`);
+  }
+  return keys;
+}
+
+async function getDeclinedWatchPromptList() {
+  const raw = await getKeyValue("Settings", DECLINED_PROMPTS_KEY);
+  return Array.isArray(raw) ? raw.map((x) => String(x)) : [];
+}
+
+async function isWatchPromptDeclined(params = {}) {
+  const keys = buildWatchPromptKeys(params);
+  if (keys.length === 0) return false;
+  const list = await getDeclinedWatchPromptList();
+  if (list.length === 0) return false;
+  const set = new Set(list);
+  return keys.some((k) => set.has(k));
+}
+
+async function declineWatchPrompt(params = {}) {
+  const keys = buildWatchPromptKeys(params);
+  if (keys.length === 0) return { ok: true };
+  const list = await getDeclinedWatchPromptList();
+  const set = new Set(list);
+  let changed = false;
+  for (const k of keys) {
+    if (!set.has(k)) {
+      set.add(k);
+      changed = true;
+    }
+  }
+  if (changed) {
+    await setKeyValue("Settings", DECLINED_PROMPTS_KEY, Array.from(set));
+  }
+  return { ok: true };
+}
+
+async function clearWatchPromptDecline(params = {}) {
+  const keys = buildWatchPromptKeys(params);
+  if (keys.length === 0) return { ok: true };
+  const list = await getDeclinedWatchPromptList();
+  if (list.length === 0) return { ok: true };
+  const removeSet = new Set(keys);
+  const next = list.filter((k) => !removeSet.has(k));
+  if (next.length !== list.length) {
+    await setKeyValue("Settings", DECLINED_PROMPTS_KEY, next);
+  }
+  return { ok: true };
+}
 
 /**
  * Check whether the user should be prompted to add a title to their
@@ -67,6 +137,18 @@ async function checkWatchPrompt({
         }
       }
     } catch (_) {}
+  }
+
+  if (
+    await isWatchPromptDeclined({
+      type: normType,
+      id: cleanId,
+      malid: effMalId,
+      anilistId: effAnilistId,
+      mangabakaId: effMbId,
+    })
+  ) {
+    return { shouldPrompt: false, declined: true };
   }
 
   const trackersToAdd = [];
@@ -247,10 +329,20 @@ async function acceptWatchPrompt({
     });
   } catch (_) {}
 
+  await clearWatchPromptDecline({
+    type: normType,
+    id: cleanId,
+    malid: effMalId,
+    anilistId: effAnilistId,
+    mangabakaId: effMbId,
+  });
+
   return { ok: true, targetTag, tags: existingTags, trackerErrors };
 }
 
 module.exports = {
   checkWatchPrompt,
   acceptWatchPrompt,
+  declineWatchPrompt,
+  clearWatchPromptDecline,
 };

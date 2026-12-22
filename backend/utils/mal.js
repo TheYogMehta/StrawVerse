@@ -549,7 +549,14 @@ async function autoTrackMAL(type, mediaId, number) {
         [String(malid)],
       );
 
-      const currentProgress = malInfo ? parseInt(malInfo[progressCol] || 0) : 0;
+      if (!malInfo) {
+        logger.info(
+          `[MAL Auto-Tracking] Skipping ${type} ${mediaId} (MAL ID: ${malid}) because it is not in your MAL list`,
+        );
+        return false;
+      }
+
+      const currentProgress = parseInt(malInfo[progressCol] || 0);
       if (number <= currentProgress) {
         logger.info(
           `[MAL Auto-Tracking] Skipping update for ${type} ${mediaId} (MAL ID: ${malid}) because current MAL progress (${currentProgress}) is >= watched progress (${number})`,
@@ -615,7 +622,7 @@ async function autoTrackMAL(type, mediaId, number) {
 }
 
 // Remove From List (Delete List Entry)
-async function MalRemoveFromList(type = "anime", malid) {
+async function MalRemoveFromList(type = "anime", malid, options = {}) {
   try {
     if (!global.MalLoggedIn || !MalAcount?.access_token) {
       throw new Error("Not logged into MyAnimeList");

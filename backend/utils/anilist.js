@@ -504,6 +504,13 @@ async function autoTrackAniList(type, mediaId, number) {
     const resolved = await resolveAniListMedia(type, mediaId);
     if (!resolved?.anilistId) return false;
 
+    if (!resolved.cached && !resolved.media?.mediaListEntry) {
+      logger.info(
+        `[AniList Auto-Tracking] Skipping ${type} ${mediaId} (AniList ID: ${resolved.anilistId}) because it is not in your AniList`,
+      );
+      return false;
+    }
+
     const isManga = type === "Manga";
     const currentProg = resolved.cached
       ? parseInt(

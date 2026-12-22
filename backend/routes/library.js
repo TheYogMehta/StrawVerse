@@ -684,6 +684,19 @@ router.post("/api/local/tags/add", async (req, res) => {
       }
     } catch (_) {}
 
+    if (type === "Anime" || type === "Manga") {
+      const targetWatchTag = type === "Manga" ? "reading" : "watching";
+      const parsedTags = parseTags(tagValue);
+      if (parsedTags.some((t) => String(t).toLowerCase() === targetWatchTag)) {
+        const { clearWatchPromptDecline } = require("../utils/watchPrompt");
+        clearWatchPromptDecline({
+          type,
+          id,
+          malid: resolvedMalID,
+        }).catch(() => {});
+      }
+    }
+
     return res.json({
       error: false,
       message: "Successfully updated library item",
@@ -2176,6 +2189,16 @@ router.post("/api/library/quick-add-watching", async (req, res) => {
   } catch (err) {
     const status = err.message === "id is required" ? 400 : 500;
     res.status(status).json({ error: err.message });
+  }
+});
+
+router.post("/api/library/decline-watch-prompt", async (req, res) => {
+  try {
+    const { declineWatchPrompt } = require("../utils/watchPrompt");
+    const result = await declineWatchPrompt(req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 

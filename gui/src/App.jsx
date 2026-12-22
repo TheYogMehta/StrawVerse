@@ -1108,10 +1108,18 @@ export default function App() {
             <button
               type="button"
               onClick={() => {
+                const payload = watchPrompt;
                 if (watchPromptTimerRef.current) {
                   clearTimeout(watchPromptTimerRef.current);
                 }
                 setWatchPrompt(null);
+                if (payload) {
+                  fetch("/api/library/decline-watch-prompt", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload),
+                  }).catch(() => {});
+                }
               }}
               style={{
                 background: "rgba(255,255,255,0.08)",

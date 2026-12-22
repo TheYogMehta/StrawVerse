@@ -180,6 +180,11 @@ router.post("/api/anilist/update", async (req, res) => {
       status || "current",
       progress || 0,
     );
+    const { clearWatchPromptDecline } = require("../utils/watchPrompt");
+    clearWatchPromptDecline({
+      type: type || "Anime",
+      anilistId,
+    }).catch(() => {});
     res.json({ ok: true, data });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -284,6 +289,11 @@ router.post("/api/mangabaka/update", async (req, res) => {
       status || "reading",
       progress || 0,
     );
+    const { clearWatchPromptDecline } = require("../utils/watchPrompt");
+    clearWatchPromptDecline({
+      type: "Manga",
+      mangabakaId: seriesId,
+    }).catch(() => {});
     res.json({ ok: true, data });
   } catch (err) {
     res.status(500).json({ error: err.message });

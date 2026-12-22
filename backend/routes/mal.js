@@ -73,6 +73,14 @@ router.post("/api/mal/update", async (req, res) => {
       episodes,
     );
 
+    if (data?.icon === "success") {
+      const { clearWatchPromptDecline } = require("../utils/watchPrompt");
+      clearWatchPromptDecline({
+        type: isAnime ? "Anime" : "Manga",
+        malid,
+      }).catch(() => {});
+    }
+
     return res.json(data);
   } catch (err) {
     res.json({
