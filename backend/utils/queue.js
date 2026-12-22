@@ -1515,6 +1515,7 @@ async function downloadEpisodeByQuality(
         ? "0"
         : currentSettings.minDownloadSpeed || "300 KB/s",
       isSingleMovie,
+      subdub,
     );
     hostSkipByEpid.delete(epid);
 
@@ -1596,6 +1597,7 @@ async function downloadVideo(
   season = null,
   minDownloadSpeed = null,
   isSingleMovie = false,
+  subdub = null,
 ) {
   try {
     const qualStr = quality ? ` ( ${quality} )` : "";
@@ -1627,6 +1629,7 @@ async function downloadVideo(
       isM3U8: isM3U8,
       fileBase: fileBase,
       minDownloadSpeed: minDownloadSpeed,
+      subdub: subdub,
     });
   } catch (err) {
     if (err.message === "Queue Paused" || err.message === "Episode Cancelled") {
