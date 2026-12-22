@@ -81,6 +81,9 @@ contextBridge.exposeInMainWorld("sharedStateAPI", {
   restoreDefaultExtensionRepo: () =>
     ipcRenderer.invoke("restore-default-extension-repo"),
   checkWhatsNew: () => ipcRenderer.invoke("check-whats-new"),
+  // null when the default icon is used; setAppIcon(null) goes back to it
+  getAppIcon: () => ipcRenderer.invoke("get-app-icon"),
+  setAppIcon: (dataUrl) => ipcRenderer.invoke("set-app-icon", dataUrl),
   disableWhatsNew: () => ipcRenderer.invoke("disable-whats-new"),
   ensureCfBypass: (url, referer) =>
     ipcRenderer.invoke("ensure-cf-bypass", url, referer),

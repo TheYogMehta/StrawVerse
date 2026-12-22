@@ -65,7 +65,6 @@ const {
   shell,
   session,
   Tray,
-  nativeImage,
 } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const { exec } = require("child_process");
@@ -230,6 +229,10 @@ const { loadQueue, continuousExecution } = require(
   path.join(backendDir, "utils", "queue"),
 );
 const { StopDiscordRPC } = require(path.join(backendDir, "utils", "discord"));
+const { getUserDataPath } = require(
+  path.join(backendDir, "utils", "constants"),
+);
+const appIcon = require("./appIcon");
 const { terminateAll: terminateFfmpeg } = require(
   path.join(backendDir, "utils", "ffmpeg"),
 );
@@ -454,19 +457,7 @@ function goToBackground(win) {
   if (!win || win.isDestroyed() || quitting) return;
   inBackground = true;
   if (!tray) {
-    const icon = nativeImage.createFromPath(
-      path.join(
-        __dirname,
-        process.platform === "win32"
-          ? "./assets/luffy.ico"
-          : "./assets/luffy.png",
-      ),
-    );
-    tray = new Tray(
-      process.platform === "win32"
-        ? icon
-        : icon.resize({ height: process.platform === "darwin" ? 16 : 22 }),
-    );
+    tray = new Tray(appIcon.trayImage());
     tray.setToolTip("StrawVerse (running in the background)");
     tray.setContextMenu(
       Menu.buildFromTemplate([
@@ -483,6 +474,7 @@ function goToBackground(win) {
     new Notification({
       title: "StrawVerse is still running",
       body: "Downloads continue in the background. Open it again from the tray icon.",
+      icon: appIcon.pngPath(),
     }).show();
   }
 }
@@ -497,12 +489,7 @@ const createWindow = () => {
       webSecurity: false,
       preload: preloadPath,
     },
-    icon: path.join(
-      __dirname,
-      process.platform === "win32"
-        ? "./assets/luffy.ico"
-        : "./assets/luffy.png",
-    ),
+    icon: appIcon.iconPath(),
     minWidth: 1000,
     minHeight: 750,
   });
@@ -968,6 +955,7 @@ global.updatePowerSaveBlocker = () => {
 };
 
 app.whenReady().then(async () => {
+  appIcon.init(getUserDataPath());
   const PORT = 9545;
   global.PORT = PORT;
   await new Promise((resolve) => {
@@ -1207,6 +1195,20 @@ ipcMain.handle("download-update", async () => {
   }
 });
 
+ipcMain.handle("get-app-icon", () => appIcon.customDataUrl());
+
+ipcMain.handle("set-app-icon", (event, dataUrl) => {
+  try {
+    if (dataUrl) appIcon.saveCustom(dataUrl);
+    else appIcon.removeCustom();
+    appIcon.applyEverywhere({ win: global.win, tray });
+    return { ok: true };
+  } catch (err) {
+    logger.error(`Failed to set the app icon: ${err.message}`);
+    return { ok: false, error: err.message };
+  }
+});
+
 ipcMain.handle("install-update", () => {
   quitting = true; // the updater closes the windows before it quits
   autoUpdater.quitAndInstall();
@@ -1346,7 +1348,7 @@ function registerLinuxProtocol() {
       ".local/share/icons/hicolor/256x256/apps",
     );
     const localIconPath = path.join(localIconDir, "strawverse.png");
-    const sourceIconPath = path.join(__dirname, "assets", "luffy.png");
+    const sourceIconPath = appIcon.pngPath();
 
     let useIconName = "strawverse";
     if (fs.existsSync(sourceIconPath)) {
