@@ -754,3 +754,17 @@ test("joins and leaves are told in the chat and in mpv", async () => {
     ["Cid joined", "Cid left"],
   );
 });
+
+test("an episode whose player never opened is opened again when the host shares it", async () => {
+  const s = await joined();
+  const room = s.room();
+  const ann = room.addPerson("h", "Ann", true);
+  s.session.localLoad(media); // our player was asked to open it, then failed
+  await room.receive(ann, { type: "load", media });
+  assert.equal(s.calls.loads.length, 1, "asked to open it again");
+
+  s.session.localFileLoaded(); // this time it opened
+  await room.receive(ann, { type: "load", media: { ...media, ep: "other" } });
+  await room.receive(ann, { type: "load", media });
+  assert.equal(s.calls.loads.length, 2, "already open: not opened twice");
+});

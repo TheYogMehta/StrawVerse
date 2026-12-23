@@ -161,7 +161,9 @@ export function createSession({
     if (msg.type === "load") {
       if (mediaKey(msg.media) === mediaKey(hostMedia)) return;
       hostMedia = msg.media;
-      if (mediaKey(msg.media) !== mediaKey(localMedia)) onLoadMedia(msg.media);
+      // Only skip it when our player really has it open (a failed start doesn't count).
+      if (!fileLoaded || mediaKey(msg.media) !== mediaKey(localMedia))
+        onLoadMedia(msg.media);
       return;
     }
     if (
