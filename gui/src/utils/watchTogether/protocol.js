@@ -49,11 +49,18 @@ function cleanMedia(m) {
   };
 }
 
+export const MIN_SPEED = 0.25;
+export const MAX_SPEED = 4;
+const validSpeed = (v) =>
+  typeof v === "number" && v >= MIN_SPEED && v <= MAX_SPEED;
+
 function clean(msg) {
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return null;
   if (msg.type === "tick") {
     if (!validTime(msg.t) || typeof msg.playing !== "boolean") return null;
-    return { type: "tick", t: msg.t, playing: msg.playing };
+    const tick = { type: "tick", t: msg.t, playing: msg.playing };
+    if (validSpeed(msg.speed)) tick.speed = msg.speed;
+    return tick;
   }
   if (msg.type === "chat") {
     const text = cleanText(msg.text, MAX_CHAT);

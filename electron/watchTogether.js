@@ -26,6 +26,13 @@ function mpvCommandsFor(action) {
       )
         return [];
       return [["seek", action.t, "absolute"]];
+    case "speed":
+      if (
+        typeof action.value !== "number" ||
+        !(action.value >= 0.25 && action.value <= 4)
+      )
+        return [];
+      return [["set_property", "speed", action.value]];
     case "osd": {
       if (typeof action.text !== "string") return [];
       const text = action.text.replace(/\$\{/g, "$ {").slice(0, OSD_MAX);

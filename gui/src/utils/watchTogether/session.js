@@ -48,6 +48,7 @@ export function createSession({
   let hostMedia = null; // what the host last shared
   let progress = null; // {t, paused, at} from our player
   let lastSeekAt = 0;
+  let speed = 1; // our player's playback speed
   let seekLead = 0; // how far ahead to seek on a slow stream
   let fileLoaded = false; // our player has the episode from localLoad open
   let roomId = "";
@@ -98,12 +99,20 @@ export function createSession({
       .catch(() => {});
   }
 
+  function ourTime() {
+    if (!progress) return 0;
+    return (
+      progress.t +
+      (progress.paused ? 0 : (Math.max(0, now() - progress.at) / 1000) * speed)
+    );
+  }
+
   function hostTick() {
     if (!amHost() || !progress) return;
     const t =
       progress.t +
-      (progress.paused ? 0 : Math.max(0, now() - progress.at) / 1000);
-    publish({ type: "tick", t, playing: !progress.paused });
+      (progress.paused ? 0 : (Math.max(0, now() - progress.at) / 1000) * speed);
+    publish({ type: "tick", t, playing: !progress.paused, speed });
   }
 
   function onHostChange() {
@@ -171,9 +180,15 @@ export function createSession({
       localMedia &&
       mediaKey(localMedia) === mediaKey(hostMedia)
     ) {
+      if (msg.speed !== undefined && msg.speed !== speed) {
+        mpv({ op: "speed", value: msg.speed });
+        // Re-anchor at the speed change, then move at the new speed.
+        if (progress) progress = { ...progress, t: ourTime(), at: now() };
+        speed = msg.speed;
+      }
       const plan = planSync({
         host: msg,
-        local: progress,
+        local: progress && { ...progress, speed },
         now: now(),
         lastSeekAt,
         lead: seekLead,
@@ -417,6 +432,13 @@ export function createSession({
     // mpv opened the file; until then its reports are about the previous episode.
     localFileLoaded() {
       fileLoaded = true;
+    },
+    // mpv's playback speed (reported at start and on every change).
+    localSpeed(value) {
+      if (typeof value !== "number" || !(value > 0) || value === speed) return;
+      if (progress) progress = { ...progress, t: ourTime(), at: now() };
+      speed = value;
+      hostTick(); // a host's change goes out at once
     },
     localProgress({ currentTime, paused }) {
       if (!fileLoaded) return;

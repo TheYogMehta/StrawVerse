@@ -98,3 +98,11 @@ test("only the app itself may use the microphone, and never the camera", () => {
   assert.equal(mediaAllowed("not a url", ["audio"], 9545), false);
   assert.equal(mediaAllowed(undefined, ["audio"], 9545), false);
 });
+
+test("mpvCommandsFor sets a sane playback speed only", () => {
+  assert.deepEqual(mpvCommandsFor({ op: "speed", value: 2 }), [
+    ["set_property", "speed", 2],
+  ]);
+  for (const value of [0, 0.1, 5, NaN, Infinity, "2", undefined])
+    assert.deepEqual(mpvCommandsFor({ op: "speed", value }), [], String(value));
+});

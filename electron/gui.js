@@ -1318,13 +1318,18 @@ ipcMain.handle("watch-together-has-provider", (event, type, provider) =>
 
 ipcMain.on("watch-together-in-room", (event, inRoom) => {
   watchTogetherInRoom = inRoom === true;
+  if (!watchTogetherInRoom) global.watchTogetherSpeed = null;
 });
 
 // Not logged: these carry chat text and playback times.
 ipcMain.handle("watch-together-mpv", (event, action) => {
   const client = global.activeMpvClient;
   if (!client || client.destroyed) return { success: false };
-  for (const command of mpvCommandsFor(action)) {
+  const commands = mpvCommandsFor(action);
+  // The host's speed isn't saved as this person's own default speed.
+  if (commands.length && action.op === "speed")
+    global.watchTogetherSpeed = action.value;
+  for (const command of commands) {
     client.write(JSON.stringify({ command }) + "\n");
   }
   return { success: true };

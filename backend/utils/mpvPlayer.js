@@ -2812,7 +2812,8 @@ async function playInMpv(window, options) {
               value: msg.data,
             });
             try {
-              setKeyValue("Settings", "playerSpeed", msg.data);
+              if (msg.data !== global.watchTogetherSpeed)
+                setKeyValue("Settings", "playerSpeed", msg.data);
             } catch (_) {}
           } else if (msg.name === "sub-visibility" && msg.data !== undefined) {
             const isVisible =

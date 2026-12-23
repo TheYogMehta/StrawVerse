@@ -148,3 +148,14 @@ function roundTripLoad(change) {
   );
   return decodeMessage(bytes);
 }
+
+test("tick speed: kept when sane, dropped otherwise", () => {
+  const tick = { type: "tick", t: 5, playing: true };
+  assert.deepEqual(roundTrip({ ...tick, speed: 2 }), { ...tick, speed: 2 });
+  assert.deepEqual(roundTrip({ ...tick, speed: 0.25 }), {
+    ...tick,
+    speed: 0.25,
+  });
+  for (const speed of [0, 0.1, 5, 100, -1, "2", null])
+    assert.deepEqual(roundTrip({ ...tick, speed }), tick, String(speed));
+});

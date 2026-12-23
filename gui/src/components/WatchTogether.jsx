@@ -32,6 +32,7 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
   const lastLoad = useRef(null);
   const lastProgress = useRef(null);
   const fileLoaded = useRef(false);
+  const lastSpeed = useRef(null);
   const onLoadRef = useRef(onLoadMedia);
   const onOpenRef = useRef(onOpen);
   const [st, setSt] = useState(IDLE);
@@ -78,6 +79,11 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
       };
       sessionRef.current?.localProgress(lastProgress.current);
     });
+    const offSetting = api().on("mpv-setting-changed", (s) => {
+      if (s?.name !== "speed" || typeof s.value !== "number") return;
+      lastSpeed.current = s.value;
+      sessionRef.current?.localSpeed(s.value);
+    });
     const offClosed = api().on("mpv-closed", () => {
       lastLoad.current = null;
       lastProgress.current = null;
@@ -88,6 +94,7 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
       window.removeEventListener("watch-together-local-load", onLoad);
       offLoaded();
       offProgress();
+      offSetting();
       offClosed();
     };
   }, []);
@@ -158,6 +165,7 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
     if (lastLoad.current) session.localLoad(lastLoad.current);
     if (fileLoaded.current) session.localFileLoaded();
     if (lastProgress.current) session.localProgress(lastProgress.current);
+    if (lastSpeed.current) session.localSpeed(lastSpeed.current);
     sessionRef.current = session;
     return session;
   }

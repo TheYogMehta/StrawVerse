@@ -269,6 +269,7 @@ test("host: shares the episode and ticks while playing", async () => {
     type: "tick",
     t: 31.2,
     playing: false,
+    speed: 1,
   });
   // a newcomer gets the episode again
   room.addPerson("p2", "Bob");
@@ -767,4 +768,72 @@ test("an episode whose player never opened is opened again when the host shares 
   await room.receive(ann, { type: "load", media: { ...media, ep: "other" } });
   await room.receive(ann, { type: "load", media });
   assert.equal(s.calls.loads.length, 2, "already open: not opened twice");
+});
+
+// ---- playback speed ----
+
+async function hosting() {
+  const s = await joined();
+  const room = s.room();
+  room.localParticipant.attributes = { host: "true" };
+  room.emit(
+    "participantAttributesChanged",
+    room.localParticipant.attributes,
+    room.localParticipant,
+  );
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  return s;
+}
+
+test("speed: the host sends its speed, at once when it changes", async () => {
+  const s = await hosting();
+  s.session.localProgress({ currentTime: 30, paused: false });
+  s.session.localSpeed(2);
+  await s.idle();
+  const now = await s.room().lastSent();
+  assert.equal(now.type, "tick");
+  assert.equal(now.speed, 2);
+  s.tick(1000);
+  await s.idle();
+  const later = await s.room().lastSent();
+  assert.equal(later.speed, 2);
+  assert.ok(Math.abs(later.t - 32) < 0.01, `2 s of video in 1 s: ${later.t}`);
+});
+
+test("speed: a guest follows the host's speed and syncs with it", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  s.session.localProgress({ currentTime: 100, paused: false });
+  await room.receive(host, { type: "tick", t: 100, playing: true, speed: 2 });
+  assert.deepEqual(s.calls.mpv, [{ op: "speed", value: 2 }]);
+  // our own report of the new speed doesn't send anything back
+  s.session.localSpeed(2);
+  // 1.5 s later at 2x we're at 103 like the host: no seek
+  s.tick(1500);
+  s.session.localProgress({ currentTime: 103, paused: false });
+  await room.receive(host, { type: "tick", t: 103, playing: true, speed: 2 });
+  assert.deepEqual(s.calls.mpv, [{ op: "speed", value: 2 }]);
+  // the guest changes speed in mpv: put back to the host's
+  s.session.localSpeed(1);
+  await room.receive(host, { type: "tick", t: 103, playing: true, speed: 2 });
+  assert.deepEqual(s.calls.mpv.at(-1), { op: "speed", value: 2 });
+  assert.deepEqual(s.room().sentRaw, [], "guests send no ticks");
+});
+
+test("speed: ticks without a speed (older hosts) leave it alone", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  s.session.localSpeed(1.5);
+  s.session.localProgress({ currentTime: 100, paused: false });
+  await room.receive(host, { type: "tick", t: 100, playing: true });
+  assert.deepEqual(s.calls.mpv, []);
 });
