@@ -318,5 +318,5 @@ fi
 echo "  7881/tcp             voice fallback over TCP"
 echo "  50000-60000/udp      voice"
 echo
-echo "Paste this into StrawVerse > Settings > Watch Together server:"
+echo "Paste this into the Server box of StrawVerse's Watch Together panel:"
 echo "  $APP_ADDRESS"

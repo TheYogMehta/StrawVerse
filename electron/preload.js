@@ -16,6 +16,7 @@ const ALLOWED_IPC_CHANNELS = new Set([
   "update-available",
   "update-downloaded",
   "mpv-started",
+  "mpv-file-loaded",
   "mpv-loading",
   "mpv-closed",
   "mpv-error",
@@ -34,6 +35,7 @@ const ALLOWED_IPC_CHANNELS = new Set([
   "open-settings-tab",
   "anime-id-updated",
   "reader-zoom",
+  "watch-together-link",
 ]);
 
 contextBridge.exposeInMainWorld("sharedStateAPI", {
@@ -103,6 +105,14 @@ contextBridge.exposeInMainWorld("sharedStateAPI", {
   playInMpv: (options) => ipcRenderer.invoke("play-in-mpv", options),
   controlMpv: (command, args) =>
     ipcRenderer.invoke("control-mpv", command, args),
+  watchTogether: {
+    takeLink: () => ipcRenderer.invoke("watch-together-take-link"),
+    setInRoom: (inRoom) =>
+      ipcRenderer.send("watch-together-in-room", inRoom === true),
+    mpv: (action) => ipcRenderer.invoke("watch-together-mpv", action),
+    hasProvider: (type, provider) =>
+      ipcRenderer.invoke("watch-together-has-provider", type, provider),
+  },
 });
 
 contextBridge.exposeInMainWorld("electron", true);

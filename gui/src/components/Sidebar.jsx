@@ -12,6 +12,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Menu,
+  Users,
 } from "lucide-react";
 
 const MOBILE_MENU_IDS = new Set(["marketplace", "logs", "settings"]);
@@ -44,6 +45,7 @@ export default function Sidebar({
     { id: "downloads", label: "Downloads", icon: Download },
     { id: "schedule", label: "Schedule", icon: CalendarClock },
     { id: "marketplace", label: "Extensions", icon: ShoppingBag },
+    { id: "watch-together", label: "Watch Together", icon: Users },
     { id: "logs", label: "Logs", icon: Terminal },
     { id: "settings", label: "Settings", icon: Settings },
   ];
@@ -51,6 +53,9 @@ export default function Sidebar({
   const filteredMenuItems = menuItems.filter((item) => {
     if (item.id === "logs") {
       return developerMode;
+    }
+    if (item.id === "watch-together") {
+      return Boolean(window.sharedStateAPI?.watchTogether);
     }
     return true;
   });

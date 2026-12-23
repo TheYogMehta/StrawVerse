@@ -1,0 +1,48 @@
+// Main-process helpers for Watch Together (kept free of Electron so they can be tested).
+
+// A watch-together link holds the room key, room id and server: none of it may reach a log.
+function redactProtocolUrl(text) {
+  return String(text).replace(
+    /strawverse:\/\/watch-together\/[^\s"']*/gi,
+    "strawverse://watch-together/<hidden>",
+  );
+}
+
+const OSD_MAX = 300;
+
+// Only these actions reach mpv from a room; anything else is dropped.
+function mpvCommandsFor(action) {
+  if (!action || typeof action !== "object") return [];
+  switch (action.op) {
+    case "pause":
+      return [["set_property", "pause", true]];
+    case "play":
+      return [["set_property", "pause", false]];
+    case "seek":
+      if (
+        typeof action.t !== "number" ||
+        !Number.isFinite(action.t) ||
+        action.t < 0
+      )
+        return [];
+      return [["seek", action.t, "absolute"]];
+    case "osd": {
+      if (typeof action.text !== "string") return [];
+      const text = action.text.replace(/\$\{/g, "$ {").slice(0, OSD_MAX);
+      return [["show-text", text, 4000]];
+    }
+    default:
+      return [];
+  }
+}
+
+// Same name matching as providerFetch, which would otherwise fall back to another extension.
+function hasProvider(pMap, name) {
+  const own = (k) =>
+    Boolean(pMap) && Object.prototype.hasOwnProperty.call(pMap, k);
+  const n = String(name || "").trim();
+  if (!n) return false;
+  return own(n) || own(`@${n}`) || (n.startsWith("@") && own(n.slice(1)));
+}
+
+module.exports = { redactProtocolUrl, mpvCommandsFor, hasProvider };
