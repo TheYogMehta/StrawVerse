@@ -4,7 +4,7 @@
 export const MAX_CHAT = 500;
 const MAX_BYTES = 8192;
 const MAX_T = 1e6;
-const HOST_ONLY = new Set(["load", "tick"]);
+const HOST_ONLY = new Set(["load", "tick", "stop"]);
 
 const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
 const cleanText = (v, max) =>
@@ -62,6 +62,7 @@ function clean(msg) {
     if (validSpeed(msg.speed)) tick.speed = msg.speed;
     return tick;
   }
+  if (msg.type === "stop") return { type: "stop" };
   if (msg.type === "chat") {
     const text = cleanText(msg.text, MAX_CHAT);
     return text ? { type: "chat", text } : null;

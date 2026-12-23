@@ -51,6 +51,7 @@ export function createSession({
   let lastSeekAt = 0;
   let speed = 1; // our player's playback speed
   let lastTickAt = 0; // when the host's last tick came in
+  let hostSpeed = null; // from the host's ticks; null for older hosts
   let seekLead = 0; // how far ahead to seek on a slow stream
   let fileLoaded = false; // our player has the episode from localLoad open
   let roomId = "";
@@ -188,6 +189,14 @@ export function createSession({
       return;
     }
     if (amHost()) return;
+    if (msg.type === "stop") {
+      hostMedia = null; // so the same episode can be shared again
+      if (localMedia) {
+        mpv({ op: "quit" });
+        addMessage("", "The host closed the player", true);
+      }
+      return;
+    }
     if (msg.type === "load") {
       if (mediaKey(msg.media) === mediaKey(hostMedia)) return;
       hostMedia = msg.media;
@@ -202,6 +211,7 @@ export function createSession({
       localMedia &&
       mediaKey(localMedia) === mediaKey(hostMedia)
     ) {
+      if (msg.speed !== undefined) hostSpeed = msg.speed;
       if (msg.speed !== undefined && msg.speed !== speed) {
         mpv({ op: "speed", value: msg.speed });
         // Re-anchor at the speed change, then move at the new speed.
@@ -347,6 +357,7 @@ export function createSession({
     lastSeq = new Map();
     seekLead = 0;
     lastTickAt = 0;
+    hostSpeed = null;
     messages = [];
     keyWarned = false;
     try {
@@ -465,6 +476,17 @@ export function createSession({
       if (progress) progress = { ...progress, t: ourTime(), at: now() };
       speed = value;
       hostTick(); // a host's change goes out at once
+      // Guests watching along are locked to the host's speed.
+      if (
+        !amHost() &&
+        hostSpeed !== null &&
+        value !== hostSpeed &&
+        localMedia &&
+        mediaKey(localMedia) === mediaKey(hostMedia)
+      ) {
+        mpv({ op: "speed", value: hostSpeed });
+        mpv({ op: "osd", text: `Speed follows the host (${hostSpeed}x)` });
+      }
     },
     localProgress({ currentTime, paused }) {
       if (!fileLoaded) return;
@@ -498,15 +520,9 @@ export function createSession({
     },
     // Resolves when every message so far has been sent and handled.
     whenIdle: () => Promise.all([inQueue, outQueue, micQueue]),
-    localPlayerClosed() {
-      // A host's last word: everyone pauses where it stopped.
-      if (amHost() && progress && localMedia)
-        publish({
-          type: "tick",
-          t: ourTime(),
-          playing: false,
-          speed,
-        });
+    // switching: mpv closed only to open the next or previous episode.
+    localPlayerClosed({ switching = false } = {}) {
+      if (amHost() && localMedia && !switching) publish({ type: "stop" });
       localMedia = null;
       progress = null;
       if (pushToTalk) setMic(false); // T can't be released in a closed player

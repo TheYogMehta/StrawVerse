@@ -84,11 +84,13 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
       lastSpeed.current = s.value;
       sessionRef.current?.localSpeed(s.value);
     });
-    const offClosed = api().on("mpv-closed", () => {
+    const offClosed = api().on("mpv-closed", (d) => {
       lastLoad.current = null;
       lastProgress.current = null;
       fileLoaded.current = false;
-      sessionRef.current?.localPlayerClosed();
+      sessionRef.current?.localPlayerClosed({
+        switching: d?.action === "next" || d?.action === "prev",
+      });
     });
     return () => {
       window.removeEventListener("watch-together-local-load", onLoad);

@@ -46,7 +46,7 @@ test("mpvCommandsFor refuses anything else", () => {
   for (const op of [
     null,
     {},
-    { op: "quit" },
+    { op: "run" },
     { op: "seek", t: -1 },
     { op: "seek", t: "5" },
     { op: "osd", text: 5 },
@@ -105,4 +105,8 @@ test("mpvCommandsFor sets a sane playback speed only", () => {
   ]);
   for (const value of [0, 0.1, 5, NaN, Infinity, "2", undefined])
     assert.deepEqual(mpvCommandsFor({ op: "speed", value }), [], String(value));
+});
+
+test("mpvCommandsFor can close the player", () => {
+  assert.deepEqual(mpvCommandsFor({ op: "quit" }), [["quit"]]);
 });

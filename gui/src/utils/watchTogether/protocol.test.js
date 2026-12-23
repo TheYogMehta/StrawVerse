@@ -159,3 +159,16 @@ test("tick speed: kept when sane, dropped otherwise", () => {
   for (const speed of [0, 0.1, 5, 100, -1, "2", null])
     assert.deepEqual(roundTrip({ ...tick, speed }), tick, String(speed));
 });
+
+test("stop survives a round trip and is host-only", () => {
+  assert.deepEqual(roundTrip({ type: "stop", extra: 1 }), { type: "stop" });
+  const stop = { type: "stop" };
+  assert.equal(
+    acceptMessage(stop, { senderIsHost: true, encrypted: true }),
+    true,
+  );
+  assert.equal(
+    acceptMessage(stop, { senderIsHost: false, encrypted: true }),
+    false,
+  );
+});

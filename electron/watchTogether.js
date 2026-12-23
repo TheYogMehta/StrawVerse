@@ -26,6 +26,8 @@ function mpvCommandsFor(action) {
       )
         return [];
       return [["seek", action.t, "absolute"]];
+    case "quit":
+      return [["quit"]];
     case "speed":
       if (
         typeof action.value !== "number" ||

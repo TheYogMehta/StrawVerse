@@ -840,17 +840,71 @@ test("speed: ticks without a speed (older hosts) leave it alone", async () => {
 
 // ---- the host's player closes ----
 
-test("host: closing the player tells guests to pause", async () => {
+test("host: closing the player stops everyone's player", async () => {
   const s = await hosting();
   s.session.localProgress({ currentTime: 50, paused: false });
   s.session.localPlayerClosed();
   await s.idle();
-  assert.deepEqual(await s.room().lastSent(), {
-    type: "tick",
-    t: 50,
-    playing: false,
-    speed: 1,
-  });
+  assert.deepEqual(await s.room().lastSent(), { type: "stop" });
+});
+
+test("host: moving to the next episode doesn't stop anyone", async () => {
+  const s = await hosting();
+  s.session.localProgress({ currentTime: 50, paused: false });
+  await s.idle();
+  const before = s.room().sentRaw.length;
+  s.session.localPlayerClosed({ switching: true });
+  await s.idle();
+  assert.equal(s.room().sentRaw.length, before);
+});
+
+test("guest: the host's stop closes our player, and the episode can be shared again", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  await room.receive(host, { type: "stop" });
+  assert.deepEqual(s.calls.mpv, [{ op: "quit" }]);
+  assert.ok(
+    s.session
+      .state()
+      .messages.some((m) => m.system && /closed the player/.test(m.text)),
+  );
+  s.session.localPlayerClosed();
+  await room.receive(host, { type: "load", media });
+  assert.equal(s.calls.loads.length, 2, "same episode opens again");
+});
+
+test("guest: only the host can stop players", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  const bob = room.addPerson("p3", "Bob");
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  await room.receive(bob, { type: "stop" });
+  assert.deepEqual(s.calls.mpv, []);
+});
+
+test("speed: a guest can't change it away from the host's", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  s.session.localProgress({ currentTime: 100, paused: false });
+  await room.receive(host, { type: "tick", t: 100, playing: true, speed: 2 });
+  s.session.localSpeed(2); // mpv reports what we set
+  s.calls.mpv.length = 0;
+  s.session.localSpeed(1.25); // the guest presses < in mpv
+  assert.deepEqual(s.calls.mpv, [
+    { op: "speed", value: 2 },
+    { op: "osd", text: "Speed follows the host (2x)" },
+  ]);
 });
 
 test("guest: pauses when the host goes quiet while playing", async () => {
