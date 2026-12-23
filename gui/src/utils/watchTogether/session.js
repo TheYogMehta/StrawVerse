@@ -1,5 +1,5 @@
-// One Watch Together room: connects to LiveKit with end-to-end encryption, keeps the
-// players in step and carries the chat. livekit-client is passed in (as `lk`) so this
+// One Watch Together room: connects to LiveKit, keeps the players in step and carries
+// the chat. Every message is sealed with the link key (crypto.js) before it leaves. livekit-client is passed in (as `lk`) so this
 // can be tested without it.
 import {
   buildInviteLink,
@@ -9,6 +9,7 @@ import {
 } from "./link.js";
 import { acceptMessage, decodeMessage, encodeMessage } from "./protocol.js";
 import { planSync } from "./sync.js";
+import { deriveDataKey, open, seal } from "./crypto.js";
 
 const MAX_MESSAGES = 200;
 const mediaKey = (m) => (m ? `${m.id}|${m.ep}|${m.subdub}` : "");
@@ -38,6 +39,9 @@ export function createSession({
   let progress = null; // {t, paused, at} from our player
   let lastSeekAt = 0;
   let wasHost = false;
+  let dataKey = null;
+  let inQueue = Promise.resolve(); // messages are handled in the order they came
+  let outQueue = Promise.resolve();
 
   const amHost = () => Boolean(room) && isHost(room.localParticipant);
   const changed = () => onChange?.();
@@ -49,10 +53,27 @@ export function createSession({
     changed();
   }
 
+  function warnKey() {
+    if (keyWarned) return;
+    keyWarned = true;
+    addMessage(
+      "",
+      "Some messages can't be read: this link's key is wrong or someone uses an old link.",
+      true,
+    );
+  }
+
   function publish(msg) {
     if (!room || status !== "connected") return;
-    room.localParticipant
-      .publishData(encodeMessage(msg), { reliable: true })
+    const r = room;
+    const key = dataKey;
+    const bytes = encodeMessage(msg);
+    outQueue = outQueue
+      .then(async () => {
+        const sealed = await seal(key, bytes, r.localParticipant.identity);
+        if (room === r)
+          await r.localParticipant.publishData(sealed, { reliable: true });
+      })
       .catch(() => {});
   }
 
@@ -72,14 +93,39 @@ export function createSession({
     changed();
   }
 
-  function onData(payload, participant, _kind, _topic, encryptionType) {
-    const msg = decodeMessage(payload);
-    const encrypted =
-      encryptionType !== undefined &&
-      encryptionType !== lk.Encryption_Type.NONE;
+  // Data can arrive just before the server has told us who sent it.
+  async function findSender(r, identity) {
+    for (let i = 0; i < 30 && identity && room === r; i++) {
+      const p = r.remoteParticipants.get(identity);
+      if (p) return p;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    return null;
+  }
+
+  function onData(payload, participant, _kind, _topic, _enc, identity) {
+    if (!room || (!participant && !identity)) return;
+    const r = room;
+    const key = dataKey;
+    inQueue = inQueue
+      .then(async () => {
+        const from = participant || (await findSender(r, identity));
+        if (!from || room !== r) return;
+        const plain = await open(key, payload, from.identity);
+        if (room !== r) return;
+        if (!plain) return warnKey();
+        handle(decodeMessage(plain), from);
+      })
+      .catch(() => {});
+    return inQueue;
+  }
+
+  function handle(msg, participant) {
     if (
-      !participant ||
-      !acceptMessage(msg, { senderIsHost: isHost(participant), encrypted })
+      !acceptMessage(msg, {
+        senderIsHost: isHost(participant),
+        encrypted: true,
+      })
     )
       return;
     const name = participant.name || "Guest";
@@ -143,9 +189,9 @@ export function createSession({
     const keyProvider = new lk.ExternalE2EEKeyProvider();
     // A string key is stretched with PBKDF2, which every LiveKit SDK supports.
     await keyProvider.setKey(key);
-    const r = new lk.Room({
-      encryption: { keyProvider, worker: lk.makeWorker() },
-    });
+    // `e2ee` (not `encryption`): LiveKit encrypts media only, data is sealed by us.
+    const r = new lk.Room({ e2ee: { keyProvider, worker: lk.makeWorker() } });
+    const nextKey = await deriveDataKey(key);
     r.on(lk.RoomEvent.DataReceived, onData)
       .on(lk.RoomEvent.ParticipantConnected, () => {
         if (amHost() && localMedia)
@@ -154,21 +200,22 @@ export function createSession({
       })
       .on(lk.RoomEvent.ParticipantDisconnected, changed)
       .on(lk.RoomEvent.ParticipantAttributesChanged, onHostChange)
-      .on(lk.RoomEvent.EncryptionError, () => {
-        if (keyWarned) return;
-        keyWarned = true;
-        addMessage(
-          "",
-          "Some messages can't be read: this link's key is wrong or someone uses an old link.",
-          true,
-        );
-      })
+      .on(lk.RoomEvent.EncryptionError, warnKey)
       .on(lk.RoomEvent.Disconnected, (reason) => {
         if (room === r) stop(reason);
       });
-    await r.setE2EEEnabled(true);
-    await r.connect(joined.livekitUrl, joined.token);
+    // Set before connecting: people and messages already arrive while it connects.
     room = r;
+    dataKey = nextKey;
+    messages = [];
+    keyWarned = false;
+    try {
+      await r.setE2EEEnabled(true);
+      await r.connect(joined.livekitUrl, joined.token);
+    } catch (err) {
+      if (room === r) room = null;
+      throw err;
+    }
     entry = {
       roomId,
       secret: joined.secret,
@@ -177,8 +224,6 @@ export function createSession({
     };
     status = "connected";
     notice = "";
-    messages = [];
-    keyWarned = false;
     timer = setInterval(hostTick, 1000);
     setInRoom?.(true);
     onHostChange();
@@ -269,6 +314,8 @@ export function createSession({
       progress = { t: currentTime, paused, at: now() };
       if (pausedChanged) hostTick();
     },
+    // Resolves when every message so far has been sent and handled.
+    whenIdle: () => Promise.all([inQueue, outQueue]),
     localPlayerClosed() {
       localMedia = null;
       progress = null;

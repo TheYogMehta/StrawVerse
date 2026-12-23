@@ -41,7 +41,7 @@ It asks for an address. You can also pass it directly:
 sudo ./setup.sh --domain watch.example.com
 ```
 
-At the end, `setup.sh` prints the address to paste into **StrawVerse > Settings > Watch Together server**.
+At the end, `setup.sh` prints the address to paste into the **Server** box of the Watch Together panel in StrawVerse (sidebar, people icon).
 
 - **Run as root:** it installs systemd services that start with the machine. They run as the user who ran `sudo`, or as a new `strawverse` system user when you're logged in as root; nothing runs as root. That user must be able to open this folder, so don't keep it inside `/root` (use `/opt/...` or a home folder).
 - **Without root:** it writes `start.sh`, which runs the server until you press Ctrl+C.

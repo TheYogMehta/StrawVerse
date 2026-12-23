@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { createSession } from "./session.js";
 import { encodeMessage, decodeMessage } from "./protocol.js";
 import { makeRoomKey } from "./link.js";
+import { deriveDataKey, seal, open } from "./crypto.js";
 
 const ROOM = "AbCdEfGhIjKlMnOpQrStUv";
-const GCM = 1;
 const media = {
   id: "show-1",
   ep: "show-1|3",
@@ -27,13 +27,13 @@ function fakeLivekit() {
     constructor(options) {
       this.options = options;
       this.handlers = {};
-      this.sent = [];
+      this.sentRaw = [];
       this.remoteParticipants = new Map();
       this.localParticipant = {
         identity: "me",
         name: "Me",
         attributes: {},
-        publishData: async (bytes) => this.sent.push(decodeMessage(bytes)),
+        publishData: async (bytes) => this.sentRaw.push(bytes),
       };
       rooms.push(this);
     }
@@ -42,7 +42,7 @@ function fakeLivekit() {
       return this;
     }
     emit(event, ...args) {
-      for (const fn of this.handlers[event] || []) fn(...args);
+      return Promise.all((this.handlers[event] || []).map((fn) => fn(...args)));
     }
     async setE2EEEnabled(on) {
       this.e2ee = on;
@@ -60,15 +60,31 @@ function fakeLivekit() {
       this.emit("participantConnected", p);
       return p;
     }
-    receive(from, msg, encryptionType = GCM) {
-      this.emit(
-        "dataReceived",
-        encodeMessage(msg),
-        from,
-        0,
-        undefined,
-        encryptionType,
-      );
+    dataKey() {
+      return deriveDataKey(this.options.e2ee.keyProvider.key);
+    }
+    // What we published, opened with the room key.
+    async sent() {
+      const key = await this.dataKey();
+      const out = [];
+      for (const b of this.sentRaw)
+        out.push(decodeMessage(await open(key, b, "me")));
+      return out;
+    }
+    async lastSent() {
+      return (await this.sent()).at(-1);
+    }
+    // A message from someone in the room; `plain` sends it unencrypted, `key` with another key.
+    async receive(from, msg, { plain = false, key } = {}) {
+      const bytes = encodeMessage(msg);
+      const payload = plain
+        ? bytes
+        : await seal(
+            key || (await this.dataKey()),
+            bytes,
+            from?.identity || "x",
+          );
+      await this.emit("dataReceived", payload, from, 0, undefined, 0);
     }
     makeHost(p) {
       p.attributes = { host: "true" };
@@ -94,7 +110,6 @@ function fakeLivekit() {
         Disconnected: "disconnected",
         EncryptionError: "encryptionError",
       },
-      Encryption_Type: { NONE: 0, GCM: 1 },
       DisconnectReason: {
         CLIENT_INITIATED: 1,
         PARTICIPANT_REMOVED: 4,
@@ -141,6 +156,7 @@ function setup() {
   return {
     session,
     calls,
+    idle: () => session.whenIdle(),
     room: () => rooms.at(-1),
     tick: (ms = 1000) => {
       clock += ms;
@@ -157,12 +173,12 @@ test("create: makes a room, connects with encryption on and builds the link", as
   assert.deepEqual(s.calls.api, [["create", "Ann"]]);
   assert.equal(room.e2ee, true);
   assert.deepEqual(room.connectedWith, { url: "ws://lk", token: "tok" });
-  assert.match(room.options.encryption.keyProvider.key, /^[A-Za-z0-9_-]{43}$/);
+  assert.match(room.options.e2ee.keyProvider.key, /^[A-Za-z0-9_-]{43}$/);
   const st = s.session.state();
   assert.equal(st.status, "connected");
   assert.ok(
     st.link.startsWith(
-      `strawverse://watch-together/${ROOM}?k=${room.options.encryption.keyProvider.key}&s=`,
+      `strawverse://watch-together/${ROOM}?k=${room.options.e2ee.keyProvider.key}&s=`,
     ),
   );
   assert.deepEqual(s.calls.inRoom, [true]);
@@ -177,7 +193,7 @@ test("join: uses the key and server from the link", async () => {
     name: "Bob",
   });
   assert.deepEqual(s.calls.api, [["join", ROOM, "Bob"]]);
-  assert.equal(s.room().options.encryption.keyProvider.key, key);
+  assert.equal(s.room().options.e2ee.keyProvider.key, key);
 });
 
 test("join: a link without a server needs a server set", async () => {
@@ -204,19 +220,27 @@ test("host: shares the episode and ticks while playing", async () => {
     room.localParticipant,
   );
   s.session.localLoad(media);
-  assert.deepEqual(room.sent.at(-1), { type: "load", media });
+  await s.idle();
+  assert.deepEqual(await room.lastSent(), { type: "load", media });
   s.session.localProgress({ currentTime: 30, paused: false });
   s.tick(1000);
-  const tick = room.sent.at(-1);
+  await s.idle();
+  const tick = await room.lastSent();
   assert.equal(tick.type, "tick");
   assert.equal(tick.playing, true);
   assert.ok(Math.abs(tick.t - 31) < 0.01, String(tick.t));
   // pausing is sent at once
   s.session.localProgress({ currentTime: 31.2, paused: true });
-  assert.deepEqual(room.sent.at(-1), { type: "tick", t: 31.2, playing: false });
+  await s.idle();
+  assert.deepEqual(await room.lastSent(), {
+    type: "tick",
+    t: 31.2,
+    playing: false,
+  });
   // a newcomer gets the episode again
   room.addPerson("p2", "Bob");
-  assert.deepEqual(room.sent.at(-1), { type: "load", media });
+  await s.idle();
+  assert.deepEqual(await room.lastSent(), { type: "load", media });
 });
 
 test("guest: sends no ticks", async () => {
@@ -229,7 +253,8 @@ test("guest: sends no ticks", async () => {
   s.session.localLoad(media);
   s.session.localProgress({ currentTime: 30, paused: false });
   s.tick(1000);
-  assert.deepEqual(s.room().sent, []);
+  await s.idle();
+  assert.deepEqual(s.room().sentRaw, []);
 });
 
 test("guest: follows the host's episode, play state and time", async () => {
@@ -241,20 +266,20 @@ test("guest: follows the host's episode, play state and time", async () => {
   });
   const room = s.room();
   const host = room.addPerson("h", "Ann", true);
-  room.receive(host, { type: "load", media });
+  await room.receive(host, { type: "load", media });
   assert.deepEqual(s.calls.loads, [media]);
-  room.receive(host, { type: "load", media }); // same episode again: not reopened
+  await room.receive(host, { type: "load", media }); // same episode again: not reopened
   assert.equal(s.calls.loads.length, 1);
   // no player open yet: ticks are ignored
-  room.receive(host, { type: "tick", t: 100, playing: true });
+  await room.receive(host, { type: "tick", t: 100, playing: true });
   assert.deepEqual(s.calls.mpv, []);
   s.session.localLoad(media);
   s.session.localProgress({ currentTime: 5, paused: true });
-  room.receive(host, { type: "tick", t: 100, playing: true });
+  await room.receive(host, { type: "tick", t: 100, playing: true });
   assert.deepEqual(s.calls.mpv, [{ op: "play" }, { op: "seek", t: 100 }]);
 });
 
-test("guest: ignores sync from people who aren't host, and anything unencrypted", async () => {
+test("guest: ignores sync from people who aren't host, relabelled or unencrypted data", async () => {
   const s = setup();
   await s.session.join({
     link: `strawverse://watch-together/${ROOM}?k=${makeRoomKey()}`,
@@ -264,13 +289,20 @@ test("guest: ignores sync from people who aren't host, and anything unencrypted"
   const room = s.room();
   const guest = room.addPerson("g", "Eve");
   const host = room.addPerson("h", "Ann", true);
-  room.receive(guest, { type: "load", media });
-  room.receive(host, { type: "load", media }, 0);
-  room.receive(undefined, { type: "load", media });
+  await room.receive(guest, { type: "load", media });
+  await room.receive(host, { type: "load", media }, { plain: true });
+  await room.receive(undefined, { type: "load", media });
+  // a guest's message relabelled by the server as the host's doesn't open
+  const relabelled = await seal(
+    await room.dataKey(),
+    encodeMessage({ type: "load", media }),
+    "g",
+  );
+  await room.emit("dataReceived", relabelled, host, 0, undefined, 0);
   assert.deepEqual(s.calls.loads, []);
   // host hand-over: Eve becomes host and is followed from then on
   room.makeHost(guest);
-  room.receive(guest, { type: "load", media });
+  await room.receive(guest, { type: "load", media });
   assert.deepEqual(s.calls.loads, [media]);
 });
 
@@ -283,10 +315,10 @@ test("guest: ticks for another episode than ours are ignored", async () => {
   });
   const room = s.room();
   const host = room.addPerson("h", "Ann", true);
-  room.receive(host, { type: "load", media });
+  await room.receive(host, { type: "load", media });
   s.session.localLoad({ ...media, ep: "show-1|4" });
   s.session.localProgress({ currentTime: 5, paused: false });
-  room.receive(host, { type: "tick", t: 100, playing: true });
+  await room.receive(host, { type: "tick", t: 100, playing: true });
   assert.deepEqual(s.calls.mpv, []);
 });
 
@@ -300,9 +332,10 @@ test("chat: sent, received, shown in mpv and in the list", async () => {
   const room = s.room();
   const ann = room.addPerson("h", "Ann", true);
   await s.session.sendChat("  hello  ");
-  assert.deepEqual(room.sent.at(-1), { type: "chat", text: "hello" });
+  await s.idle();
+  assert.deepEqual(await room.lastSent(), { type: "chat", text: "hello" });
   s.session.localLoad(media);
-  room.receive(ann, { type: "chat", text: "hey Bob" });
+  await room.receive(ann, { type: "chat", text: "hey Bob" });
   assert.deepEqual(s.calls.mpv.at(-1), { op: "osd", text: "Ann: hey Bob" });
   const texts = s.session
     .state()
@@ -346,8 +379,11 @@ test("removed, ended and wrong-key cases tell the user", async () => {
     defaultServer: "http://wt",
     name: "Bob",
   });
-  s.room().emit("encryptionError", new Error("decrypt"), "h");
-  s.room().emit("encryptionError", new Error("decrypt"), "h");
+  const other = await deriveDataKey(makeRoomKey());
+  const ann = s.room().addPerson("h", "Ann", true);
+  await s.room().receive(ann, { type: "chat", text: "secret" }, { key: other });
+  await s.room().receive(ann, { type: "chat", text: "secret" }, { key: other });
+  assert.ok(!s.session.state().messages.some((m) => m.text === "secret"));
   const keyNotes = s.session
     .state()
     .messages.filter((m) => m.system && /key/.test(m.text));
@@ -373,4 +409,35 @@ test("leave disconnects and stops", async () => {
   await s.session.leave();
   assert.equal(s.session.state().status, "idle");
   assert.equal(s.session.state().notice, "");
+});
+
+test("a message from someone not yet listed is handled once they appear", async () => {
+  const s = setup();
+  await s.session.join({
+    link: `strawverse://watch-together/${ROOM}?k=${makeRoomKey()}`,
+    defaultServer: "http://wt",
+    name: "Bob",
+  });
+  const room = s.room();
+  const sealed = await seal(
+    await room.dataKey(),
+    encodeMessage({ type: "chat", text: "early" }),
+    "late",
+  );
+  const handled = room.emit(
+    "dataReceived",
+    sealed,
+    undefined,
+    0,
+    undefined,
+    0,
+    "late",
+  );
+  setTimeout(() => room.addPerson("late", "Cid"), 150);
+  await handled;
+  const msgs = s.session.state().messages.filter((m) => !m.system);
+  assert.deepEqual(
+    msgs.map((m) => `${m.name}: ${m.text}`),
+    ["Cid: early"],
+  );
 });

@@ -4,7 +4,7 @@ import { normalizeServer } from "./link.js";
 const ROOM_ID = /^[A-Za-z0-9_-]{22}$/;
 
 const MESSAGES = {
-  no_server: "Set a Watch Together server in Settings first.",
+  no_server: "Fill in the Watch Together server first.",
   unreachable: "Can't reach the Watch Together server.",
   bad_reply:
     "The Watch Together server sent an answer this app doesn't understand.",
