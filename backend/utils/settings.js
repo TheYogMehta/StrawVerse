@@ -105,6 +105,9 @@ async function settingupdate(newSettings = {}) {
         config[k] = v === "mkv" ? "mkv" : "mp4";
       } else if (k === "backgroundMode") {
         config[k] = ["close", "minimize", "both"].includes(v) ? v : "off";
+      } else if (k === "watchTogetherServer") {
+        const server = typeof v === "string" ? v.trim().replace(/\/+$/, "") : "";
+        config[k] = /^https?:\/\/[^\s]+$/i.test(server) ? server : "";
       } else if (k === "castHwEncoder") {
         const normEnc = String(v || "auto").toLowerCase();
         config[k] = validEncoders.has(normEnc) ? normEnc : "auto";

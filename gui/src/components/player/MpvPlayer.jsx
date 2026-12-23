@@ -155,24 +155,28 @@ export default function VideoPlayer({
     setLoading(true);
     setStatusMsg(`Opening MPV player for ${epLabel}...`);
 
+    const playOptions = {
+      mediaId: id,
+      episodeId: targetEpId,
+      episode: targetEpNum,
+      season: effectiveSingleMovie ? null : targetSeason,
+      isDownloaded: !!isDownloaded,
+      isSingleMovie: effectiveSingleMovie,
+      title: animeTitle,
+      image: image,
+      provider: provider,
+      malid: type === "Movies" ? null : malid,
+      subdub: subdub || playerSubDub,
+      episodes: sortedEpisodes,
+      hasNext: effectiveSingleMovie ? false : hasNext,
+      hasPrev,
+      type: type || "Anime",
+    };
+    window.dispatchEvent(
+      new CustomEvent("watch-together-local-load", { detail: playOptions }),
+    );
     window.sharedStateAPI
-      .playInMpv({
-        mediaId: id,
-        episodeId: targetEpId,
-        episode: targetEpNum,
-        season: effectiveSingleMovie ? null : targetSeason,
-        isDownloaded: !!isDownloaded,
-        isSingleMovie: effectiveSingleMovie,
-        title: animeTitle,
-        image: image,
-        provider: provider,
-        malid: type === "Movies" ? null : malid,
-        subdub: subdub || playerSubDub,
-        episodes: sortedEpisodes,
-        hasNext: effectiveSingleMovie ? false : hasNext,
-        hasPrev,
-        type: type || "Anime",
-      })
+      .playInMpv(playOptions)
       .then((res) => {
         if (res && res.error) {
           setLoading(false);

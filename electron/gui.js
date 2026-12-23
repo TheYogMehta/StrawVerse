@@ -142,7 +142,7 @@ if (!app.requestSingleInstanceLock()) {
 app.on("second-instance", (event, commandLine) => {
   logger.info(
     "[Protocol] second-instance triggered. Command line: " +
-      JSON.stringify(commandLine),
+      redactProtocolUrl(JSON.stringify(commandLine)),
   );
   // Not while starting up: that would open a second window.
   if (inBackground || (global.win && !global.win.isDestroyed())) {
@@ -152,7 +152,9 @@ app.on("second-instance", (event, commandLine) => {
     const cleanArg = arg.replace(/^['"]|['"]$/g, "");
     return cleanArg.startsWith("strawverse://");
   });
-  logger.info("[Protocol] Found URL in second-instance args: " + url);
+  logger.info(
+    "[Protocol] Found URL in second-instance args: " + redactProtocolUrl(url),
+  );
   if (url) {
     handleCustomProtocolUrl(url);
   }
@@ -160,7 +162,7 @@ app.on("second-instance", (event, commandLine) => {
 
 app.on("open-url", (event, url) => {
   event.preventDefault();
-  logger.info("[Protocol] open-url triggered: " + url);
+  logger.info("[Protocol] open-url triggered: " + redactProtocolUrl(url));
   handleCustomProtocolUrl(url);
 });
 
@@ -233,6 +235,7 @@ const { getUserDataPath } = require(
   path.join(backendDir, "utils", "constants"),
 );
 const appIcon = require("./appIcon");
+const { redactProtocolUrl, mpvCommandsFor } = require("./watchTogether");
 const { terminateAll: terminateFfmpeg } = require(
   path.join(backendDir, "utils", "ffmpeg"),
 );
@@ -423,6 +426,8 @@ function mergeCookie(headers, dbCookieStr) {
 // interface's memory is freed until the window is opened again.
 let tray = null;
 let inBackground = false;
+let watchTogetherInRoom = false;
+let pendingWatchTogetherLink = null;
 let quitting = false;
 let toldAboutTray = false;
 app.on("before-quit", () => {
@@ -468,7 +473,9 @@ function goToBackground(win) {
     );
     tray.on("click", showMainWindow);
   }
-  win.destroy();
+  // A Watch Together room lives in the window, so it only hides.
+  if (watchTogetherInRoom) win.hide();
+  else win.destroy();
   if (!toldAboutTray && Notification.isSupported()) {
     toldAboutTray = true;
     new Notification({
@@ -1264,6 +1271,26 @@ ipcMain.handle("play-in-mpv", async (event, options) => {
   }
 });
 
+ipcMain.handle("watch-together-take-link", () => {
+  const link = pendingWatchTogetherLink;
+  pendingWatchTogetherLink = null;
+  return link;
+});
+
+ipcMain.on("watch-together-in-room", (event, inRoom) => {
+  watchTogetherInRoom = inRoom === true;
+});
+
+// Not logged: these carry chat text and playback times.
+ipcMain.handle("watch-together-mpv", (event, action) => {
+  const client = global.activeMpvClient;
+  if (!client || client.destroyed) return { success: false };
+  for (const command of mpvCommandsFor(action)) {
+    client.write(JSON.stringify({ command }) + "\n");
+  }
+  return { success: true };
+});
+
 ipcMain.handle("control-mpv", (event, command, args) => {
   if (command === "quit") {
     const procToKill = global.activeMpvProcess;
@@ -1415,9 +1442,23 @@ const processedProtocolCodes = new Map();
 // handle custom protocol - only works in packaged version
 function handleCustomProtocolUrl(urlStr) {
   const cleanUrlStr = urlStr.replace(/^['"]|['"]$/g, "");
-  logger.info("[Protocol] handleCustomProtocolUrl called with: " + cleanUrlStr);
+  logger.info(
+    "[Protocol] handleCustomProtocolUrl called with: " +
+      redactProtocolUrl(cleanUrlStr),
+  );
   try {
     const url = new URL(cleanUrlStr);
+    if (url.hostname === "watch-together") {
+      // The renderer reads and checks the link; it can be waiting for the window to load.
+      pendingWatchTogetherLink = cleanUrlStr;
+      if (inBackground || (global.win && !global.win.isDestroyed())) {
+        showMainWindow();
+      }
+      if (global.win && !global.win.isDestroyed()) {
+        global.win.webContents.send("watch-together-link");
+      }
+      return;
+    }
     if (url.hostname === "sync") {
       const syncKey = (url.searchParams.get("key") || "").trim();
       if (syncKey) {
@@ -1549,7 +1590,7 @@ function handleCustomProtocolUrl(urlStr) {
   } catch (e) {
     logger.error(
       "[Protocol] Failed to parse custom protocol URL: " +
-        cleanUrlStr +
+        redactProtocolUrl(cleanUrlStr) +
         " Error: " +
         e.message,
     );

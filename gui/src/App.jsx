@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import { Loader2 } from "lucide-react";
 import Sidebar from "./components/Sidebar";
 import Catalog from "./components/Catalog";
+import WatchTogether from "./components/WatchTogether";
 
 const InfoView = lazy(() => import("./components/InfoView"));
 const VideoPlayer = lazy(() => import("./components/VideoPlayer"));
@@ -48,6 +49,7 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const [infoSortOrder, setInfoSortOrder] = useState(null);
   const [activePlayerParams, setActivePlayerParams] = useState(null);
+  const [showWatchTogether, setShowWatchTogether] = useState(false);
   const [playerKey, setPlayerKey] = useState(0);
   const [reloadCounter, setReloadCounter] = useState(0);
 
@@ -885,6 +887,10 @@ export default function App() {
         <Sidebar
           currentView={current.view}
           setView={(view) => {
+            if (view === "watch-together") {
+              setShowWatchTogether((prev) => !prev);
+              return;
+            }
             cancelObsoleteNativeRequests();
             if (window.catalogCache) {
               if (view === "home") {
@@ -956,6 +962,34 @@ export default function App() {
             malid={activePlayerParams.malid}
           />
         </Suspense>
+      )}
+
+      {window.sharedStateAPI?.watchTogether && (
+        <WatchTogether
+          open={showWatchTogether}
+          onOpen={() => setShowWatchTogether(true)}
+          onClose={() => setShowWatchTogether(false)}
+          onLoadMedia={(media) => {
+            // The host opened an episode: open the same one here.
+            setActivePlayerParams({
+              id: media.id,
+              ep: media.ep,
+              isDownloaded: false,
+              subdub: media.subdub,
+              episodesList: [
+                { id: media.ep, number: media.epNum, season: media.season },
+              ],
+              downloadedEpisodes: [],
+              animeTitle: media.title,
+              provider: media.provider,
+              image: media.image,
+              malid: media.malid,
+              type: media.type,
+              season: media.isSingleMovie ? null : media.season || 1,
+              isSingleMovie: media.isSingleMovie,
+            });
+          }}
+        />
       )}
 
       {whatsNewData && (
