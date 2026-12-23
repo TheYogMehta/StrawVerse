@@ -23,6 +23,7 @@ const media = {
 // Just enough of livekit-client for the session.
 function fakeLivekit() {
   const rooms = [];
+  const audio = [];
   class Room {
     constructor(options) {
       this.options = options;
@@ -34,6 +35,15 @@ function fakeLivekit() {
         name: "Me",
         attributes: {},
         publishData: async (bytes) => this.sentRaw.push(bytes),
+        isMicrophoneEnabled: false,
+        micCalls: [],
+        micError: null,
+        setMicrophoneEnabled: async (on, opts) => {
+          this.localParticipant.micCalls.push([on, opts]);
+          if (this.localParticipant.micError)
+            throw this.localParticipant.micError;
+          this.localParticipant.isMicrophoneEnabled = on;
+        },
       };
       rooms.push(this);
     }
@@ -55,7 +65,16 @@ function fakeLivekit() {
     }
     // test helpers
     addPerson(identity, name, host = false) {
-      const p = { identity, name, attributes: host ? { host: "true" } : {} };
+      const p = {
+        identity,
+        name,
+        attributes: host ? { host: "true" } : {},
+        isMicrophoneEnabled: false,
+        volumes: [],
+        setVolume(v) {
+          this.volumes.push(v);
+        },
+      };
       this.remoteParticipants.set(identity, p);
       this.emit("participantConnected", p);
       return p;
@@ -100,11 +119,19 @@ function fakeLivekit() {
   }
   return {
     rooms,
+    audio,
     lk: {
       Room,
       ExternalE2EEKeyProvider,
       makeWorker: () => ({ worker: true }),
+      playAudio: (track) => audio.push(["play", track.sid]),
+      stopAudio: (track) => audio.push(["stop", track.sid]),
       RoomEvent: {
+        TrackSubscribed: "trackSubscribed",
+        TrackUnsubscribed: "trackUnsubscribed",
+        TrackMuted: "trackMuted",
+        TrackUnmuted: "trackUnmuted",
+        ActiveSpeakersChanged: "activeSpeakersChanged",
         DataReceived: "dataReceived",
         ParticipantConnected: "participantConnected",
         ParticipantDisconnected: "participantDisconnected",
@@ -122,7 +149,7 @@ function fakeLivekit() {
 }
 
 function setup() {
-  const { lk, rooms } = fakeLivekit();
+  const { lk, rooms, audio } = fakeLivekit();
   const calls = { api: [], mpv: [], loads: [], inRoom: [] };
   const entered = {
     identity: "me",
@@ -158,6 +185,7 @@ function setup() {
   return {
     session,
     calls,
+    audio,
     idle: () => session.whenIdle(),
     room: () => rooms.at(-1),
     tick: (ms = 1000) => {
@@ -501,4 +529,148 @@ test("replayed or other-room messages are dropped", async () => {
     .messages.filter((m) => !m.system)
     .map((m) => m.text);
   assert.deepEqual(texts, ["once"]);
+});
+
+// ---- voice ----
+
+async function joined() {
+  const s = setup();
+  await s.session.join({
+    link: `strawverse://watch-together/${ROOM}?k=${makeRoomKey()}`,
+    defaultServer: "http://wt",
+    name: "Bob",
+  });
+  return s;
+}
+
+test("voice: the mic starts off and the headphones tip is shown", async () => {
+  const s = await joined();
+  assert.equal(s.session.state().micOn, false);
+  assert.deepEqual(s.room().localParticipant.micCalls, []);
+  assert.ok(
+    s.session
+      .state()
+      .messages.some((m) => m.system && /headphones/i.test(m.text)),
+  );
+});
+
+test("voice: toggling the mic turns it on with echo cancellation, then off", async () => {
+  const s = await joined();
+  await s.session.toggleMic();
+  const [on, opts] = s.room().localParticipant.micCalls[0];
+  assert.equal(on, true);
+  assert.equal(opts.echoCancellation, true);
+  assert.equal(opts.noiseSuppression, true);
+  assert.equal(s.session.state().micOn, true);
+  await s.session.toggleMic();
+  assert.equal(s.session.state().micOn, false);
+});
+
+test("voice: a mic that can't be used is reported and stays off", async () => {
+  const s = await joined();
+  s.room().localParticipant.micError = new Error("Permission denied");
+  await s.session.toggleMic();
+  assert.equal(s.session.state().micOn, false);
+  assert.ok(
+    s.session
+      .state()
+      .messages.some((m) => m.system && /microphone/i.test(m.text)),
+  );
+});
+
+test("voice: the talk key toggles, or with push-to-talk works while held", async () => {
+  const s = await joined();
+  await s.session.talk("down");
+  await s.session.talk("up");
+  assert.equal(s.session.state().micOn, true, "tap turns it on");
+  await s.session.talk("down");
+  assert.equal(s.session.state().micOn, false, "next tap turns it off");
+  await s.session.talk("up");
+
+  s.session.setPushToTalk(true);
+  assert.equal(s.session.state().pushToTalk, true);
+  await s.session.talk("down");
+  assert.equal(s.session.state().micOn, true, "held: on");
+  await s.session.talk("up");
+  assert.equal(s.session.state().micOn, false, "released: off");
+});
+
+test("voice: switching to push-to-talk turns an open mic off", async () => {
+  const s = await joined();
+  await s.session.toggleMic();
+  s.session.setPushToTalk(true);
+  await s.idle();
+  assert.equal(s.session.state().micOn, false);
+});
+
+test("voice: mic changes show in mpv while the player is open", async () => {
+  const s = await joined();
+  s.session.localLoad(media);
+  await s.session.toggleMic();
+  assert.deepEqual(s.calls.mpv.at(-1), { op: "osd", text: "Mic on" });
+  await s.session.toggleMic();
+  assert.deepEqual(s.calls.mpv.at(-1), { op: "osd", text: "Mic off" });
+});
+
+test("voice: others' audio is played and stopped, video never", async () => {
+  const s = await joined();
+  const room = s.room();
+  const ann = room.addPerson("h", "Ann", true);
+  room.emit("trackSubscribed", { kind: "audio", sid: "TR_a" }, {}, ann);
+  room.emit("trackSubscribed", { kind: "video", sid: "TR_v" }, {}, ann);
+  room.emit("trackUnsubscribed", { kind: "audio", sid: "TR_a" }, {}, ann);
+  assert.deepEqual(s.audio, [
+    ["play", "TR_a"],
+    ["stop", "TR_a"],
+  ]);
+});
+
+test("voice: who is speaking, whose mic is on, and per-person volume", async () => {
+  const s = await joined();
+  const room = s.room();
+  const ann = room.addPerson("h", "Ann", true);
+  room.addPerson("p3", "Cid");
+  ann.isMicrophoneEnabled = true;
+  room.emit("trackUnmuted", {}, ann);
+  room.emit("activeSpeakersChanged", [ann]);
+  const people = () =>
+    Object.fromEntries(s.session.state().people.map((p) => [p.name, p]));
+  assert.equal(people().Ann.speaking, true);
+  assert.equal(people().Ann.micOn, true);
+  assert.equal(people().Cid.speaking, false);
+  assert.equal(people().Cid.micOn, false);
+  s.session.setVolume("h", 0.4);
+  s.session.setVolume("h", 7);
+  assert.deepEqual(ann.volumes, [0.4, 1]);
+  assert.equal(people().Ann.volume, 1);
+  assert.equal(people().Cid.volume, 1);
+  room.emit("activeSpeakersChanged", []);
+  assert.equal(people().Ann.speaking, false);
+});
+
+test("voice: leaving resets the mic state", async () => {
+  const s = await joined();
+  await s.session.toggleMic();
+  await s.session.leave();
+  assert.equal(s.session.state().micOn, false);
+});
+
+test("voice: nobody shows as speaking with their mic off", async () => {
+  const s = await joined();
+  const room = s.room();
+  const ann = room.addPerson("h", "Ann", true);
+  await s.session.toggleMic();
+  ann.isMicrophoneEnabled = true;
+  room.emit("activeSpeakersChanged", [room.localParticipant, ann]);
+  await s.session.toggleMic();
+  ann.isMicrophoneEnabled = false;
+  room.emit("trackMuted", {}, ann);
+  const people = s.session.state().people;
+  assert.deepEqual(
+    people.map((p) => [p.name, p.speaking]),
+    [
+      ["Me", false],
+      ["Ann", false],
+    ],
+  );
 });

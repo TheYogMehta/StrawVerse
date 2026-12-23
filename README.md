@@ -96,7 +96,7 @@ Beyond standard downloading, StrawVerse includes real-time playback synchronizat
 
 ## Key Features
 
-- **Watch Together:** Host or join rooms to watch anime synchronously with friends (includes shared queue and text chat).
+- **Watch Together:** Host or join rooms to watch anime synchronously with friends (includes shared queue, text chat and voice chat).
 - **In-App Player & Reader:** Stream anime directly or read manga chapters in the app. Remembers your playback position and layout preferences.
 - **Bulk Downloading:** Download entire seasons of anime or manga volumes at once, with support for merging subtitles directly into video files.
 - **Library Tracker:** Tracks your progress (time watched, chapters read) and automatically updates your MyAnimeList account.

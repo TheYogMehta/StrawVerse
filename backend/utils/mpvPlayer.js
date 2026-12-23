@@ -2197,6 +2197,11 @@ async function playInMpv(window, options) {
       JSON.stringify({ command: ["observe_property", 15, "seeking"] }) + "\n",
     );
     client.write(
+      JSON.stringify({
+        command: ["observe_property", 17, "user-data/strawverse-talk"],
+      }) + "\n",
+    );
+    client.write(
       JSON.stringify({ command: ["observe_property", 16, "eof-reached"] }) +
         "\n",
     );
@@ -2857,6 +2862,13 @@ async function playInMpv(window, options) {
               }
             }
             saveProgressToDb(currentTime);
+          } else if (
+            msg.name === "user-data/strawverse-talk" &&
+            typeof msg.data === "string" &&
+            msg.data
+          ) {
+            // The Watch Together talk key ("down:<n>", "up:<n>", "press:<n>").
+            window.webContents.send("mpv-talk", msg.data.split(":")[0]);
           } else if (msg.name === "eof-reached" && msg.data === true) {
             triggerAutoNext("eof-reached");
           } else if (msg.name === "pause" && typeof msg.data === "boolean") {

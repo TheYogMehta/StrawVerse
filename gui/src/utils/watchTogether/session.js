@@ -12,6 +12,11 @@ import { planSync } from "./sync.js";
 import { deriveDataKey, open, seal } from "./crypto.js";
 
 const MAX_MESSAGES = 200;
+const MIC_OPTIONS = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
 const mediaKey = (m) => (m ? `${m.id}|${m.ep}|${m.subdub}` : "");
 const isHost = (p) => p?.attributes?.host === "true";
 
@@ -22,12 +27,17 @@ export function createSession({
   onLoadMedia,
   onChange,
   setInRoom,
+  pushToTalk = false,
   now = Date.now,
   setInterval = globalThis.setInterval,
   clearInterval = globalThis.clearInterval,
 }) {
   let room = null;
   let timer = null;
+  let micOn = false;
+  let micQueue = Promise.resolve(); // mic changes run one at a time
+  let speaking = new Set();
+  const volumes = new Map();
   let entry = null; // {roomId, secret, server, link}
   let status = "idle";
   let notice = "";
@@ -179,9 +189,52 @@ export function createSession({
     }
   }
 
+  // want: true, false or "toggle" (decided when it's this change's turn).
+  function setMic(want) {
+    micQueue = micQueue.then(async () => {
+      const r = room;
+      if (!r || status !== "connected") return;
+      const on = want === "toggle" ? !micOn : want;
+      if (on === micOn) return;
+      try {
+        await r.localParticipant.setMicrophoneEnabled(on, MIC_OPTIONS);
+        if (room !== r) return;
+        micOn = on;
+        if (localMedia) mpv({ op: "osd", text: on ? "Mic on" : "Mic off" });
+      } catch (err) {
+        micOn = false;
+        addMessage(
+          "",
+          `Can't use your microphone: ${err?.message || err}`,
+          true,
+        );
+      }
+      changed();
+    });
+    return micQueue;
+  }
+
+  function personState(p) {
+    const isLocal = p === room.localParticipant;
+    const mic = isLocal ? micOn : Boolean(p.isMicrophoneEnabled);
+    return {
+      identity: p.identity,
+      name: p.name || "Guest",
+      isHost: isHost(p),
+      isLocal,
+      micOn: mic,
+      // The speaker list lags behind a mic that was just turned off.
+      speaking: mic && speaking.has(p.identity),
+      volume: volumes.get(p.identity) ?? 1,
+    };
+  }
+
   function stop(reason) {
     if (!room) return;
     room = null;
+    micOn = false;
+    speaking = new Set();
+    volumes.clear();
     clearInterval(timer);
     timer = null;
     status = "idle";
@@ -216,6 +269,21 @@ export function createSession({
       .on(lk.RoomEvent.ParticipantDisconnected, changed)
       .on(lk.RoomEvent.ParticipantAttributesChanged, onHostChange)
       .on(lk.RoomEvent.EncryptionError, warnKey)
+      .on(lk.RoomEvent.TrackSubscribed, (track, _pub, participant) => {
+        if (track.kind !== "audio") return;
+        lk.playAudio(track);
+        if (volumes.has(participant.identity))
+          participant.setVolume(volumes.get(participant.identity));
+      })
+      .on(lk.RoomEvent.TrackUnsubscribed, (track) => {
+        if (track.kind === "audio") lk.stopAudio(track);
+      })
+      .on(lk.RoomEvent.TrackMuted, changed)
+      .on(lk.RoomEvent.TrackUnmuted, changed)
+      .on(lk.RoomEvent.ActiveSpeakersChanged, (speakers) => {
+        speaking = new Set(speakers.map((p) => p.identity));
+        changed();
+      })
       .on(lk.RoomEvent.Disconnected, (reason) => {
         if (room === r) stop(reason);
       });
@@ -244,6 +312,11 @@ export function createSession({
     notice = "";
     timer = setInterval(hostTick, 1000);
     setInRoom?.(true);
+    addMessage(
+      "",
+      "Use headphones: the episode's sound can't be kept out of your microphone. Your mic stays off until you turn it on.",
+      true,
+    );
     onHostChange();
   }
 
@@ -269,14 +342,11 @@ export function createSession({
       roomId: entry?.roomId || "",
       link: entry?.link || "",
       isHost: amHost(),
+      micOn,
+      pushToTalk,
       people: room
         ? [room.localParticipant, ...room.remoteParticipants.values()].map(
-            (p) => ({
-              identity: p.identity,
-              name: p.name || "Guest",
-              isHost: isHost(p),
-              isLocal: p === room.localParticipant,
-            }),
+            personState,
           )
         : [],
     }),
@@ -338,8 +408,31 @@ export function createSession({
       progress = { t: currentTime, paused, at: now() };
       if (pausedChanged) hostTick();
     },
+    toggleMic: () => setMic("toggle"),
+    // The talk key (mpv or the panel): a tap toggles, or with push-to-talk it works while held.
+    talk(state) {
+      if (pushToTalk) {
+        if (state === "down") return setMic(true);
+        if (state === "up") return setMic(false);
+        return micQueue;
+      }
+      return state === "down" || state === "press"
+        ? setMic("toggle")
+        : micQueue;
+    },
+    setPushToTalk(on) {
+      pushToTalk = on === true;
+      if (pushToTalk) setMic(false);
+      changed();
+    },
+    setVolume(identity, value) {
+      const v = Math.min(1, Math.max(0, Number(value) || 0));
+      volumes.set(identity, v);
+      room?.remoteParticipants.get(identity)?.setVolume(v);
+      changed();
+    },
     // Resolves when every message so far has been sent and handled.
-    whenIdle: () => Promise.all([inQueue, outQueue]),
+    whenIdle: () => Promise.all([inQueue, outQueue, micQueue]),
     localPlayerClosed() {
       localMedia = null;
       progress = null;
