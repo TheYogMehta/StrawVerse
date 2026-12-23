@@ -1225,7 +1225,8 @@ async function playInMpv(window, options) {
     "--force-window=yes",
     "--idle=yes",
     "--keep-open=yes",
-    "--fullscreen",
+    // In a Watch Together room a window, so the app's panel stays in reach.
+    ...(global.watchTogetherInRoom ? [] : ["--fullscreen"]),
     "--no-ytdl",
     "--hls-bitrate=max",
     "--network-timeout=60",
@@ -2286,6 +2287,18 @@ async function playInMpv(window, options) {
           // The Watch Together talk key (T).
           if (window && window.webContents && !window.isDestroyed()) {
             window.webContents.send("mpv-talk", msg.args[1]);
+          }
+        }
+        if (
+          msg.event === "client-message" &&
+          Array.isArray(msg.args) &&
+          msg.args[0] === "strawverse-chat-send" &&
+          typeof msg.args[1] === "string" &&
+          msg.args[1].trim()
+        ) {
+          // A Watch Together message typed in the player (not logged).
+          if (window && window.webContents && !window.isDestroyed()) {
+            window.webContents.send("mpv-chat-send", msg.args[1].slice(0, 500));
           }
         }
         if (msg.event === "file-loaded") {

@@ -13,6 +13,8 @@ import { deriveDataKey, open, seal } from "./crypto.js";
 
 const MAX_MESSAGES = 200;
 const HOST_QUIET_MS = 4000;
+const PLAYER_HISTORY = 8; // recent messages a newly opened player gets
+const PLAYER_RECENT_MS = 10000; // as long as the player shows a new message
 const MIC_OPTIONS = {
   echoCancellation: true,
   noiseSuppression: true,
@@ -28,6 +30,7 @@ export function createSession({
   onLoadMedia,
   onChange,
   setInRoom,
+  theme, // () => the app's theme colors, for the chat drawn in the player
   pushToTalk = false,
   now = Date.now,
   setInterval = globalThis.setInterval,
@@ -47,6 +50,7 @@ export function createSession({
   let keyWarned = false;
   let localMedia = null; // what our own player has open
   let hostMedia = null; // what the host last shared
+  let closedMedia = null; // what our player had open when it was closed
   let progress = null; // {t, paused, at} from our player
   let lastSeekAt = 0;
   let speed = 1; // our player's playback speed
@@ -65,11 +69,36 @@ export function createSession({
   const amHost = () => Boolean(room) && isHost(room.localParticipant);
   const changed = () => onChange?.();
 
-  function addMessage(name, text, system = false) {
-    messages = [...messages, { id: ++msgId, name, text, system }].slice(
-      -MAX_MESSAGES,
-    );
+  function addMessage(name, text, system = false, own = false) {
+    const m = { id: ++msgId, name, text, system, own, at: now() };
+    messages = [...messages, m].slice(-MAX_MESSAGES);
+    if (playerReady()) mpv(playerChat(m));
     changed();
+  }
+
+  // The chat and mic are drawn in mpv once it has the episode open, while in a room.
+  function playerReady() {
+    return Boolean(room && status === "connected" && localMedia && fileLoaded);
+  }
+
+  function playerChat(m, history = false) {
+    const action = {
+      op: "chat",
+      kind: m.system ? "system" : m.own ? "own" : "chat",
+      name: m.name,
+      text: m.text,
+    };
+    if (history) action.history = true;
+    return action;
+  }
+
+  function setUpPlayer() {
+    if (!playerReady()) return;
+    mpv({ op: "room", on: true, theme: theme?.() });
+    mpv({ op: "mic", on: micOn, ptt: pushToTalk, quiet: true });
+    // Recent ones (e.g. sent while the episode loaded) pop up like new ones.
+    for (const m of messages.slice(-PLAYER_HISTORY))
+      mpv(playerChat(m, now() - m.at >= PLAYER_RECENT_MS));
   }
 
   function warnKey() {
@@ -126,7 +155,7 @@ export function createSession({
     lastTickAt = 0;
     progress = { ...progress, t: ourTime(), at: now(), paused: true };
     mpv({ op: "pause" });
-    mpv({ op: "osd", text: "The host stopped playing" });
+    addMessage("", "The host stopped playing", true);
   }
 
   function hostTick() {
@@ -185,7 +214,6 @@ export function createSession({
     const name = participant.name || "Guest";
     if (msg.type === "chat") {
       addMessage(name, msg.text);
-      if (localMedia) mpv({ op: "osd", text: `${name}: ${msg.text}` });
       return;
     }
     if (amHost()) return;
@@ -249,7 +277,7 @@ export function createSession({
         await r.localParticipant.setMicrophoneEnabled(on, MIC_OPTIONS);
         if (room !== r) return;
         micOn = on;
-        if (localMedia) mpv({ op: "osd", text: on ? "Mic on" : "Mic off" });
+        if (playerReady()) mpv({ op: "mic", on, ptt: pushToTalk });
       } catch (err) {
         if (room !== r) return; // left meanwhile; LiveKit stops the track
         micOn = Boolean(r.localParticipant.isMicrophoneEnabled);
@@ -267,7 +295,6 @@ export function createSession({
   // A note in the chat, and in mpv while it's open.
   function tell(text) {
     addMessage("", text, true);
-    if (localMedia) mpv({ op: "osd", text });
   }
 
   function personState(p) {
@@ -285,8 +312,18 @@ export function createSession({
     };
   }
 
+  function canOpenEpisode() {
+    return Boolean(
+      room &&
+      status === "connected" &&
+      !localMedia &&
+      (amHost() ? closedMedia : hostMedia),
+    );
+  }
+
   function stop(reason) {
     if (!room) return;
+    if (localMedia) mpv({ op: "room", on: false }); // even mid-switch
     room = null;
     micOn = false;
     speaking = new Set();
@@ -296,6 +333,7 @@ export function createSession({
     status = "idle";
     entry = null;
     hostMedia = null;
+    closedMedia = null;
     wasHost = false;
     notice =
       reason === lk.DisconnectReason.PARTICIPANT_REMOVED
@@ -375,6 +413,7 @@ export function createSession({
     };
     status = "connected";
     notice = "";
+    setUpPlayer(); // the player may already be open
     timer = setInterval(() => {
       hostTick();
       checkHostQuiet();
@@ -412,6 +451,8 @@ export function createSession({
       isHost: amHost(),
       micOn,
       pushToTalk,
+      playerOpen: Boolean(localMedia),
+      canOpenEpisode: canOpenEpisode(),
       people: room
         ? [room.localParticipant, ...room.remoteParticipants.values()].map(
             personState,
@@ -454,9 +495,10 @@ export function createSession({
     end: () => api(entry.server).end(entry.roomId, entry.secret),
 
     async sendChat(text) {
+      if (!room || status !== "connected") throw new Error("Not in a room");
       const sent = decodeMessage(encodeMessage({ type: "chat", text })); // throws when empty
       publish(sent);
-      addMessage(room?.localParticipant.name || "You", sent.text);
+      addMessage(room?.localParticipant.name || "You", sent.text, false, true);
     },
 
     // Our own player opened an episode (host or guest).
@@ -465,10 +507,12 @@ export function createSession({
       progress = null;
       fileLoaded = false;
       if (amHost()) publish({ type: "load", media });
+      changed();
     },
     // mpv opened the file; until then its reports are about the previous episode.
     localFileLoaded() {
       fileLoaded = true;
+      setUpPlayer();
     },
     // mpv's playback speed (reported at start and on every change).
     localSpeed(value) {
@@ -509,8 +553,15 @@ export function createSession({
     },
     setPushToTalk(on) {
       pushToTalk = on === true;
+      if (playerReady()) mpv({ op: "mic", on: micOn, ptt: pushToTalk });
       if (pushToTalk) setMic(false);
       changed();
+    },
+    // The panel's "Show player": bring mpv back, or reopen the host's episode in it.
+    showPlayer() {
+      if (localMedia) mpv({ op: "raise" });
+      else if (canOpenEpisode())
+        onLoadMedia(amHost() ? closedMedia : hostMedia);
     },
     setVolume(identity, value) {
       const v = Math.min(1, Math.max(0, Number(value) || 0));
@@ -523,9 +574,11 @@ export function createSession({
     // switching: mpv closed only to open the next or previous episode.
     localPlayerClosed({ switching = false } = {}) {
       if (amHost() && localMedia && !switching) publish({ type: "stop" });
+      closedMedia = localMedia || closedMedia;
       localMedia = null;
       progress = null;
       if (pushToTalk) setMic(false); // T can't be released in a closed player
+      changed();
     },
   };
 }

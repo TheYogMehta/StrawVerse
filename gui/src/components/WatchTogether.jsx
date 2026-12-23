@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import Swal from "sweetalert2";
-import { Copy, Crown, LogOut, Mic, MicOff, Send, Users, X } from "lucide-react";
+import {
+  Copy,
+  Crown,
+  LogOut,
+  Mic,
+  MicOff,
+  MonitorPlay,
+  Send,
+  Users,
+  X,
+} from "lucide-react";
 import { createSession } from "../utils/watchTogether/session";
 import { createRoomServiceClient } from "../utils/watchTogether/api";
 import "./css/WatchTogether.css";
@@ -9,6 +19,34 @@ const swalTheme = { background: "#18181b", color: "#fff" };
 const api = () => window.sharedStateAPI;
 const IDLE = { status: "idle", notice: "", messages: [], people: [] };
 const PTT_KEY = "watchTogetherPushToTalk";
+
+// Any CSS color as #rrggbb ("" if it isn't one), for the player's chat.
+function cssHex(value) {
+  const probe = document.createElement("span");
+  probe.style.color = value.trim();
+  if (!probe.style.color) return "";
+  document.body.appendChild(probe);
+  const rgb = getComputedStyle(probe).color.match(/[\d.]+/g) || [];
+  probe.remove();
+  if (rgb.length < 3) return "";
+  return `#${rgb
+    .slice(0, 3)
+    .map((n) => Math.round(Number(n)).toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
+// The app's current theme, so the chat in the player matches it.
+function themeColors() {
+  const css = getComputedStyle(document.documentElement);
+  const get = (name) => cssHex(css.getPropertyValue(name));
+  return {
+    accent: get("--accent"),
+    text: get("--text-main"),
+    muted: get("--text-muted"),
+    bg: get("--bg-secondary"),
+    live: get("--danger"),
+  };
+}
 
 // What a playInMpv call opened, in the shape rooms share.
 function mediaFromPlayOptions(o) {
@@ -122,6 +160,10 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
     const offTalk = api().on("mpv-talk", (state) =>
       sessionRef.current?.talk(state),
     );
+    const offChat = api().on("mpv-chat-send", (text) => {
+      if (typeof text !== "string") return;
+      Promise.resolve(sessionRef.current?.sendChat(text)).catch(() => {});
+    });
     const offHidden = api().on("watch-together-hidden", () =>
       sessionRef.current?.micOff(),
     );
@@ -129,6 +171,7 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
     window.addEventListener("blur", release);
     return () => {
       offTalk();
+      offChat();
       offHidden();
       window.removeEventListener("blur", release);
     };
@@ -163,6 +206,7 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
       onChange: () => setSt(session.state()),
       setInRoom: (inRoom) => api().watchTogether.setInRoom(inRoom),
       pushToTalk: localStorage.getItem(PTT_KEY) === "1",
+      theme: themeColors,
     });
     if (lastLoad.current) session.localLoad(lastLoad.current);
     if (fileLoaded.current) session.localFileLoaded();
@@ -352,6 +396,17 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
               ? "You control play, pause and the episode."
               : "The host controls play, pause and the episode."}
           </p>
+
+          {(st.playerOpen || st.canOpenEpisode) && (
+            <button
+              className="wt-btn wt-show-player"
+              onClick={() => sessionRef.current.showPlayer()}
+            >
+              <MonitorPlay size={16} />
+              {st.playerOpen ? "Show player" : "Open the episode"}
+            </button>
+          )}
+          <p className="wt-hint">In the player, press Enter to chat.</p>
 
           <div className="wt-voice">
             <button
