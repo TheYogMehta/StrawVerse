@@ -736,3 +736,21 @@ test("voice: someone's first mic-on updates the list", async () => {
   room.emit("trackUnsubscribed", { kind: "audio", sid: "TR_a" }, {}, ann);
   assert.ok(s.calls.changes > mid, "unsubscribed re-renders");
 });
+
+test("joins and leaves are told in the chat and in mpv", async () => {
+  const s = await joined();
+  s.session.localLoad(media);
+  const room = s.room();
+  const cid = room.addPerson("p3", "Cid");
+  room.remoteParticipants.delete("p3");
+  room.emit("participantDisconnected", cid);
+  const notes = s.session
+    .state()
+    .messages.filter((m) => m.system && !/headphones/i.test(m.text))
+    .map((m) => m.text);
+  assert.deepEqual(notes, ["Cid joined", "Cid left"]);
+  assert.deepEqual(
+    s.calls.mpv.filter((a) => a.op === "osd").map((a) => a.text),
+    ["Cid joined", "Cid left"],
+  );
+});

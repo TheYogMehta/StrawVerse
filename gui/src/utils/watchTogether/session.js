@@ -215,6 +215,12 @@ export function createSession({
     return micQueue;
   }
 
+  // A note in the chat, and in mpv while it's open.
+  function tell(text) {
+    addMessage("", text, true);
+    if (localMedia) mpv({ op: "osd", text });
+  }
+
   function personState(p) {
     const isLocal = p === room.localParticipant;
     const mic = isLocal ? micOn : Boolean(p.isMicrophoneEnabled);
@@ -266,12 +272,14 @@ export function createSession({
     });
     const nextKey = await deriveDataKey(key);
     r.on(lk.RoomEvent.DataReceived, onData)
-      .on(lk.RoomEvent.ParticipantConnected, () => {
+      .on(lk.RoomEvent.ParticipantConnected, (p) => {
         if (amHost() && localMedia)
           publish({ type: "load", media: localMedia });
-        changed();
+        tell(`${p.name || "Guest"} joined`);
       })
-      .on(lk.RoomEvent.ParticipantDisconnected, changed)
+      .on(lk.RoomEvent.ParticipantDisconnected, (p) =>
+        tell(`${p.name || "Guest"} left`),
+      )
       .on(lk.RoomEvent.ParticipantAttributesChanged, onHostChange)
       .on(lk.RoomEvent.EncryptionError, warnKey)
       .on(lk.RoomEvent.TrackSubscribed, (track) => {
