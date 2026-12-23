@@ -17,12 +17,19 @@ const cleanText = (v, max) =>
 const validTime = (t) =>
   typeof t === "number" && Number.isFinite(t) && t >= 0 && t <= MAX_T;
 
+// The guest's app looks for a downloaded copy with these names, so they must not be
+// able to point outside the library ("..", backslashes) or at the "local source".
+const pathSafe = (v) => !v.includes("\\") && !v.split("/").includes("..");
+
 function cleanMedia(m) {
   if (!m || typeof m !== "object") return null;
   const id = str(m.id, 300);
   const ep = typeof m.ep === "number" ? String(m.ep) : str(m.ep, 300);
   const provider = str(m.provider, 100);
   if (!id || !ep || !provider) return null;
+  if (!pathSafe(id) || !pathSafe(ep)) return null;
+  if (provider.trim().toLowerCase() === "local source") return null;
+  const title = cleanText(m.title, 200);
   const epNum = Number(m.epNum);
   const season =
     m.season === null || m.season === undefined ? null : Number(m.season);
@@ -35,7 +42,7 @@ function cleanMedia(m) {
     type: m.type === "Movies" ? "Movies" : "Anime",
     provider,
     subdub: m.subdub === "dub" ? "dub" : "sub",
-    title: cleanText(m.title, 200),
+    title: pathSafe(title) ? title : "",
     image: /^https?:\/\//i.test(image) ? image : "",
     malid: str(typeof m.malid === "number" ? String(m.malid) : m.malid, 20),
     isSingleMovie: m.isSingleMovie === true,

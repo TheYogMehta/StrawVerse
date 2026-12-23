@@ -30,6 +30,7 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
   const sessionRef = useRef(null);
   const lastLoad = useRef(null);
   const lastProgress = useRef(null);
+  const fileLoaded = useRef(false);
   const onLoadRef = useRef(onLoadMedia);
   const onOpenRef = useRef(onOpen);
   const [st, setSt] = useState(IDLE);
@@ -48,8 +49,9 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
   });
 
   useEffect(() => {
-    Promise.resolve(api().getSettings?.())
-      .then((s) => setServer(s?.watchTogetherServer || ""))
+    // Ask for this one key: without keys it builds the whole settings page's data.
+    Promise.resolve(api().getSettings?.(["watchTogetherServer"]))
+      .then((r) => setServer(r?.settings?.watchTogetherServer || ""))
       .catch(() => {});
   }, []);
 
@@ -58,11 +60,17 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
     const onLoad = (e) => {
       lastLoad.current = mediaFromPlayOptions(e.detail || {});
       lastProgress.current = null;
+      fileLoaded.current = false;
       sessionRef.current?.localLoad(lastLoad.current);
     };
     window.addEventListener("watch-together-local-load", onLoad);
+    const offLoaded = api().on("mpv-file-loaded", () => {
+      fileLoaded.current = true;
+      sessionRef.current?.localFileLoaded();
+    });
     const offProgress = api().on("mpv-progress", (p) => {
-      if (typeof p?.currentTime !== "number") return;
+      // Until the new file is open, mpv still reports the previous episode.
+      if (typeof p?.currentTime !== "number" || !fileLoaded.current) return;
       lastProgress.current = {
         currentTime: p.currentTime,
         paused: Boolean(p.paused),
@@ -72,10 +80,12 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
     const offClosed = api().on("mpv-closed", () => {
       lastLoad.current = null;
       lastProgress.current = null;
+      fileLoaded.current = false;
       sessionRef.current?.localPlayerClosed();
     });
     return () => {
       window.removeEventListener("watch-together-local-load", onLoad);
+      offLoaded();
       offProgress();
       offClosed();
     };
@@ -106,11 +116,27 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
         api()
           .watchTogether.mpv(action)
           .catch(() => {}),
-      onLoadMedia: (media) => onLoadRef.current(media),
+      onLoadMedia: async (media) => {
+        const check = api().watchTogether.hasProvider;
+        const ok = check
+          ? await check(media.type, media.provider).catch(() => true)
+          : true;
+        if (!ok) {
+          Swal.fire({
+            ...swalTheme,
+            icon: "info",
+            title: "Extension needed",
+            text: `The host is watching with the "${media.provider}" extension. Install it from Extensions to watch along.`,
+          });
+          return;
+        }
+        onLoadRef.current(media);
+      },
       onChange: () => setSt(session.state()),
       setInRoom: (inRoom) => api().watchTogether.setInRoom(inRoom),
     });
     if (lastLoad.current) session.localLoad(lastLoad.current);
+    if (fileLoaded.current) session.localFileLoaded();
     if (lastProgress.current) session.localProgress(lastProgress.current);
     sessionRef.current = session;
     return session;

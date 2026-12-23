@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { planSync, DRIFT_SEC, SEEK_COOLDOWN_MS } from "./sync.js";
+import { planSync, DRIFT_SEC, SEEK_COOLDOWN_MS, MAX_LEAD_SEC } from "./sync.js";
 
 const now = 100_000;
 
@@ -44,7 +44,7 @@ test(`more than ${DRIFT_SEC} s off: seek to the host`, () => {
   const local = { t: 50, paused: false, at: now };
   assert.deepEqual(
     planSync({ host: { t: 10, playing: true }, local, now, lastSeekAt: 0 }),
-    { seek: 10 },
+    { seek: 10, lead: 0 },
   );
 });
 
@@ -64,7 +64,7 @@ test("our position moves on while playing since the last report", () => {
       now,
       lastSeekAt: 0,
     }),
-    { seek: 10 },
+    { seek: 10, lead: 0 },
   );
 });
 
@@ -86,6 +86,56 @@ test("pause and seek together", () => {
   const local = { t: 50, paused: false, at: now };
   assert.deepEqual(
     planSync({ host: { t: 10, playing: false }, local, now, lastSeekAt: 0 }),
-    { pause: true, seek: 10 },
+    { pause: true, seek: 10, lead: 0 },
+  );
+});
+
+test("still behind right after a seek: aim ahead by what the seek cost", () => {
+  // We sought 4 s ago; buffering ate 4 s, so we're 4 s behind again.
+  const local = { t: 96, paused: false, at: now };
+  const plan = planSync({
+    host: { t: 100, playing: true },
+    local,
+    now,
+    lastSeekAt: now - 4000,
+    lead: 0,
+  });
+  assert.deepEqual(plan, { seek: 104, lead: 4 });
+});
+
+test("overshot after a seek: aim less far ahead next time", () => {
+  const local = { t: 105, paused: false, at: now };
+  const plan = planSync({
+    host: { t: 100, playing: true },
+    local,
+    now,
+    lastSeekAt: now - 4000,
+    lead: 4,
+  });
+  assert.deepEqual(plan, { seek: 100, lead: 0 });
+});
+
+test("the lead is capped, and not used while the host is paused", () => {
+  const local = { t: 50, paused: false, at: now };
+  assert.equal(
+    planSync({
+      host: { t: 100, playing: true },
+      local,
+      now,
+      lastSeekAt: now - 4000,
+      lead: 8,
+    }).lead,
+    MAX_LEAD_SEC,
+  );
+  const paused = { t: 50, paused: true, at: now };
+  assert.equal(
+    planSync({
+      host: { t: 100, playing: false },
+      local: paused,
+      now,
+      lastSeekAt: now - 4000,
+      lead: 5,
+    }).seek,
+    100,
   );
 });

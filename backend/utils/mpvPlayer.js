@@ -2055,6 +2055,10 @@ async function playInMpv(window, options) {
     client = await connectIpc(ipcPath, 0, currentRequestId);
     global.activeMpvClient = client;
     logger.info(`[MPV IPC] Successfully connected to IPC socket: ${ipcPath}`);
+    // A new mpv has only this file, so its reports are about it from here on.
+    if (window && window.webContents && !window.isDestroyed()) {
+      window.webContents.send("mpv-file-loaded");
+    }
     client.write(
       JSON.stringify({
         command: ["set_property", "user-data/strawverse-loading", ""],
@@ -2274,6 +2278,9 @@ async function playInMpv(window, options) {
       try {
         const msg = JSON.parse(dataStr);
         if (msg.event === "file-loaded") {
+          if (window && window.webContents && !window.isDestroyed()) {
+            window.webContents.send("mpv-file-loaded");
+          }
           hasTriggeredAutoNext = false;
           if (!paused && activePlayStartMs === null) {
             activePlayStartMs = Date.now();

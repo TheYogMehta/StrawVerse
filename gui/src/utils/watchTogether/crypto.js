@@ -2,8 +2,9 @@
 // LiveKit's own data encryption can't be used for this: in livekit-client 2.26 an
 // encrypted packet arrives marked as unencrypted, and one with a wrong key is dropped
 // silently, so the app could neither refuse plain data nor warn about a wrong key.
-// Sealed format: version byte (1) | 12-byte IV | AES-256-GCM ciphertext; the sender's
-// identity is bound in as additional data, so a message can't be passed off as someone else's.
+// Sealed format: version byte (1) | 12-byte IV | AES-256-GCM ciphertext of
+// (8-byte big-endian counter | message). The additional data names the room and sender,
+// so a message can't be passed off as someone else's; the counter lets receivers drop replays.
 
 const VERSION = 1;
 const enc = new TextEncoder();
@@ -35,13 +36,16 @@ export async function deriveDataKey(linkKey) {
   );
 }
 
-export async function seal(key, bytes, identity) {
+export async function seal(key, bytes, aad, seq) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
+  const plain = new Uint8Array(8 + bytes.length);
+  new DataView(plain.buffer).setBigUint64(0, BigInt(seq));
+  plain.set(bytes, 8);
   const ct = new Uint8Array(
     await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv, additionalData: enc.encode(identity) },
+      { name: "AES-GCM", iv, additionalData: enc.encode(aad) },
       key,
-      bytes,
+      plain,
     ),
   );
   const out = new Uint8Array(1 + iv.length + ct.length);
@@ -51,25 +55,28 @@ export async function seal(key, bytes, identity) {
   return out;
 }
 
-// null when it isn't ours: wrong key, other sender, tampered or not encrypted at all.
-export async function open(key, sealed, identity) {
+// {seq, bytes}, or null when it isn't ours: wrong key, room or sender, tampered or plain.
+export async function open(key, sealed, aad) {
   if (
     !(sealed instanceof Uint8Array) ||
-    sealed.length < 13 + 16 ||
+    sealed.length < 13 + 16 + 8 ||
     sealed[0] !== VERSION
   )
     return null;
   try {
-    const plain = await crypto.subtle.decrypt(
-      {
-        name: "AES-GCM",
-        iv: sealed.subarray(1, 13),
-        additionalData: enc.encode(identity),
-      },
-      key,
-      sealed.subarray(13),
+    const plain = new Uint8Array(
+      await crypto.subtle.decrypt(
+        {
+          name: "AES-GCM",
+          iv: sealed.subarray(1, 13),
+          additionalData: enc.encode(aad),
+        },
+        key,
+        sealed.subarray(13),
+      ),
     );
-    return new Uint8Array(plain);
+    const seq = Number(new DataView(plain.buffer).getBigUint64(0));
+    return { seq, bytes: plain.subarray(8) };
   } catch {
     return null;
   }

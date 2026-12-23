@@ -68,7 +68,7 @@ function fakeLivekit() {
       const key = await this.dataKey();
       const out = [];
       for (const b of this.sentRaw)
-        out.push(decodeMessage(await open(key, b, "me")));
+        out.push(decodeMessage((await open(key, b, `${ROOM}|me`)).bytes));
       return out;
     }
     async lastSent() {
@@ -82,9 +82,11 @@ function fakeLivekit() {
         : await seal(
             key || (await this.dataKey()),
             bytes,
-            from?.identity || "x",
+            `${ROOM}|${from?.identity || "x"}`,
+            (this.seq = (this.seq || 0) + 1),
           );
       await this.emit("dataReceived", payload, from, 0, undefined, 0);
+      return payload;
     }
     makeHost(p) {
       p.attributes = { host: "true" };
@@ -222,6 +224,7 @@ test("host: shares the episode and ticks while playing", async () => {
   s.session.localLoad(media);
   await s.idle();
   assert.deepEqual(await room.lastSent(), { type: "load", media });
+  s.session.localFileLoaded();
   s.session.localProgress({ currentTime: 30, paused: false });
   s.tick(1000);
   await s.idle();
@@ -274,6 +277,7 @@ test("guest: follows the host's episode, play state and time", async () => {
   await room.receive(host, { type: "tick", t: 100, playing: true });
   assert.deepEqual(s.calls.mpv, []);
   s.session.localLoad(media);
+  s.session.localFileLoaded();
   s.session.localProgress({ currentTime: 5, paused: true });
   await room.receive(host, { type: "tick", t: 100, playing: true });
   assert.deepEqual(s.calls.mpv, [{ op: "play" }, { op: "seek", t: 100 }]);
@@ -296,7 +300,8 @@ test("guest: ignores sync from people who aren't host, relabelled or unencrypted
   const relabelled = await seal(
     await room.dataKey(),
     encodeMessage({ type: "load", media }),
-    "g",
+    `${ROOM}|g`,
+    99,
   );
   await room.emit("dataReceived", relabelled, host, 0, undefined, 0);
   assert.deepEqual(s.calls.loads, []);
@@ -422,7 +427,8 @@ test("a message from someone not yet listed is handled once they appear", async 
   const sealed = await seal(
     await room.dataKey(),
     encodeMessage({ type: "chat", text: "early" }),
-    "late",
+    `${ROOM}|late`,
+    1,
   );
   const handled = room.emit(
     "dataReceived",
@@ -440,4 +446,59 @@ test("a message from someone not yet listed is handled once they appear", async 
     msgs.map((m) => `${m.name}: ${m.text}`),
     ["Cid: early"],
   );
+});
+
+test("the old episode's position isn't used until the new file has loaded", async () => {
+  const s = setup();
+  await s.session.create({ server: "http://wt", name: "Ann" });
+  const room = s.room();
+  room.makeHost(room.localParticipant);
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  s.session.localProgress({ currentTime: 1420, paused: false });
+  // switch to the next episode: the old file still reports 1420 s while the new one loads
+  const next = { ...media, ep: "show-1|4", epNum: 4 };
+  s.session.localLoad(next);
+  s.session.localProgress({ currentTime: 1420, paused: true });
+  s.tick(1000);
+  await s.idle();
+  const ticks = (await room.sent()).filter((m) => m.type === "tick");
+  assert.deepEqual(ticks, [], "nothing from the old file");
+  const before = ticks.length;
+  s.session.localFileLoaded();
+  s.session.localProgress({ currentTime: 2, paused: false });
+  s.tick(1000);
+  await s.idle();
+  const after = (await room.sent())
+    .filter((m) => m.type === "tick")
+    .slice(before);
+  assert.ok(
+    after.length > 0 && after.every((t) => t.t < 10),
+    JSON.stringify(after),
+  );
+});
+
+test("replayed or other-room messages are dropped", async () => {
+  const s = setup();
+  await s.session.join({
+    link: `strawverse://watch-together/${ROOM}?k=${makeRoomKey()}`,
+    defaultServer: "http://wt",
+    name: "Bob",
+  });
+  const room = s.room();
+  const ann = room.addPerson("h", "Ann", true);
+  const sealed = await room.receive(ann, { type: "chat", text: "once" });
+  await room.emit("dataReceived", sealed, ann, 0, undefined, 0);
+  const otherRoom = await seal(
+    await room.dataKey(),
+    encodeMessage({ type: "chat", text: "elsewhere" }),
+    `ZZZZZZZZZZZZZZZZZZZZZZ|h`,
+    500,
+  );
+  await room.emit("dataReceived", otherRoom, ann, 0, undefined, 0);
+  const texts = s.session
+    .state()
+    .messages.filter((m) => !m.system)
+    .map((m) => m.text);
+  assert.deepEqual(texts, ["once"]);
 });

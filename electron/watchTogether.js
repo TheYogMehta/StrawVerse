@@ -1,10 +1,10 @@
 // Main-process helpers for Watch Together (kept free of Electron so they can be tested).
 
-// The room key in a watch-together link must never reach a log file.
+// A watch-together link holds the room key, room id and server: none of it may reach a log.
 function redactProtocolUrl(text) {
   return String(text).replace(
-    /(strawverse:\/\/watch-together\/[^\s"']*?[?&]k=)[^&#\s"']*/gi,
-    "$1<hidden>",
+    /strawverse:\/\/watch-together\/[^\s"']*/gi,
+    "strawverse://watch-together/<hidden>",
   );
 }
 
@@ -36,4 +36,13 @@ function mpvCommandsFor(action) {
   }
 }
 
-module.exports = { redactProtocolUrl, mpvCommandsFor };
+// Same name matching as providerFetch, which would otherwise fall back to another extension.
+function hasProvider(pMap, name) {
+  const own = (k) =>
+    Boolean(pMap) && Object.prototype.hasOwnProperty.call(pMap, k);
+  const n = String(name || "").trim();
+  if (!n) return false;
+  return own(n) || own(`@${n}`) || (n.startsWith("@") && own(n.slice(1)));
+}
+
+module.exports = { redactProtocolUrl, mpvCommandsFor, hasProvider };

@@ -235,7 +235,11 @@ const { getUserDataPath } = require(
   path.join(backendDir, "utils", "constants"),
 );
 const appIcon = require("./appIcon");
-const { redactProtocolUrl, mpvCommandsFor } = require("./watchTogether");
+const {
+  redactProtocolUrl,
+  mpvCommandsFor,
+  hasProvider,
+} = require("./watchTogether");
 const { terminateAll: terminateFfmpeg } = require(
   path.join(backendDir, "utils", "ffmpeg"),
 );
@@ -445,6 +449,14 @@ async function backgroundModeAllows(trigger) {
 
 function showMainWindow() {
   if (global.win && !global.win.isDestroyed()) {
+    if (inBackground) {
+      // The window was only hidden (Watch Together room): leave background mode.
+      inBackground = false;
+      if (tray) {
+        tray.destroy();
+        tray = null;
+      }
+    }
     if (global.win.isMinimized()) global.win.restore();
     global.win.show();
     global.win.focus();
@@ -1276,6 +1288,13 @@ ipcMain.handle("watch-together-take-link", () => {
   pendingWatchTogetherLink = null;
   return link;
 });
+
+ipcMain.handle("watch-together-has-provider", (event, type, provider) =>
+  hasProvider(
+    type === "Movies" ? global.Movies_providers : global.Anime_providers,
+    provider,
+  ),
+);
 
 ipcMain.on("watch-together-in-room", (event, inRoom) => {
   watchTogetherInRoom = inRoom === true;

@@ -16,6 +16,7 @@ const ALLOWED_IPC_CHANNELS = new Set([
   "update-available",
   "update-downloaded",
   "mpv-started",
+  "mpv-file-loaded",
   "mpv-loading",
   "mpv-closed",
   "mpv-error",
@@ -109,6 +110,8 @@ contextBridge.exposeInMainWorld("sharedStateAPI", {
     setInRoom: (inRoom) =>
       ipcRenderer.send("watch-together-in-room", inRoom === true),
     mpv: (action) => ipcRenderer.invoke("watch-together-mpv", action),
+    hasProvider: (type, provider) =>
+      ipcRenderer.invoke("watch-together-has-provider", type, provider),
   },
 });
 

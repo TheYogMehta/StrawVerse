@@ -115,3 +115,36 @@ test("acceptMessage: sync only from the host, chat from anyone, never unencrypte
     false,
   );
 });
+
+test("load refuses ids that could point at files outside the library", () => {
+  const bad = [
+    { id: "..\\..\\Users\\x\\Desktop" },
+    { id: "../../etc" },
+    { id: "a/../../b" },
+    { id: "a\\b" },
+    { ep: "../x" },
+    { ep: "ep\\1" },
+    { provider: "local source" },
+    { provider: "Local Source" },
+  ];
+  for (const change of bad) {
+    assert.equal(roundTripLoad(change), null, JSON.stringify(change));
+  }
+});
+
+test("load keeps normal ids and drops an unsafe title", () => {
+  assert.equal(
+    roundTripLoad({ id: "tv:1399", ep: "tv:1399|s1e2" }).media.id,
+    "tv:1399",
+  );
+  assert.equal(roundTripLoad({ title: "Fate/Zero" }).media.title, "Fate/Zero");
+  assert.equal(roundTripLoad({ title: "../../Desktop" }).media.title, "");
+  assert.equal(roundTripLoad({ title: "a\\b" }).media.title, "");
+});
+
+function roundTripLoad(change) {
+  const bytes = new TextEncoder().encode(
+    JSON.stringify({ type: "load", media: { ...media, ...change } }),
+  );
+  return decodeMessage(bytes);
+}

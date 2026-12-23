@@ -38,6 +38,11 @@ export function createSession({
   let hostMedia = null; // what the host last shared
   let progress = null; // {t, paused, at} from our player
   let lastSeekAt = 0;
+  let seekLead = 0; // how far ahead to seek on a slow stream
+  let fileLoaded = false; // our player has the episode from localLoad open
+  let roomId = "";
+  let sendSeq = 0;
+  let lastSeq = new Map(); // highest counter seen per sender, to drop replays
   let wasHost = false;
   let dataKey = null;
   let inQueue = Promise.resolve(); // messages are handled in the order they came
@@ -70,7 +75,13 @@ export function createSession({
     const bytes = encodeMessage(msg);
     outQueue = outQueue
       .then(async () => {
-        const sealed = await seal(key, bytes, r.localParticipant.identity);
+        sendSeq = Math.max(sendSeq + 1, Date.now());
+        const sealed = await seal(
+          key,
+          bytes,
+          `${roomId}|${r.localParticipant.identity}`,
+          sendSeq,
+        );
         if (room === r)
           await r.localParticipant.publishData(sealed, { reliable: true });
       })
@@ -111,10 +122,12 @@ export function createSession({
       .then(async () => {
         const from = participant || (await findSender(r, identity));
         if (!from || room !== r) return;
-        const plain = await open(key, payload, from.identity);
+        const opened = await open(key, payload, `${roomId}|${from.identity}`);
         if (room !== r) return;
-        if (!plain) return warnKey();
-        handle(decodeMessage(plain), from);
+        if (!opened) return warnKey();
+        if (opened.seq <= (lastSeq.get(from.identity) ?? -1)) return; // replayed
+        lastSeq.set(from.identity, opened.seq);
+        handle(decodeMessage(opened.bytes), from);
       })
       .catch(() => {});
     return inQueue;
@@ -151,6 +164,7 @@ export function createSession({
         local: progress,
         now: now(),
         lastSeekAt,
+        lead: seekLead,
       });
       if (plan.pause !== undefined) {
         mpv({ op: plan.pause ? "pause" : "play" });
@@ -159,6 +173,7 @@ export function createSession({
       if (plan.seek !== undefined) {
         mpv({ op: "seek", t: plan.seek });
         lastSeekAt = now();
+        seekLead = plan.lead;
         progress = { ...progress, t: plan.seek, at: now() };
       }
     }
@@ -185,7 +200,7 @@ export function createSession({
     changed();
   }
 
-  async function connect({ server, roomId, key, joined }) {
+  async function connect({ server, roomId: id, key, joined }) {
     const keyProvider = new lk.ExternalE2EEKeyProvider();
     // A string key is stretched with PBKDF2, which every LiveKit SDK supports.
     await keyProvider.setKey(key);
@@ -207,6 +222,9 @@ export function createSession({
     // Set before connecting: people and messages already arrive while it connects.
     room = r;
     dataKey = nextKey;
+    roomId = id;
+    lastSeq = new Map();
+    seekLead = 0;
     messages = [];
     keyWarned = false;
     try {
@@ -217,10 +235,10 @@ export function createSession({
       throw err;
     }
     entry = {
-      roomId,
+      roomId: id,
       secret: joined.secret,
       server,
-      link: buildInviteLink({ roomId, key, server }),
+      link: buildInviteLink({ roomId: id, key, server }),
     };
     status = "connected";
     notice = "";
@@ -307,9 +325,15 @@ export function createSession({
     localLoad(media) {
       localMedia = media;
       progress = null;
+      fileLoaded = false;
       if (amHost()) publish({ type: "load", media });
     },
+    // mpv opened the file; until then its reports are about the previous episode.
+    localFileLoaded() {
+      fileLoaded = true;
+    },
     localProgress({ currentTime, paused }) {
+      if (!fileLoaded) return;
       const pausedChanged = progress && progress.paused !== paused;
       progress = { t: currentTime, paused, at: now() };
       if (pausedChanged) hostTick();

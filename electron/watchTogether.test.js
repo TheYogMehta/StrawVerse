@@ -4,18 +4,19 @@ const { redactProtocolUrl, mpvCommandsFor } = require("./watchTogether");
 
 const KEY = "a".repeat(43);
 
-test("redactProtocolUrl hides the room key, wherever it is in the text", () => {
-  const url = `strawverse://watch-together/AbCdEfGhIjKlMnOpQrStUv?k=${KEY}&s=http%3A%2F%2Fx`;
-  for (const text of [
-    url,
-    `"${url}"`,
-    `args: ["app.exe","${url}"]`,
-    `strawverse://watch-together/x?s=y&k=${KEY}`,
-  ]) {
+test("redactProtocolUrl hides the whole watch-together link: room, key and server", () => {
+  const url = `strawverse://watch-together/AbCdEfGhIjKlMnOpQrStUv?k=${KEY}&s=http%3A%2F%2F192.168.2.15%3A7890`;
+  for (const text of [url, `"${url}"`, `args: ["app.exe","${url}"]`]) {
     const out = redactProtocolUrl(text);
-    assert.ok(!out.includes(KEY), out);
-    assert.match(out, /k=<hidden>/);
+    for (const secret of [KEY, "AbCdEfGhIjKlMnOpQrStUv", "192.168"]) {
+      assert.ok(!out.includes(secret), out);
+    }
+    assert.match(out, /strawverse:\/\/watch-together\/<hidden>/);
   }
+  assert.equal(
+    redactProtocolUrl(`["a.exe","${url}","--flag"]`),
+    '["a.exe","strawverse://watch-together/<hidden>","--flag"]',
+  );
 });
 
 test("redactProtocolUrl leaves other links alone", () => {
@@ -62,4 +63,16 @@ test("osd text is capped and has no mpv property expansion", () => {
   });
   assert.ok(text.length <= 300);
   assert.ok(!text.includes("${"));
+});
+
+test("hasProvider matches installed extensions the way providerFetch does", () => {
+  const { hasProvider } = require("./watchTogether");
+  const pMap = { HiAnime: {}, "@owner/Other": {} };
+  assert.equal(hasProvider(pMap, "HiAnime"), true);
+  assert.equal(hasProvider(pMap, "@HiAnime"), true);
+  assert.equal(hasProvider(pMap, "owner/Other"), true);
+  assert.equal(hasProvider(pMap, "Missing"), false);
+  assert.equal(hasProvider(undefined, "HiAnime"), false);
+  assert.equal(hasProvider(pMap, ""), false);
+  assert.equal(hasProvider(pMap, "__proto__"), false);
 });
