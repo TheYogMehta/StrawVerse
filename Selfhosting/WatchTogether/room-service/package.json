@@ -1,0 +1,18 @@
+{
+  "name": "strawverse-watch-together",
+  "version": "1.0.0",
+  "description": "Room service for StrawVerse Watch Together (runs next to a LiveKit server)",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node --env-file=../.env server.js",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "livekit-server-sdk": "2.21.0"
+  }
+}
