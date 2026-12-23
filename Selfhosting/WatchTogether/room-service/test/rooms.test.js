@@ -45,6 +45,7 @@ test("host leaving passes host to longest-present connected participant", () => 
 
 test("guest leaving changes nothing about the host", () => {
   const { s, roomId } = roomWith("u1", "u2");
+  s.markConnected(roomId, "u1");
   s.markConnected(roomId, "u2");
   assert.deepEqual(s.removeParticipant(roomId, "u2"), { wasHost: false, nextHost: null });
   assert.equal(s.hostIdentity(roomId), "u1");
@@ -87,5 +88,32 @@ test("a room left without a host gets the next one who connects", () => {
   assert.equal(s.markConnected(roomId, "u2"), "u2");
   assert.equal(s.hostIdentity(roomId), "u2");
   const again = roomWith("h", "g");
+  assert.equal(again.s.markConnected(again.roomId, "h"), "h");
   assert.equal(again.s.markConnected(again.roomId, "g"), null);
+});
+
+test("leaving keeps the participant; the host role moves on and they return as a guest", () => {
+  const { s, roomId, secrets } = roomWith("u1", "u2");
+  s.markConnected(roomId, "u1");
+  s.markConnected(roomId, "u2");
+  assert.deepEqual(s.markDisconnected(roomId, "u1"), { wasHost: true, nextHost: "u2" });
+  assert.equal(s.hasParticipant(roomId, "u1"), true);
+  assert.equal(s.connectedCount(roomId), 1);
+  assert.equal(s.markConnected(roomId, "u1"), null);
+  assert.deepEqual(s.findBySecret(roomId, secrets[0]), { identity: "u1", isHost: false });
+  assert.equal(s.connectedCount(roomId), 2);
+});
+
+test("the host reconnecting is host again and is reported, so the app can re-mark them", () => {
+  const { s, roomId } = roomWith("u1", "u2");
+  assert.equal(s.markConnected(roomId, "u1"), "u1");
+  assert.deepEqual(s.markDisconnected(roomId, "u1"), { wasHost: true, nextHost: null });
+  assert.equal(s.markConnected(roomId, "u1"), "u1");
+});
+
+test("a creator who never connects doesn't block the room: the first to connect is host", () => {
+  const { s, roomId, secrets } = roomWith("creator", "g");
+  assert.equal(s.markConnected(roomId, "g"), "g");
+  assert.deepEqual(s.findBySecret(roomId, secrets[1]), { identity: "g", isHost: true });
+  assert.equal(s.markConnected(roomId, "creator"), null);
 });

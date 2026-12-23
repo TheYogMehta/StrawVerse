@@ -22,15 +22,35 @@ function createRoomStore({ randomBytes = crypto.randomBytes } = {}) {
     return { secret };
   }
 
-  // Returns the identity when connecting made this participant host (the room had none).
+  // Returns the identity when this participant is host after connecting: the
+  // host themselves, or anyone connecting while the host isn't connected.
   function markConnected(roomId, identity) {
     const room = rooms.get(roomId);
     const p = room?.participants.get(identity);
     if (!p) return null;
     p.connected = true;
-    if (room.hostIdentity !== null) return null;
+    const host = room.participants.get(room.hostIdentity);
+    if (room.hostIdentity !== identity && host?.connected) return null;
     room.hostIdentity = identity;
     return identity;
+  }
+
+  function passHostOn(room) {
+    let next = null;
+    for (const [id, p] of room.participants) {
+      if (p.connected && id !== room.hostIdentity && (!next || p.order < next.order)) next = { id, order: p.order };
+    }
+    room.hostIdentity = next ? next.id : null;
+    return { wasHost: true, nextHost: room.hostIdentity };
+  }
+
+  // Left LiveKit: kept (they may reconnect with the same token), but no longer host.
+  function markDisconnected(roomId, identity) {
+    const room = rooms.get(roomId);
+    const p = room?.participants.get(identity);
+    if (!p) return { wasHost: false, nextHost: null };
+    p.connected = false;
+    return room.hostIdentity === identity ? passHostOn(room) : { wasHost: false, nextHost: null };
   }
 
   function findBySecret(roomId, secret) {
@@ -47,20 +67,17 @@ function createRoomStore({ randomBytes = crypto.randomBytes } = {}) {
 
   function removeParticipant(roomId, identity) {
     const room = rooms.get(roomId);
-    if (!room || !room.participants.delete(identity)) return { wasHost: false, nextHost: null };
-    if (room.hostIdentity !== identity) return { wasHost: false, nextHost: null };
-    let next = null;
-    for (const [id, p] of room.participants) {
-      if (p.connected && (!next || p.order < next.order)) next = { id, order: p.order };
-    }
-    room.hostIdentity = next ? next.id : null;
-    return { wasHost: true, nextHost: room.hostIdentity };
+    if (!room || !room.participants.has(identity)) return { wasHost: false, nextHost: null };
+    const result = room.hostIdentity === identity ? passHostOn(room) : { wasHost: false, nextHost: null };
+    room.participants.delete(identity);
+    return result;
   }
 
   return {
     create,
     addParticipant,
     markConnected,
+    markDisconnected,
     findBySecret,
     removeParticipant,
     has: (roomId) => rooms.has(roomId),
@@ -68,6 +85,11 @@ function createRoomStore({ randomBytes = crypto.randomBytes } = {}) {
     delete: (roomId) => void rooms.delete(roomId),
     count: () => rooms.size,
     size: (roomId) => rooms.get(roomId)?.participants.size ?? 0,
+    connectedCount(roomId) {
+      let n = 0;
+      for (const p of rooms.get(roomId)?.participants.values() ?? []) if (p.connected) n++;
+      return n;
+    },
     hostIdentity: (roomId) => rooms.get(roomId)?.hostIdentity ?? null,
     setHost(roomId, identity) {
       const room = rooms.get(roomId);

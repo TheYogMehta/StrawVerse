@@ -40,7 +40,7 @@ test("create returns a host token for a 22-char room", async (t) => {
   assert.equal(p.video.canPublishData, true);
   assert.equal(p.video.canUpdateOwnMetadata, false);
   assert.deepEqual(p.video.canPublishSources, ["microphone"]);
-  assert.equal(p.attributes.host, "true");
+  assert.equal(p.attributes?.host, undefined); // set by the server once the host connects
   assert.ok(p.exp - p.nbf <= 6 * 3600);
 });
 
@@ -88,10 +88,15 @@ test("join rate limit: 10 per minute per IP", async (t) => {
   assert.equal(last.headers.get("retry-after"), String(last.body.retryAfterSec));
 });
 
-test("room full → 409", async (t) => {
+test("room full → 409 once the seats are taken by connected people", async (t) => {
   const { call } = await startApp(t, { maxParticipants: 2 });
   const room = (await call("POST", "/rooms", {})).body;
+  const guest = (await call("POST", `/rooms/${room.roomId}/join`, {})).body;
+  // Tokens nobody used don't take seats.
   assert.equal((await call("POST", `/rooms/${room.roomId}/join`, {})).status, 200);
+  for (const identity of [room.identity, guest.identity]) {
+    await call("POST", "/livekit-webhook", { event: "participant_joined", room: { name: room.roomId }, participant: { identity } }, { authorization: "good" });
+  }
   const r = await call("POST", `/rooms/${room.roomId}/join`, {});
   assert.equal(r.status, 409);
   assert.equal(r.body.error, "room_full");
@@ -160,4 +165,25 @@ test("LiveKit down → 502 and no room is kept", async (t) => {
   const r = await call("POST", "/rooms", {});
   assert.equal(r.status, 502);
   assert.equal(r.body.error, "livekit_unavailable");
+});
+
+test("IPv6 clients share a limit per /64, IPv4-mapped addresses count as IPv4", async (t) => {
+  const { call } = await startApp(t, { trustProxy: true });
+  const statuses = [];
+  for (let i = 0; i < 11; i++) {
+    statuses.push((await call("POST", "/rooms", {}, { "x-forwarded-for": `2001:db8:1:2::${i + 1}` })).status);
+  }
+  assert.equal(statuses[10], 429);
+  assert.equal((await call("POST", "/rooms", {}, { "x-forwarded-for": "2001:db8:1:3::1" })).status, 201);
+  for (let i = 0; i < 10; i++) await call("POST", "/rooms", {}, { "x-forwarded-for": "10.9.9.9" });
+  assert.equal((await call("POST", "/rooms", {}, { "x-forwarded-for": "::ffff:10.9.9.9" })).status, 429);
+});
+
+test("an overall room cap answers 503", async (t) => {
+  const { call } = await startApp(t, { trustProxy: true, maxRooms: 2 });
+  assert.equal((await call("POST", "/rooms", {}, { "x-forwarded-for": "10.0.0.1" })).status, 201);
+  assert.equal((await call("POST", "/rooms", {}, { "x-forwarded-for": "10.0.0.2" })).status, 201);
+  const r = await call("POST", "/rooms", {}, { "x-forwarded-for": "10.0.0.3" });
+  assert.equal(r.status, 503);
+  assert.equal(r.body.error, "server_busy");
 });

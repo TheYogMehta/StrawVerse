@@ -3,6 +3,10 @@ const assert = require("node:assert/strict");
 const { startApp, fakeLivekit } = require("./helpers");
 const { createRoomStore } = require("../rooms");
 
+// Identities the service marked as host, in order.
+const hostMarks = (livekit) =>
+  livekit.calls.filter((c) => c[0] === "updateParticipant" && c[3]?.attributes?.host === "true").map((c) => c[2]);
+
 async function roomWithGuests(t, guests = 1, options = {}) {
   const store = createRoomStore();
   const app = await startApp(t, { store, ...options });
@@ -77,9 +81,7 @@ test("host leaving promotes the next connected participant", async (t) => {
   await hook("participant_joined", guests[0].identity);
   await hook("participant_joined", guests[1].identity);
   assert.equal((await hook("participant_left", host.identity)).status, 200);
-  assert.deepEqual(livekit.calls.find((c) => c[0] === "updateParticipant"), [
-    "updateParticipant", roomId, guests[0].identity, { attributes: { host: "true" } },
-  ]);
+  assert.deepEqual(hostMarks(livekit), [host.identity, guests[0].identity]);
   const r = await call("POST", `/rooms/${roomId}/kick`, { secret: guests[0].secret, identity: guests[1].identity });
   assert.equal(r.status, 200);
 });
@@ -88,17 +90,16 @@ test("host leaving with only never-connected guests promotes nobody, until one c
   const { livekit, host, guests, hook, roomId } = await roomWithGuests(t, 1);
   await hook("participant_joined", host.identity);
   await hook("participant_left", host.identity);
-  assert.equal(livekit.count("updateParticipant"), 0);
+  assert.deepEqual(hostMarks(livekit), [host.identity]);
   await hook("participant_joined", guests[0].identity);
-  assert.deepEqual(livekit.calls.find((c) => c[0] === "updateParticipant"), [
-    "updateParticipant", roomId, guests[0].identity, { attributes: { host: "true" } },
-  ]);
+  assert.deepEqual(hostMarks(livekit), [host.identity, guests[0].identity]);
 });
 
 test("a guest leaving frees a seat", async (t) => {
-  const { call, guests, roomId, hook } = await roomWithGuests(t, 1, { maxParticipants: 2 });
-  assert.equal((await call("POST", `/rooms/${roomId}/join`, {})).status, 409);
+  const { call, host, guests, roomId, hook } = await roomWithGuests(t, 1, { maxParticipants: 2 });
+  await hook("participant_joined", host.identity);
   await hook("participant_joined", guests[0].identity);
+  assert.equal((await call("POST", `/rooms/${roomId}/join`, {})).status, 409);
   await hook("participant_left", guests[0].identity);
   assert.equal((await call("POST", `/rooms/${roomId}/join`, {})).status, 200);
 });
@@ -129,4 +130,52 @@ test("webhook bodies larger than 4 KB are accepted", async (t) => {
   const { call, roomId } = await roomWithGuests(t, 0);
   const body = JSON.stringify({ event: "room_finished", room: { name: roomId, metadata: "x".repeat(20000) } });
   assert.equal((await call("POST", "/livekit-webhook", body, { authorization: "good" })).status, 200);
+});
+
+test("the host gets the host mark when they connect", async (t) => {
+  const { livekit, host, roomId, hook } = await roomWithGuests(t, 1);
+  await hook("participant_joined", host.identity);
+  assert.deepEqual(livekit.calls.find((c) => c[0] === "updateParticipant"), [
+    "updateParticipant", roomId, host.identity, { attributes: { host: "true" } },
+  ]);
+});
+
+test("an old host reconnecting after the hand-over comes back as a guest", async (t) => {
+  const { call, livekit, host, guests, roomId, hook } = await roomWithGuests(t, 1);
+  await hook("participant_joined", host.identity);
+  await hook("participant_joined", guests[0].identity);
+  await hook("participant_left", host.identity);
+  await hook("participant_joined", host.identity);
+  assert.deepEqual(hostMarks(livekit), [host.identity, guests[0].identity]);
+  assert.equal((await call("POST", `/rooms/${roomId}/end`, { secret: host.secret })).status, 403);
+  assert.equal((await call("POST", `/rooms/${roomId}/kick`, { secret: guests[0].secret, identity: host.identity })).status, 200);
+});
+
+test("a kicked person reconnecting with their old token is removed again", async (t) => {
+  const { call, livekit, host, guests, roomId, hook } = await roomWithGuests(t, 1);
+  await hook("participant_joined", host.identity);
+  await hook("participant_joined", guests[0].identity);
+  await call("POST", `/rooms/${roomId}/kick`, { secret: host.secret, identity: guests[0].identity });
+  await hook("participant_joined", guests[0].identity);
+  const removals = livekit.calls.filter((c) => c[0] === "removeParticipant");
+  assert.deepEqual(removals, [
+    ["removeParticipant", roomId, guests[0].identity],
+    ["removeParticipant", roomId, guests[0].identity],
+  ]);
+});
+
+test("a kick that races with the host leaving still leaves the room a host", async (t) => {
+  const livekit = fakeLivekit();
+  let release;
+  const { call, host, guests, roomId, hook } = await roomWithGuests(t, 2, { livekit });
+  for (const id of [host.identity, guests[0].identity, guests[1].identity]) await hook("participant_joined", id);
+  const original = livekit.removeParticipant;
+  livekit.removeParticipant = (...args) => new Promise((r) => { release = () => r(original(...args)); });
+  const kicking = call("POST", `/rooms/${roomId}/kick`, { secret: host.secret, identity: guests[0].identity });
+  while (!release) await new Promise((r) => setTimeout(r, 5));
+  await hook("participant_left", host.identity); // g0 (being kicked) becomes host
+  release();
+  assert.equal((await kicking).status, 200);
+  assert.deepEqual(hostMarks(livekit), [host.identity, guests[0].identity, guests[1].identity]);
+  assert.equal((await call("POST", `/rooms/${roomId}/end`, { secret: guests[1].secret })).status, 200);
 });

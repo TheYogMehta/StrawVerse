@@ -2,8 +2,11 @@
 // dropped as soon as their window has passed.
 function createRateLimiter({ limit, windowMs, now = Date.now }) {
   const entries = new Map();
+  let lastSweep = -Infinity;
 
   function sweep(t) {
+    if (t - lastSweep < 1000) return;
+    lastSweep = t;
     for (const [key, entry] of entries) {
       if (entry.resetAt <= t) entries.delete(key);
     }

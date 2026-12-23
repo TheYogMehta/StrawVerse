@@ -6,7 +6,7 @@ set -euo pipefail
 
 LIVEKIT_VERSION="${LIVEKIT_VERSION:-1.14.1}"
 CADDY_VERSION="${CADDY_VERSION:-2.11.9}"
-NODE_MAJOR=24
+NODE_MAJOR=24 # 22 on armv7: Node 24 has no 32-bit ARM build
 SERVICE_PORT=7890
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -47,14 +47,14 @@ done
 IS_ROOT=0
 [ "$(id -u)" = 0 ] && IS_ROOT=1
 
-for tool in curl tar sha256sum; do
+for tool in curl tar sha256sum sha512sum; do
   command -v "$tool" >/dev/null || die "$tool is required; install it and run setup.sh again"
 done
 
 case "$(uname -m)" in
   x86_64|amd64) LK_ARCH=amd64; NODE_ARCH=x64; CADDY_ARCH=amd64 ;;
   aarch64|arm64) LK_ARCH=arm64; NODE_ARCH=arm64; CADDY_ARCH=arm64 ;;
-  armv7l) LK_ARCH=armv7; NODE_ARCH=armv7l; CADDY_ARCH=armv7 ;;
+  armv7l) LK_ARCH=armv7; NODE_ARCH=armv7l; CADDY_ARCH=armv7; NODE_MAJOR=22 ;;
   *) die "unsupported CPU: $(uname -m) (supported: x86_64, aarch64, armv7l)" ;;
 esac
 
@@ -89,11 +89,11 @@ if [ -n "$DOMAIN" ] && [ "$IS_ROOT" != 1 ]; then
   die "--domain needs root (Caddy listens on ports 80 and 443). Run: sudo ./setup.sh --domain $DOMAIN"
 fi
 
-download_checked() { # url sums_url filename_in_sums output
+download_checked() { # url sums_url filename_in_sums output [hash tool]
   curl -fsSL -o "$4" "$1"
   local want got
   want="$(curl -fsSL "$2" | awk -v f="$3" '$2 == f || $2 == "*"f {print $1}')"
-  got="$(sha256sum "$4" | awk '{print $1}')"
+  got="$("${5:-sha256sum}" "$4" | awk '{print $1}')"
   [ -n "$want" ] && [ "$want" = "$got" ] || die "checksum mismatch for $3"
 }
 
@@ -142,7 +142,8 @@ if [ -n "$DOMAIN" ]; then
   else
     FILE="caddy_${CADDY_VERSION}_linux_${CADDY_ARCH}.tar.gz"
     BASE="https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}"
-    download_checked "$BASE/$FILE" "$BASE/caddy_${CADDY_VERSION}_checksums.txt" "$FILE" "$TMP/$FILE"
+    # Caddy publishes SHA-512 sums.
+    download_checked "$BASE/$FILE" "$BASE/caddy_${CADDY_VERSION}_checksums.txt" "$FILE" "$TMP/$FILE" sha512sum
     tar -xzf "$TMP/$FILE" -C "$TMP" caddy
     mv "$TMP/caddy" bin/caddy
     chmod +x bin/caddy
@@ -213,7 +214,15 @@ EOF
 } > livekit.yaml
 
 if [ -n "$DOMAIN" ]; then
+  # Caddy's error logs include client IPs and request paths (room IDs, LiveKit
+  # tokens) whenever a backend is down; keep them out of the journal.
   cat > Caddyfile <<EOF
+{
+	log default {
+		exclude http.log.error http.handlers.reverse_proxy
+	}
+}
+
 $DOMAIN {
 	@rooms path /rooms /rooms/* /health
 	handle @rooms {
@@ -235,7 +244,15 @@ say "Room service packages"
 
 if [ "$IS_ROOT" = 1 ]; then
   say "System services"
-  RUN_AS="${SUDO_USER:-root}"
+  # The services never need root; run them as the sudo user or a system user.
+  RUN_AS="${SUDO_USER:-}"
+  if [ -z "$RUN_AS" ] || [ "$RUN_AS" = root ]; then
+    RUN_AS=strawverse
+    id -u "$RUN_AS" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$RUN_AS"
+  fi
+  if ! runuser -u "$RUN_AS" -- test -x "$DIR"; then
+    die "user $RUN_AS can't open $DIR (is it inside /root?). Move this folder to e.g. /opt/strawverse-watch-together and run setup.sh again."
+  fi
   chown -R "$RUN_AS" "$DIR"
   unit() { # name description exec [extra lines]
     cat > "/etc/systemd/system/$1.service" <<EOF
@@ -249,6 +266,9 @@ User=$RUN_AS
 WorkingDirectory=$DIR
 ExecStart=$3
 Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
 ${4:-}
 
 [Install]

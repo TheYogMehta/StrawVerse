@@ -1,4 +1,5 @@
 const crypto = require("node:crypto");
+const net = require("node:net");
 const { AccessToken, TrackSource } = require("livekit-server-sdk");
 const { createRateLimiter } = require("./rateLimit");
 const { createRoomStore } = require("./rooms");
@@ -14,6 +15,18 @@ class HttpError extends Error {
     this.status = status;
     this.body = { error, ...extra };
   }
+}
+
+// Rate-limit key: IPv4 as is, IPv6 by its /64 (one home or server gets a whole /64).
+function ipKey(ip) {
+  const a = String(ip).trim().replace(/%.*$/, "");
+  if (a.toLowerCase().startsWith("::ffff:") && net.isIPv4(a.slice(7))) return a.slice(7);
+  if (!net.isIPv6(a)) return a;
+  const [head, tail] = a.split("::");
+  const h = head ? head.split(":") : [];
+  const t = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? h : [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill("0"), ...t];
+  return groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(":") + "::/64";
 }
 
 function cleanName(name) {
@@ -60,6 +73,7 @@ function createApp({
   publicLivekitUrl,
   trustProxy = false,
   maxParticipants = 16,
+  maxRooms = 500,
   store = createRoomStore(),
   limiters = {
     create: createRateLimiter({ limit: 10, windowMs: 60 * 60 * 1000 }),
@@ -69,9 +83,9 @@ function createApp({
   function clientIp(req) {
     if (trustProxy) {
       const forwarded = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
-      if (forwarded) return forwarded;
+      if (forwarded) return ipKey(forwarded);
     }
-    return req.socket.remoteAddress || "unknown";
+    return ipKey(req.socket.remoteAddress || "unknown");
   }
 
   function limit(limiter, key, cost = 1) {
@@ -97,6 +111,14 @@ function createApp({
     }
   }
 
+  async function dropFromLivekit(roomId, identity) {
+    try {
+      await livekit.removeParticipant(roomId, identity);
+    } catch (err) {
+      if (!(err?.status === 404 || err?.code === "not_found")) console.error("remove failed:", err?.message || err);
+    }
+  }
+
   async function hostRequest(req, roomId) {
     const body = parseJson(await readBody(req));
     const who = ROOM_ID.test(roomId) ? store.findBySecret(roomId, body.secret) : null;
@@ -111,7 +133,8 @@ function createApp({
       throw new HttpError(404, "participant_not_found");
     }
     await livekitCall(livekit.removeParticipant(roomId, body.identity), { notFoundOk: true });
-    store.removeParticipant(roomId, body.identity);
+    const { wasHost, nextHost } = store.removeParticipant(roomId, body.identity);
+    if (wasHost && nextHost) await makeHost(roomId, nextHost);
     return [200, { ok: true }];
   }
 
@@ -135,10 +158,15 @@ function createApp({
     const identity = event?.participant?.identity;
     if (!roomId || !store.has(roomId)) return [200, { ok: true }];
     if (event.event === "participant_joined" && identity) {
-      const newHost = store.markConnected(roomId, identity);
-      if (newHost) await makeHost(roomId, newHost);
+      // Every token we hand out stays in the store until a kick, so an unknown one was kicked.
+      if (!store.hasParticipant(roomId, identity)) {
+        await dropFromLivekit(roomId, identity);
+        return [200, { ok: true }];
+      }
+      const host = store.markConnected(roomId, identity);
+      if (host) await makeHost(roomId, host);
     } else if (event.event === "participant_left" && identity) {
-      const { wasHost, nextHost } = store.removeParticipant(roomId, identity);
+      const { wasHost, nextHost } = store.markDisconnected(roomId, identity);
       if (wasHost && nextHost) await makeHost(roomId, nextHost);
     } else if (event.event === "room_finished") {
       store.delete(roomId);
@@ -146,12 +174,13 @@ function createApp({
     return [200, { ok: true }];
   }
 
-  async function tokenFor(roomId, identity, name, isHost) {
+  // The host mark is set by the server when the host connects, never baked into a
+  // token: tokens outlive the host role.
+  async function tokenFor(roomId, identity, name) {
     const at = new AccessToken(apiKey, apiSecret, {
       identity,
       name,
       ttl: "6h",
-      attributes: isHost ? { host: "true" } : {},
     });
     at.addGrant({
       roomJoin: true,
@@ -165,17 +194,18 @@ function createApp({
     return at.toJwt();
   }
 
-  async function enter(roomId, body, isHost) {
+  async function enter(roomId, body) {
     const identity = "u_" + crypto.randomBytes(9).toString("base64url");
     const name = cleanName(body.name);
     const { secret } = store.addParticipant(roomId, { identity, name });
-    const token = await tokenFor(roomId, identity, name, isHost);
+    const token = await tokenFor(roomId, identity, name);
     return { identity, secret, token, livekitUrl: publicLivekitUrl };
   }
 
   async function createRoom(req) {
     limit(limiters.create, clientIp(req));
     const body = parseJson(await readBody(req));
+    if (store.count() >= maxRooms) throw new HttpError(503, "server_busy");
     const { roomId } = store.create();
     try {
       await livekitCall(
@@ -186,7 +216,7 @@ function createApp({
       throw err;
     }
     console.log("room created");
-    return [201, { roomId, ...(await enter(roomId, body, true)) }];
+    return [201, { roomId, ...(await enter(roomId, body)) }];
   }
 
   async function joinRoom(req, roomId) {
@@ -194,8 +224,11 @@ function createApp({
     limit(limiters.join, clientIp(req), known ? 1 : 3);
     if (!known) throw new HttpError(404, "room_not_found");
     const body = parseJson(await readBody(req));
-    if (store.size(roomId) >= maxParticipants) throw new HttpError(409, "room_full");
-    return [200, await enter(roomId, body, false)];
+    // Seats are connected people; unused tokens are capped separately.
+    if (store.connectedCount(roomId) >= maxParticipants || store.size(roomId) >= maxParticipants * 4) {
+      throw new HttpError(409, "room_full");
+    }
+    return [200, await enter(roomId, body)];
   }
 
   const routes = [

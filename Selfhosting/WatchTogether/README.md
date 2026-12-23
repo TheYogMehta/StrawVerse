@@ -19,7 +19,7 @@ StrawVerse Watch Together lets friends watch the same episode at the same time, 
 
 - Linux on x86_64, arm64 or armv7 (a home PC, a Raspberry Pi or a small VPS).
 - `curl`, `tar` and `sha256sum` (present on nearly every distribution).
-- Node.js 20 or newer. If it's missing or older, `setup.sh` downloads Node.js 24 into this folder; no root needed.
+- Node.js 20 or newer. If it's missing or older, `setup.sh` downloads Node.js into this folder (24, or 22 on 32-bit ARM); no root needed.
 
 ## Setup
 
@@ -43,7 +43,7 @@ sudo ./setup.sh --domain watch.example.com
 
 At the end, `setup.sh` prints the address to paste into **StrawVerse > Settings > Watch Together server**.
 
-- **Run as root:** it installs systemd services that start with the machine.
+- **Run as root:** it installs systemd services that start with the machine. They run as the user who ran `sudo`, or as a new `strawverse` system user when you're logged in as root; nothing runs as root. That user must be able to open this folder, so don't keep it inside `/root` (use `/opt/...` or a home folder).
 - **Without root:** it writes `start.sh`, which runs the server until you press Ctrl+C.
 
 ## Ports
@@ -85,6 +85,8 @@ All JSON over HTTP. The apps use this; it's documented for people who want to ch
 | `POST /rooms/:id/end` | `{ secret }` | host only |
 | `POST /livekit-webhook` | signed by LiveKit | joins and leaves, host hand-over, cleanup |
 
-Too many attempts get `429` with `Retry-After`: 10 room creations per hour and 10 joins per minute per IP. A join attempt for a room that doesn't exist counts three times.
+Too many attempts get `429` with `Retry-After`: 10 room creations per hour and 10 joins per minute per IP (IPv6 per /64). A join attempt for a room that doesn't exist counts three times. With 500 rooms open the server answers `503`.
+
+The host is marked by the server (participant attribute `host=true`) when they connect, never inside a token. When the host leaves, the person who has been in the room longest becomes host. A kicked person who reconnects with their old pass is removed again; with the invite link they can rejoin as someone new.
 
 Tests: `cd room-service && npm test`. To also run against a real LiveKit server: `LIVEKIT_BIN=/path/to/livekit-server npm test`.
