@@ -139,3 +139,13 @@ test("the lead is capped, and not used while the host is paused", () => {
     100,
   );
 });
+
+test("our position moves at our playback speed", () => {
+  const plan = planSync({
+    host: { t: 108, playing: true },
+    local: { t: 100, paused: false, at: 0, speed: 2 },
+    now: 4000,
+    lastSeekAt: -1e9,
+  });
+  assert.deepEqual(plan, {}, "4 s at 2x = 8 s of video: in sync");
+});

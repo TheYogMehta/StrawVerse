@@ -23,6 +23,7 @@ const media = {
 // Just enough of livekit-client for the session.
 function fakeLivekit() {
   const rooms = [];
+  const audio = [];
   class Room {
     constructor(options) {
       this.options = options;
@@ -34,6 +35,17 @@ function fakeLivekit() {
         name: "Me",
         attributes: {},
         publishData: async (bytes) => this.sentRaw.push(bytes),
+        isMicrophoneEnabled: false,
+        micCalls: [],
+        micError: null,
+        micGate: null, // a promise the next mic change waits for
+        setMicrophoneEnabled: async (on, opts) => {
+          this.localParticipant.micCalls.push([on, opts]);
+          await this.localParticipant.micGate;
+          if (this.localParticipant.micError)
+            throw this.localParticipant.micError;
+          this.localParticipant.isMicrophoneEnabled = on;
+        },
       };
       rooms.push(this);
     }
@@ -55,7 +67,16 @@ function fakeLivekit() {
     }
     // test helpers
     addPerson(identity, name, host = false) {
-      const p = { identity, name, attributes: host ? { host: "true" } : {} };
+      const p = {
+        identity,
+        name,
+        attributes: host ? { host: "true" } : {},
+        isMicrophoneEnabled: false,
+        volumes: [],
+        setVolume(v) {
+          this.volumes.push(v);
+        },
+      };
       this.remoteParticipants.set(identity, p);
       this.emit("participantConnected", p);
       return p;
@@ -100,11 +121,19 @@ function fakeLivekit() {
   }
   return {
     rooms,
+    audio,
     lk: {
       Room,
       ExternalE2EEKeyProvider,
       makeWorker: () => ({ worker: true }),
+      playAudio: (track) => audio.push(["play", track.sid]),
+      stopAudio: (track) => audio.push(["stop", track.sid]),
       RoomEvent: {
+        TrackSubscribed: "trackSubscribed",
+        TrackUnsubscribed: "trackUnsubscribed",
+        TrackMuted: "trackMuted",
+        TrackUnmuted: "trackUnmuted",
+        ActiveSpeakersChanged: "activeSpeakersChanged",
         DataReceived: "dataReceived",
         ParticipantConnected: "participantConnected",
         ParticipantDisconnected: "participantDisconnected",
@@ -122,8 +151,8 @@ function fakeLivekit() {
 }
 
 function setup() {
-  const { lk, rooms } = fakeLivekit();
-  const calls = { api: [], mpv: [], loads: [], inRoom: [] };
+  const { lk, rooms, audio } = fakeLivekit();
+  const calls = { api: [], mpv: [], loads: [], inRoom: [], changes: 0 };
   const entered = {
     identity: "me",
     secret: "sec",
@@ -150,7 +179,7 @@ function setup() {
     mpv: async (action) => calls.mpv.push(action),
     onLoadMedia: (m) => calls.loads.push(m),
     setInRoom: (v) => calls.inRoom.push(v),
-    onChange: () => {},
+    onChange: () => calls.changes++,
     now: () => clock,
     setInterval: (fn) => (timers.push(fn), timers.length),
     clearInterval: () => {},
@@ -158,6 +187,7 @@ function setup() {
   return {
     session,
     calls,
+    audio,
     idle: () => session.whenIdle(),
     room: () => rooms.at(-1),
     tick: (ms = 1000) => {
@@ -239,6 +269,7 @@ test("host: shares the episode and ticks while playing", async () => {
     type: "tick",
     t: 31.2,
     playing: false,
+    speed: 1,
   });
   // a newcomer gets the episode again
   room.addPerson("p2", "Bob");
@@ -501,4 +532,416 @@ test("replayed or other-room messages are dropped", async () => {
     .messages.filter((m) => !m.system)
     .map((m) => m.text);
   assert.deepEqual(texts, ["once"]);
+});
+
+// ---- voice ----
+
+async function joined() {
+  const s = setup();
+  await s.session.join({
+    link: `strawverse://watch-together/${ROOM}?k=${makeRoomKey()}`,
+    defaultServer: "http://wt",
+    name: "Bob",
+  });
+  return s;
+}
+
+test("voice: the mic starts off and the headphones tip is shown", async () => {
+  const s = await joined();
+  assert.equal(s.session.state().micOn, false);
+  assert.deepEqual(s.room().localParticipant.micCalls, []);
+  assert.ok(
+    s.session
+      .state()
+      .messages.some((m) => m.system && /headphones/i.test(m.text)),
+  );
+});
+
+test("voice: toggling the mic turns it on with echo cancellation, then off", async () => {
+  const s = await joined();
+  await s.session.toggleMic();
+  const [on, opts] = s.room().localParticipant.micCalls[0];
+  assert.equal(on, true);
+  assert.equal(opts.echoCancellation, true);
+  assert.equal(opts.noiseSuppression, true);
+  assert.equal(s.session.state().micOn, true);
+  await s.session.toggleMic();
+  assert.equal(s.session.state().micOn, false);
+});
+
+test("voice: a mic that can't be used is reported and stays off", async () => {
+  const s = await joined();
+  s.room().localParticipant.micError = new Error("Permission denied");
+  await s.session.toggleMic();
+  assert.equal(s.session.state().micOn, false);
+  assert.ok(
+    s.session
+      .state()
+      .messages.some((m) => m.system && /microphone/i.test(m.text)),
+  );
+});
+
+test("voice: the talk key toggles, or with push-to-talk works while held", async () => {
+  const s = await joined();
+  await s.session.talk("down");
+  await s.session.talk("up");
+  assert.equal(s.session.state().micOn, true, "tap turns it on");
+  await s.session.talk("down");
+  assert.equal(s.session.state().micOn, false, "next tap turns it off");
+  await s.session.talk("up");
+
+  s.session.setPushToTalk(true);
+  assert.equal(s.session.state().pushToTalk, true);
+  await s.session.talk("down");
+  assert.equal(s.session.state().micOn, true, "held: on");
+  await s.session.talk("up");
+  assert.equal(s.session.state().micOn, false, "released: off");
+});
+
+test("voice: switching to push-to-talk turns an open mic off", async () => {
+  const s = await joined();
+  await s.session.toggleMic();
+  s.session.setPushToTalk(true);
+  await s.idle();
+  assert.equal(s.session.state().micOn, false);
+});
+
+test("voice: mic changes show in mpv while the player is open", async () => {
+  const s = await joined();
+  s.session.localLoad(media);
+  await s.session.toggleMic();
+  assert.deepEqual(s.calls.mpv.at(-1), { op: "osd", text: "Mic on" });
+  await s.session.toggleMic();
+  assert.deepEqual(s.calls.mpv.at(-1), { op: "osd", text: "Mic off" });
+});
+
+test("voice: others' audio is played and stopped, video never", async () => {
+  const s = await joined();
+  const room = s.room();
+  const ann = room.addPerson("h", "Ann", true);
+  room.emit("trackSubscribed", { kind: "audio", sid: "TR_a" }, {}, ann);
+  room.emit("trackSubscribed", { kind: "video", sid: "TR_v" }, {}, ann);
+  room.emit("trackUnsubscribed", { kind: "audio", sid: "TR_a" }, {}, ann);
+  assert.deepEqual(s.audio, [
+    ["play", "TR_a"],
+    ["stop", "TR_a"],
+  ]);
+});
+
+test("voice: who is speaking, whose mic is on, and per-person volume", async () => {
+  const s = await joined();
+  const room = s.room();
+  const ann = room.addPerson("h", "Ann", true);
+  room.addPerson("p3", "Cid");
+  ann.isMicrophoneEnabled = true;
+  room.emit("trackUnmuted", {}, ann);
+  room.emit("activeSpeakersChanged", [ann]);
+  const people = () =>
+    Object.fromEntries(s.session.state().people.map((p) => [p.name, p]));
+  assert.equal(people().Ann.speaking, true);
+  assert.equal(people().Ann.micOn, true);
+  assert.equal(people().Cid.speaking, false);
+  assert.equal(people().Cid.micOn, false);
+  s.session.setVolume("h", 0.4);
+  s.session.setVolume("h", 7);
+  assert.deepEqual(ann.volumes, [0.4, 1]);
+  assert.equal(people().Ann.volume, 1);
+  assert.equal(people().Cid.volume, 1);
+  room.emit("activeSpeakersChanged", []);
+  assert.equal(people().Ann.speaking, false);
+});
+
+test("voice: leaving resets the mic state", async () => {
+  const s = await joined();
+  await s.session.toggleMic();
+  await s.session.leave();
+  assert.equal(s.session.state().micOn, false);
+});
+
+test("voice: nobody shows as speaking with their mic off", async () => {
+  const s = await joined();
+  const room = s.room();
+  const ann = room.addPerson("h", "Ann", true);
+  await s.session.toggleMic();
+  ann.isMicrophoneEnabled = true;
+  room.emit("activeSpeakersChanged", [room.localParticipant, ann]);
+  await s.session.toggleMic();
+  ann.isMicrophoneEnabled = false;
+  room.emit("trackMuted", {}, ann);
+  const people = s.session.state().people;
+  assert.deepEqual(
+    people.map((p) => [p.name, p.speaking]),
+    [
+      ["Me", false],
+      ["Ann", false],
+    ],
+  );
+});
+
+test("voice: muting releases the microphone, not just silences it", async () => {
+  const s = await joined();
+  assert.equal(s.room().options.publishDefaults?.stopMicTrackOnMute, true);
+});
+
+test("voice: micOff turns the mic off (window hidden)", async () => {
+  const s = await joined();
+  s.session.localLoad(media);
+  await s.session.toggleMic();
+  await s.session.micOff();
+  assert.equal(s.session.state().micOn, false);
+  assert.deepEqual(s.calls.mpv.at(-1), { op: "osd", text: "Mic off" });
+});
+
+test("voice: closing the player lets go of push-to-talk", async () => {
+  const s = await joined();
+  s.session.setPushToTalk(true);
+  await s.session.talk("down");
+  s.session.localPlayerClosed();
+  await s.idle();
+  assert.equal(s.session.state().micOn, false);
+});
+
+test("voice: leaving while the mic is still starting", async () => {
+  for (const fails of [false, true]) {
+    const s = await joined();
+    const lp = s.room().localParticipant;
+    let release;
+    lp.micGate = new Promise((r) => (release = r));
+    if (fails)
+      lp.micError = new Error("cannot publish track when not connected");
+    const pending = s.session.toggleMic();
+    while (!lp.micCalls.length) await new Promise((r) => setTimeout(r, 0));
+    await s.session.leave();
+    release();
+    await pending;
+    assert.equal(s.session.state().micOn, false);
+    assert.ok(
+      !s.session
+        .state()
+        .messages.some((m) => /use your microphone/.test(m.text)),
+      "no error from the old room",
+    );
+  }
+});
+
+test("voice: someone's first mic-on updates the list", async () => {
+  const s = await joined();
+  const room = s.room();
+  const ann = room.addPerson("h", "Ann", true);
+  const before = s.calls.changes;
+  ann.isMicrophoneEnabled = true;
+  room.emit("trackSubscribed", { kind: "audio", sid: "TR_a" }, {}, ann);
+  assert.ok(s.calls.changes > before, "subscribed re-renders");
+  const mid = s.calls.changes;
+  ann.isMicrophoneEnabled = false;
+  room.emit("trackUnsubscribed", { kind: "audio", sid: "TR_a" }, {}, ann);
+  assert.ok(s.calls.changes > mid, "unsubscribed re-renders");
+});
+
+test("joins and leaves are told in the chat and in mpv", async () => {
+  const s = await joined();
+  s.session.localLoad(media);
+  const room = s.room();
+  const cid = room.addPerson("p3", "Cid");
+  room.remoteParticipants.delete("p3");
+  room.emit("participantDisconnected", cid);
+  const notes = s.session
+    .state()
+    .messages.filter((m) => m.system && !/headphones/i.test(m.text))
+    .map((m) => m.text);
+  assert.deepEqual(notes, ["Cid joined", "Cid left"]);
+  assert.deepEqual(
+    s.calls.mpv.filter((a) => a.op === "osd").map((a) => a.text),
+    ["Cid joined", "Cid left"],
+  );
+});
+
+test("an episode whose player never opened is opened again when the host shares it", async () => {
+  const s = await joined();
+  const room = s.room();
+  const ann = room.addPerson("h", "Ann", true);
+  s.session.localLoad(media); // our player was asked to open it, then failed
+  await room.receive(ann, { type: "load", media });
+  assert.equal(s.calls.loads.length, 1, "asked to open it again");
+
+  s.session.localFileLoaded(); // this time it opened
+  await room.receive(ann, { type: "load", media: { ...media, ep: "other" } });
+  await room.receive(ann, { type: "load", media });
+  assert.equal(s.calls.loads.length, 2, "already open: not opened twice");
+});
+
+// ---- playback speed ----
+
+async function hosting() {
+  const s = await joined();
+  const room = s.room();
+  room.localParticipant.attributes = { host: "true" };
+  room.emit(
+    "participantAttributesChanged",
+    room.localParticipant.attributes,
+    room.localParticipant,
+  );
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  return s;
+}
+
+test("speed: the host sends its speed, at once when it changes", async () => {
+  const s = await hosting();
+  s.session.localProgress({ currentTime: 30, paused: false });
+  s.session.localSpeed(2);
+  await s.idle();
+  const now = await s.room().lastSent();
+  assert.equal(now.type, "tick");
+  assert.equal(now.speed, 2);
+  s.tick(1000);
+  await s.idle();
+  const later = await s.room().lastSent();
+  assert.equal(later.speed, 2);
+  assert.ok(Math.abs(later.t - 32) < 0.01, `2 s of video in 1 s: ${later.t}`);
+});
+
+test("speed: a guest follows the host's speed and syncs with it", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  s.session.localProgress({ currentTime: 100, paused: false });
+  await room.receive(host, { type: "tick", t: 100, playing: true, speed: 2 });
+  assert.deepEqual(s.calls.mpv, [{ op: "speed", value: 2 }]);
+  // our own report of the new speed doesn't send anything back
+  s.session.localSpeed(2);
+  // 1.5 s later at 2x we're at 103 like the host: no seek
+  s.tick(1500);
+  s.session.localProgress({ currentTime: 103, paused: false });
+  await room.receive(host, { type: "tick", t: 103, playing: true, speed: 2 });
+  assert.deepEqual(s.calls.mpv, [{ op: "speed", value: 2 }]);
+  // the guest changes speed in mpv: put back to the host's
+  s.session.localSpeed(1);
+  await room.receive(host, { type: "tick", t: 103, playing: true, speed: 2 });
+  assert.deepEqual(s.calls.mpv.at(-1), { op: "speed", value: 2 });
+  assert.deepEqual(s.room().sentRaw, [], "guests send no ticks");
+});
+
+test("speed: ticks without a speed (older hosts) leave it alone", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  s.session.localSpeed(1.5);
+  s.session.localProgress({ currentTime: 100, paused: false });
+  await room.receive(host, { type: "tick", t: 100, playing: true });
+  assert.deepEqual(s.calls.mpv, []);
+});
+
+// ---- the host's player closes ----
+
+test("host: closing the player stops everyone's player", async () => {
+  const s = await hosting();
+  s.session.localProgress({ currentTime: 50, paused: false });
+  s.session.localPlayerClosed();
+  await s.idle();
+  assert.deepEqual(await s.room().lastSent(), { type: "stop" });
+});
+
+test("host: moving to the next episode doesn't stop anyone", async () => {
+  const s = await hosting();
+  s.session.localProgress({ currentTime: 50, paused: false });
+  await s.idle();
+  const before = s.room().sentRaw.length;
+  s.session.localPlayerClosed({ switching: true });
+  await s.idle();
+  assert.equal(s.room().sentRaw.length, before);
+});
+
+test("guest: the host's stop closes our player, and the episode can be shared again", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  await room.receive(host, { type: "stop" });
+  assert.deepEqual(s.calls.mpv, [{ op: "quit" }]);
+  assert.ok(
+    s.session
+      .state()
+      .messages.some((m) => m.system && /closed the player/.test(m.text)),
+  );
+  s.session.localPlayerClosed();
+  await room.receive(host, { type: "load", media });
+  assert.equal(s.calls.loads.length, 2, "same episode opens again");
+});
+
+test("guest: only the host can stop players", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  const bob = room.addPerson("p3", "Bob");
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  await room.receive(bob, { type: "stop" });
+  assert.deepEqual(s.calls.mpv, []);
+});
+
+test("speed: a guest can't change it away from the host's", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  s.session.localProgress({ currentTime: 100, paused: false });
+  await room.receive(host, { type: "tick", t: 100, playing: true, speed: 2 });
+  s.session.localSpeed(2); // mpv reports what we set
+  s.calls.mpv.length = 0;
+  s.session.localSpeed(1.25); // the guest presses < in mpv
+  assert.deepEqual(s.calls.mpv, [
+    { op: "speed", value: 2 },
+    { op: "osd", text: "Speed follows the host (2x)" },
+  ]);
+});
+
+test("guest: pauses when the host goes quiet while playing", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  s.session.localProgress({ currentTime: 100, paused: false });
+  await room.receive(host, { type: "tick", t: 100, playing: true });
+  s.tick(1000);
+  s.tick(1000);
+  s.tick(1000);
+  assert.deepEqual(s.calls.mpv, [], "3 s of quiet is fine");
+  s.tick(1000);
+  s.tick(1000);
+  assert.deepEqual(s.calls.mpv, [
+    { op: "pause" },
+    { op: "osd", text: "The host stopped playing" },
+  ]);
+  s.tick(1000);
+  assert.equal(s.calls.mpv.length, 2, "only once");
+  // the host plays again: we follow
+  await room.receive(host, { type: "tick", t: 104, playing: true });
+  assert.deepEqual(s.calls.mpv[2], { op: "play" });
+});
+
+test("guest: a paused guest isn't told anything when the host goes quiet", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  s.session.localProgress({ currentTime: 100, paused: true });
+  await room.receive(host, { type: "tick", t: 100, playing: false });
+  for (let i = 0; i < 10; i++) s.tick(1000);
+  assert.deepEqual(s.calls.mpv, []);
 });

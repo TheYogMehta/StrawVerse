@@ -2277,6 +2277,17 @@ async function playInMpv(window, options) {
     const handleIpcMessage = (dataStr) => {
       try {
         const msg = JSON.parse(dataStr);
+        if (
+          msg.event === "client-message" &&
+          Array.isArray(msg.args) &&
+          msg.args[0] === "strawverse-talk-event" &&
+          ["down", "up", "press"].includes(msg.args[1])
+        ) {
+          // The Watch Together talk key (T).
+          if (window && window.webContents && !window.isDestroyed()) {
+            window.webContents.send("mpv-talk", msg.args[1]);
+          }
+        }
         if (msg.event === "file-loaded") {
           if (window && window.webContents && !window.isDestroyed()) {
             window.webContents.send("mpv-file-loaded");
@@ -2801,7 +2812,8 @@ async function playInMpv(window, options) {
               value: msg.data,
             });
             try {
-              setKeyValue("Settings", "playerSpeed", msg.data);
+              if (msg.data !== global.watchTogetherSpeed)
+                setKeyValue("Settings", "playerSpeed", msg.data);
             } catch (_) {}
           } else if (msg.name === "sub-visibility" && msg.data !== undefined) {
             const isVisible =

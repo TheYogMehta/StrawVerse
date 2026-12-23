@@ -46,7 +46,7 @@ test("mpvCommandsFor refuses anything else", () => {
   for (const op of [
     null,
     {},
-    { op: "quit" },
+    { op: "run" },
     { op: "seek", t: -1 },
     { op: "seek", t: "5" },
     { op: "osd", text: 5 },
@@ -75,4 +75,38 @@ test("hasProvider matches installed extensions the way providerFetch does", () =
   assert.equal(hasProvider(undefined, "HiAnime"), false);
   assert.equal(hasProvider(pMap, ""), false);
   assert.equal(hasProvider(pMap, "__proto__"), false);
+});
+
+test("only the app itself may use the microphone, and never the camera", () => {
+  const { mediaAllowed } = require("./watchTogether");
+  const app = "http://localhost:9545/";
+  assert.equal(mediaAllowed(app, ["audio"], 9545), true);
+  assert.equal(mediaAllowed("http://127.0.0.1:9545/x", ["audio"], 9545), true);
+  assert.equal(mediaAllowed(app, ["unknown"], 9545), true, "device checks");
+  assert.equal(mediaAllowed(app, ["audio", "video"], 9545), false);
+  assert.equal(mediaAllowed(app, ["video"], 9545), false);
+  assert.equal(mediaAllowed(app, [], 9545), false);
+  assert.equal(
+    mediaAllowed("https://anime-site.example/", ["audio"], 9545),
+    false,
+  );
+  assert.equal(mediaAllowed("http://localhost:9546/", ["audio"], 9545), false);
+  assert.equal(
+    mediaAllowed("http://localhost:9545.evil.example/", ["audio"], 9545),
+    false,
+  );
+  assert.equal(mediaAllowed("not a url", ["audio"], 9545), false);
+  assert.equal(mediaAllowed(undefined, ["audio"], 9545), false);
+});
+
+test("mpvCommandsFor sets a sane playback speed only", () => {
+  assert.deepEqual(mpvCommandsFor({ op: "speed", value: 2 }), [
+    ["set_property", "speed", 2],
+  ]);
+  for (const value of [0, 0.1, 5, NaN, Infinity, "2", undefined])
+    assert.deepEqual(mpvCommandsFor({ op: "speed", value }), [], String(value));
+});
+
+test("mpvCommandsFor can close the player", () => {
+  assert.deepEqual(mpvCommandsFor({ op: "quit" }), [["quit"]]);
 });

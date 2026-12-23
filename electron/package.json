@@ -112,6 +112,9 @@
       "category": "public.app-category.entertainment",
       "icon": "assets/luffy.icns",
       "identity": null,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "StrawVerse uses the microphone for voice chat in Watch Together rooms."
+      },
       "artifactName": "StrawVerse-${version}-mac-arm64.${ext}"
     },
     "dmg": {

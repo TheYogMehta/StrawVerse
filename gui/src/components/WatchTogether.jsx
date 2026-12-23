@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import Swal from "sweetalert2";
-import { Copy, Crown, LogOut, Send, Users, X } from "lucide-react";
+import { Copy, Crown, LogOut, Mic, MicOff, Send, Users, X } from "lucide-react";
 import { createSession } from "../utils/watchTogether/session";
 import { createRoomServiceClient } from "../utils/watchTogether/api";
 import "./css/WatchTogether.css";
@@ -8,6 +8,7 @@ import "./css/WatchTogether.css";
 const swalTheme = { background: "#18181b", color: "#fff" };
 const api = () => window.sharedStateAPI;
 const IDLE = { status: "idle", notice: "", messages: [], people: [] };
+const PTT_KEY = "watchTogetherPushToTalk";
 
 // What a playInMpv call opened, in the shape rooms share.
 function mediaFromPlayOptions(o) {
@@ -31,6 +32,7 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
   const lastLoad = useRef(null);
   const lastProgress = useRef(null);
   const fileLoaded = useRef(false);
+  const lastSpeed = useRef(null);
   const onLoadRef = useRef(onLoadMedia);
   const onOpenRef = useRef(onOpen);
   const [st, setSt] = useState(IDLE);
@@ -77,16 +79,24 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
       };
       sessionRef.current?.localProgress(lastProgress.current);
     });
-    const offClosed = api().on("mpv-closed", () => {
+    const offSetting = api().on("mpv-setting-changed", (s) => {
+      if (s?.name !== "speed" || typeof s.value !== "number") return;
+      lastSpeed.current = s.value;
+      sessionRef.current?.localSpeed(s.value);
+    });
+    const offClosed = api().on("mpv-closed", (d) => {
       lastLoad.current = null;
       lastProgress.current = null;
       fileLoaded.current = false;
-      sessionRef.current?.localPlayerClosed();
+      sessionRef.current?.localPlayerClosed({
+        switching: d?.action === "next" || d?.action === "prev",
+      });
     });
     return () => {
       window.removeEventListener("watch-together-local-load", onLoad);
       offLoaded();
       offProgress();
+      offSetting();
       offClosed();
     };
   }, []);
@@ -104,6 +114,24 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
         .catch(() => {});
     take();
     return api().on("watch-together-link", take);
+  }, []);
+
+  // The talk key (T) in mpv; the window hidden to the tray turns the mic off;
+  // leaving the app window lets go of a held push-to-talk button.
+  useEffect(() => {
+    const offTalk = api().on("mpv-talk", (state) =>
+      sessionRef.current?.talk(state),
+    );
+    const offHidden = api().on("watch-together-hidden", () =>
+      sessionRef.current?.micOff(),
+    );
+    const release = () => sessionRef.current?.talk("up");
+    window.addEventListener("blur", release);
+    return () => {
+      offTalk();
+      offHidden();
+      window.removeEventListener("blur", release);
+    };
   }, []);
 
   async function getSession() {
@@ -134,10 +162,12 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
       },
       onChange: () => setSt(session.state()),
       setInRoom: (inRoom) => api().watchTogether.setInRoom(inRoom),
+      pushToTalk: localStorage.getItem(PTT_KEY) === "1",
     });
     if (lastLoad.current) session.localLoad(lastLoad.current);
     if (fileLoaded.current) session.localFileLoaded();
     if (lastProgress.current) session.localProgress(lastProgress.current);
+    if (lastSpeed.current) session.localSpeed(lastSpeed.current);
     sessionRef.current = session;
     return session;
   }
@@ -323,9 +353,61 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
               : "The host controls play, pause and the episode."}
           </p>
 
+          <div className="wt-voice">
+            <button
+              className={`wt-btn${st.micOn ? " on" : ""}`}
+              aria-pressed={st.micOn}
+              {...(st.pushToTalk
+                ? {
+                    onPointerDown: (e) =>
+                      e.button === 0 && sessionRef.current.talk("down"),
+                    onPointerUp: () => sessionRef.current.talk("up"),
+                    onPointerLeave: () => sessionRef.current.talk("up"),
+                    onPointerCancel: () => sessionRef.current.talk("up"),
+                    onBlur: () => sessionRef.current.talk("up"),
+                    onKeyDown: (e) =>
+                      (e.key === " " || e.key === "Enter") &&
+                      !e.repeat &&
+                      sessionRef.current.talk("down"),
+                    onKeyUp: (e) =>
+                      (e.key === " " || e.key === "Enter") &&
+                      sessionRef.current.talk("up"),
+                  }
+                : { onClick: () => sessionRef.current.toggleMic() })}
+            >
+              {st.micOn ? <Mic size={16} /> : <MicOff size={16} />}
+              {st.pushToTalk ? "Hold to talk" : st.micOn ? "Mic on" : "Mic off"}
+            </button>
+            <label className="wt-check">
+              <input
+                type="checkbox"
+                checked={Boolean(st.pushToTalk)}
+                onChange={(e) => {
+                  localStorage.setItem(PTT_KEY, e.target.checked ? "1" : "0");
+                  sessionRef.current.setPushToTalk(e.target.checked);
+                }}
+              />
+              Push to talk
+            </label>
+          </div>
+          <p className="wt-hint">
+            {st.pushToTalk
+              ? "In the player, hold T to talk."
+              : "In the player, press T to turn your mic on or off."}
+          </p>
+
           <ul className="wt-people">
             {st.people.map((p) => (
-              <li key={p.identity}>
+              <li key={p.identity} className={p.speaking ? "speaking" : ""}>
+                {p.micOn ? (
+                  <Mic size={14} className="wt-mic" aria-label="Mic on" />
+                ) : (
+                  <MicOff
+                    size={14}
+                    className="wt-mic off"
+                    aria-label="Mic off"
+                  />
+                )}
                 {p.isHost && (
                   <Crown size={14} className="wt-crown" aria-label="Host" />
                 )}
@@ -333,6 +415,23 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
                   {p.name}
                   {p.isLocal ? " (you)" : ""}
                 </span>
+                {!p.isLocal && (
+                  <input
+                    type="range"
+                    className="wt-volume"
+                    min="0"
+                    max="100"
+                    value={Math.round(p.volume * 100)}
+                    onChange={(e) =>
+                      sessionRef.current.setVolume(
+                        p.identity,
+                        Number(e.target.value) / 100,
+                      )
+                    }
+                    aria-label={`Volume for ${p.name}`}
+                    title="Volume"
+                  />
+                )}
                 {st.isHost && !p.isLocal && (
                   <button className="wt-text-btn" onClick={() => kick(p)}>
                     Remove

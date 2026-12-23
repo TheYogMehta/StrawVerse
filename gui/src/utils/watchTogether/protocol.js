@@ -4,7 +4,7 @@
 export const MAX_CHAT = 500;
 const MAX_BYTES = 8192;
 const MAX_T = 1e6;
-const HOST_ONLY = new Set(["load", "tick"]);
+const HOST_ONLY = new Set(["load", "tick", "stop"]);
 
 const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
 const cleanText = (v, max) =>
@@ -49,12 +49,20 @@ function cleanMedia(m) {
   };
 }
 
+export const MIN_SPEED = 0.25;
+export const MAX_SPEED = 4;
+const validSpeed = (v) =>
+  typeof v === "number" && v >= MIN_SPEED && v <= MAX_SPEED;
+
 function clean(msg) {
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return null;
   if (msg.type === "tick") {
     if (!validTime(msg.t) || typeof msg.playing !== "boolean") return null;
-    return { type: "tick", t: msg.t, playing: msg.playing };
+    const tick = { type: "tick", t: msg.t, playing: msg.playing };
+    if (validSpeed(msg.speed)) tick.speed = msg.speed;
+    return tick;
   }
+  if (msg.type === "stop") return { type: "stop" };
   if (msg.type === "chat") {
     const text = cleanText(msg.text, MAX_CHAT);
     return text ? { type: "chat", text } : null;
