@@ -12,6 +12,7 @@ import { planSync } from "./sync.js";
 import { deriveDataKey, open, seal } from "./crypto.js";
 
 const MAX_MESSAGES = 200;
+const HOST_QUIET_MS = 4000;
 const MIC_OPTIONS = {
   echoCancellation: true,
   noiseSuppression: true,
@@ -49,6 +50,7 @@ export function createSession({
   let progress = null; // {t, paused, at} from our player
   let lastSeekAt = 0;
   let speed = 1; // our player's playback speed
+  let lastTickAt = 0; // when the host's last tick came in
   let seekLead = 0; // how far ahead to seek on a slow stream
   let fileLoaded = false; // our player has the episode from localLoad open
   let roomId = "";
@@ -105,6 +107,25 @@ export function createSession({
       progress.t +
       (progress.paused ? 0 : (Math.max(0, now() - progress.at) / 1000) * speed)
     );
+  }
+
+  // Hosts tick every second while their player is open. Quiet while we play means
+  // their player closed (older versions don't say so), so pause here too, once.
+  function checkHostQuiet() {
+    if (
+      amHost() ||
+      !lastTickAt ||
+      now() - lastTickAt <= HOST_QUIET_MS ||
+      !progress ||
+      progress.paused ||
+      !localMedia ||
+      mediaKey(localMedia) !== mediaKey(hostMedia)
+    )
+      return;
+    lastTickAt = 0;
+    progress = { ...progress, t: ourTime(), at: now(), paused: true };
+    mpv({ op: "pause" });
+    mpv({ op: "osd", text: "The host stopped playing" });
   }
 
   function hostTick() {
@@ -175,6 +196,7 @@ export function createSession({
         onLoadMedia(msg.media);
       return;
     }
+    if (msg.type === "tick") lastTickAt = now();
     if (
       msg.type === "tick" &&
       localMedia &&
@@ -324,6 +346,7 @@ export function createSession({
     roomId = id;
     lastSeq = new Map();
     seekLead = 0;
+    lastTickAt = 0;
     messages = [];
     keyWarned = false;
     try {
@@ -341,7 +364,10 @@ export function createSession({
     };
     status = "connected";
     notice = "";
-    timer = setInterval(hostTick, 1000);
+    timer = setInterval(() => {
+      hostTick();
+      checkHostQuiet();
+    }, 1000);
     setInRoom?.(true);
     addMessage(
       "",
@@ -473,6 +499,14 @@ export function createSession({
     // Resolves when every message so far has been sent and handled.
     whenIdle: () => Promise.all([inQueue, outQueue, micQueue]),
     localPlayerClosed() {
+      // A host's last word: everyone pauses where it stopped.
+      if (amHost() && progress && localMedia)
+        publish({
+          type: "tick",
+          t: ourTime(),
+          playing: false,
+          speed,
+        });
       localMedia = null;
       progress = null;
       if (pushToTalk) setMic(false); // T can't be released in a closed player

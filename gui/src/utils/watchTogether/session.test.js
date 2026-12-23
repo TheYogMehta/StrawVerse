@@ -837,3 +837,57 @@ test("speed: ticks without a speed (older hosts) leave it alone", async () => {
   await room.receive(host, { type: "tick", t: 100, playing: true });
   assert.deepEqual(s.calls.mpv, []);
 });
+
+// ---- the host's player closes ----
+
+test("host: closing the player tells guests to pause", async () => {
+  const s = await hosting();
+  s.session.localProgress({ currentTime: 50, paused: false });
+  s.session.localPlayerClosed();
+  await s.idle();
+  assert.deepEqual(await s.room().lastSent(), {
+    type: "tick",
+    t: 50,
+    playing: false,
+    speed: 1,
+  });
+});
+
+test("guest: pauses when the host goes quiet while playing", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  s.session.localProgress({ currentTime: 100, paused: false });
+  await room.receive(host, { type: "tick", t: 100, playing: true });
+  s.tick(1000);
+  s.tick(1000);
+  s.tick(1000);
+  assert.deepEqual(s.calls.mpv, [], "3 s of quiet is fine");
+  s.tick(1000);
+  s.tick(1000);
+  assert.deepEqual(s.calls.mpv, [
+    { op: "pause" },
+    { op: "osd", text: "The host stopped playing" },
+  ]);
+  s.tick(1000);
+  assert.equal(s.calls.mpv.length, 2, "only once");
+  // the host plays again: we follow
+  await room.receive(host, { type: "tick", t: 104, playing: true });
+  assert.deepEqual(s.calls.mpv[2], { op: "play" });
+});
+
+test("guest: a paused guest isn't told anything when the host goes quiet", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  s.session.localProgress({ currentTime: 100, paused: true });
+  await room.receive(host, { type: "tick", t: 100, playing: false });
+  for (let i = 0; i < 10; i++) s.tick(1000);
+  assert.deepEqual(s.calls.mpv, []);
+});
