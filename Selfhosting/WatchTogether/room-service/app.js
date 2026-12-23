@@ -6,6 +6,7 @@ const { version } = require("./package.json");
 
 const ROOM_ID = /^[A-Za-z0-9_-]{22}$/;
 const MAX_BODY = 4096;
+const MAX_WEBHOOK_BODY = 64 * 1024;
 
 class HttpError extends Error {
   constructor(status, error, extra = {}) {
@@ -21,13 +22,13 @@ function cleanName(name) {
   return cleaned || "Guest";
 }
 
-function readBody(req) {
+function readBody(req, max = MAX_BODY) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on("data", (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY) {
+      if (size > max) {
         reject(new HttpError(413, "too_large"));
         req.resume();
         return;
@@ -78,12 +79,71 @@ function createApp({
     if (!r.ok) throw new HttpError(429, "rate_limited", { retryAfterSec: r.retryAfterSec });
   }
 
-  async function livekitCall(promise) {
+  // A LiveKit "not found" is fine for removals: the person or room may already be gone.
+  async function livekitCall(promise, { notFoundOk = false } = {}) {
     try {
       return await promise;
-    } catch {
+    } catch (err) {
+      if (notFoundOk && (err?.status === 404 || err?.code === "not_found")) return null;
       throw new HttpError(502, "livekit_unavailable");
     }
+  }
+
+  async function makeHost(roomId, identity) {
+    try {
+      await livekit.updateParticipant(roomId, identity, { attributes: { host: "true" } });
+    } catch (err) {
+      console.error("host update failed:", err?.message || err);
+    }
+  }
+
+  async function hostRequest(req, roomId) {
+    const body = parseJson(await readBody(req));
+    const who = ROOM_ID.test(roomId) ? store.findBySecret(roomId, body.secret) : null;
+    if (!who?.isHost) throw new HttpError(403, "not_host");
+    return { body, who };
+  }
+
+  async function kick(req, roomId) {
+    const { body, who } = await hostRequest(req, roomId);
+    if (body.identity === who.identity) throw new HttpError(400, "cannot_kick_self");
+    if (typeof body.identity !== "string" || !store.hasParticipant(roomId, body.identity)) {
+      throw new HttpError(404, "participant_not_found");
+    }
+    await livekitCall(livekit.removeParticipant(roomId, body.identity), { notFoundOk: true });
+    store.removeParticipant(roomId, body.identity);
+    return [200, { ok: true }];
+  }
+
+  async function end(req, roomId) {
+    await hostRequest(req, roomId);
+    await livekitCall(livekit.deleteRoom(roomId), { notFoundOk: true });
+    store.delete(roomId);
+    console.log("room ended");
+    return [200, { ok: true }];
+  }
+
+  async function webhook(req) {
+    const raw = await readBody(req, MAX_WEBHOOK_BODY);
+    let event;
+    try {
+      event = await webhookReceiver.receive(raw, req.headers.authorization);
+    } catch {
+      throw new HttpError(401, "bad_signature");
+    }
+    const roomId = event?.room?.name;
+    const identity = event?.participant?.identity;
+    if (!roomId || !store.has(roomId)) return [200, { ok: true }];
+    if (event.event === "participant_joined" && identity) {
+      const newHost = store.markConnected(roomId, identity);
+      if (newHost) await makeHost(roomId, newHost);
+    } else if (event.event === "participant_left" && identity) {
+      const { wasHost, nextHost } = store.removeParticipant(roomId, identity);
+      if (wasHost && nextHost) await makeHost(roomId, nextHost);
+    } else if (event.event === "room_finished") {
+      store.delete(roomId);
+    }
+    return [200, { ok: true }];
   }
 
   async function tokenFor(roomId, identity, name, isHost) {
@@ -142,6 +202,9 @@ function createApp({
     { pattern: /^\/health$/, methods: { GET: async () => [200, { ok: true, service: "strawverse-watch-together", version }] } },
     { pattern: /^\/rooms$/, methods: { POST: createRoom } },
     { pattern: /^\/rooms\/([^/]+)\/join$/, methods: { POST: joinRoom } },
+    { pattern: /^\/rooms\/([^/]+)\/kick$/, methods: { POST: kick } },
+    { pattern: /^\/rooms\/([^/]+)\/end$/, methods: { POST: end } },
+    { pattern: /^\/livekit-webhook$/, methods: { POST: webhook } },
   ];
 
   return async function handle(req, res) {

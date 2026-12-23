@@ -64,6 +64,7 @@ function createRoomStore({ randomBytes = crypto.randomBytes } = {}) {
     findBySecret,
     removeParticipant,
     has: (roomId) => rooms.has(roomId),
+    hasParticipant: (roomId, identity) => rooms.get(roomId)?.participants.has(identity) ?? false,
     delete: (roomId) => void rooms.delete(roomId),
     count: () => rooms.size,
     size: (roomId) => rooms.get(roomId)?.participants.size ?? 0,
