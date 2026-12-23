@@ -38,8 +38,10 @@ function fakeLivekit() {
         isMicrophoneEnabled: false,
         micCalls: [],
         micError: null,
+        micGate: null, // a promise the next mic change waits for
         setMicrophoneEnabled: async (on, opts) => {
           this.localParticipant.micCalls.push([on, opts]);
+          await this.localParticipant.micGate;
           if (this.localParticipant.micError)
             throw this.localParticipant.micError;
           this.localParticipant.isMicrophoneEnabled = on;
@@ -150,7 +152,7 @@ function fakeLivekit() {
 
 function setup() {
   const { lk, rooms, audio } = fakeLivekit();
-  const calls = { api: [], mpv: [], loads: [], inRoom: [] };
+  const calls = { api: [], mpv: [], loads: [], inRoom: [], changes: 0 };
   const entered = {
     identity: "me",
     secret: "sec",
@@ -177,7 +179,7 @@ function setup() {
     mpv: async (action) => calls.mpv.push(action),
     onLoadMedia: (m) => calls.loads.push(m),
     setInRoom: (v) => calls.inRoom.push(v),
-    onChange: () => {},
+    onChange: () => calls.changes++,
     now: () => clock,
     setInterval: (fn) => (timers.push(fn), timers.length),
     clearInterval: () => {},
@@ -673,4 +675,64 @@ test("voice: nobody shows as speaking with their mic off", async () => {
       ["Ann", false],
     ],
   );
+});
+
+test("voice: muting releases the microphone, not just silences it", async () => {
+  const s = await joined();
+  assert.equal(s.room().options.publishDefaults?.stopMicTrackOnMute, true);
+});
+
+test("voice: micOff turns the mic off (window hidden)", async () => {
+  const s = await joined();
+  s.session.localLoad(media);
+  await s.session.toggleMic();
+  await s.session.micOff();
+  assert.equal(s.session.state().micOn, false);
+  assert.deepEqual(s.calls.mpv.at(-1), { op: "osd", text: "Mic off" });
+});
+
+test("voice: closing the player lets go of push-to-talk", async () => {
+  const s = await joined();
+  s.session.setPushToTalk(true);
+  await s.session.talk("down");
+  s.session.localPlayerClosed();
+  await s.idle();
+  assert.equal(s.session.state().micOn, false);
+});
+
+test("voice: leaving while the mic is still starting", async () => {
+  for (const fails of [false, true]) {
+    const s = await joined();
+    const lp = s.room().localParticipant;
+    let release;
+    lp.micGate = new Promise((r) => (release = r));
+    if (fails)
+      lp.micError = new Error("cannot publish track when not connected");
+    const pending = s.session.toggleMic();
+    while (!lp.micCalls.length) await new Promise((r) => setTimeout(r, 0));
+    await s.session.leave();
+    release();
+    await pending;
+    assert.equal(s.session.state().micOn, false);
+    assert.ok(
+      !s.session
+        .state()
+        .messages.some((m) => /use your microphone/.test(m.text)),
+      "no error from the old room",
+    );
+  }
+});
+
+test("voice: someone's first mic-on updates the list", async () => {
+  const s = await joined();
+  const room = s.room();
+  const ann = room.addPerson("h", "Ann", true);
+  const before = s.calls.changes;
+  ann.isMicrophoneEnabled = true;
+  room.emit("trackSubscribed", { kind: "audio", sid: "TR_a" }, {}, ann);
+  assert.ok(s.calls.changes > before, "subscribed re-renders");
+  const mid = s.calls.changes;
+  ann.isMicrophoneEnabled = false;
+  room.emit("trackUnsubscribed", { kind: "audio", sid: "TR_a" }, {}, ann);
+  assert.ok(s.calls.changes > mid, "unsubscribed re-renders");
 });

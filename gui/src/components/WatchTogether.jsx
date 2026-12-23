@@ -107,11 +107,23 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
     return api().on("watch-together-link", take);
   }, []);
 
-  // The talk key (T) in mpv.
-  useEffect(
-    () => api().on("mpv-talk", (state) => sessionRef.current?.talk(state)),
-    [],
-  );
+  // The talk key (T) in mpv; the window hidden to the tray turns the mic off;
+  // leaving the app window lets go of a held push-to-talk button.
+  useEffect(() => {
+    const offTalk = api().on("mpv-talk", (state) =>
+      sessionRef.current?.talk(state),
+    );
+    const offHidden = api().on("watch-together-hidden", () =>
+      sessionRef.current?.micOff(),
+    );
+    const release = () => sessionRef.current?.talk("up");
+    window.addEventListener("blur", release);
+    return () => {
+      offTalk();
+      offHidden();
+      window.removeEventListener("blur", release);
+    };
+  }, []);
 
   async function getSession() {
     if (sessionRef.current) return sessionRef.current;
@@ -337,9 +349,12 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
               aria-pressed={st.micOn}
               {...(st.pushToTalk
                 ? {
-                    onPointerDown: () => sessionRef.current.talk("down"),
+                    onPointerDown: (e) =>
+                      e.button === 0 && sessionRef.current.talk("down"),
                     onPointerUp: () => sessionRef.current.talk("up"),
                     onPointerLeave: () => sessionRef.current.talk("up"),
+                    onPointerCancel: () => sessionRef.current.talk("up"),
+                    onBlur: () => sessionRef.current.talk("up"),
                     onKeyDown: (e) =>
                       (e.key === " " || e.key === "Enter") &&
                       !e.repeat &&

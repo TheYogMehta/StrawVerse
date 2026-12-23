@@ -2197,11 +2197,6 @@ async function playInMpv(window, options) {
       JSON.stringify({ command: ["observe_property", 15, "seeking"] }) + "\n",
     );
     client.write(
-      JSON.stringify({
-        command: ["observe_property", 17, "user-data/strawverse-talk"],
-      }) + "\n",
-    );
-    client.write(
       JSON.stringify({ command: ["observe_property", 16, "eof-reached"] }) +
         "\n",
     );
@@ -2282,6 +2277,17 @@ async function playInMpv(window, options) {
     const handleIpcMessage = (dataStr) => {
       try {
         const msg = JSON.parse(dataStr);
+        if (
+          msg.event === "client-message" &&
+          Array.isArray(msg.args) &&
+          msg.args[0] === "strawverse-talk-event" &&
+          ["down", "up", "press"].includes(msg.args[1])
+        ) {
+          // The Watch Together talk key (T).
+          if (window && window.webContents && !window.isDestroyed()) {
+            window.webContents.send("mpv-talk", msg.args[1]);
+          }
+        }
         if (msg.event === "file-loaded") {
           if (window && window.webContents && !window.isDestroyed()) {
             window.webContents.send("mpv-file-loaded");
@@ -2862,13 +2868,6 @@ async function playInMpv(window, options) {
               }
             }
             saveProgressToDb(currentTime);
-          } else if (
-            msg.name === "user-data/strawverse-talk" &&
-            typeof msg.data === "string" &&
-            msg.data
-          ) {
-            // The Watch Together talk key ("down:<n>", "up:<n>", "press:<n>").
-            window.webContents.send("mpv-talk", msg.data.split(":")[0]);
           } else if (msg.name === "eof-reached" && msg.data === true) {
             triggerAutoNext("eof-reached");
           } else if (msg.name === "pause" && typeof msg.data === "boolean") {

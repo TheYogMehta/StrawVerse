@@ -76,3 +76,25 @@ test("hasProvider matches installed extensions the way providerFetch does", () =
   assert.equal(hasProvider(pMap, ""), false);
   assert.equal(hasProvider(pMap, "__proto__"), false);
 });
+
+test("only the app itself may use the microphone, and never the camera", () => {
+  const { mediaAllowed } = require("./watchTogether");
+  const app = "http://localhost:9545/";
+  assert.equal(mediaAllowed(app, ["audio"], 9545), true);
+  assert.equal(mediaAllowed("http://127.0.0.1:9545/x", ["audio"], 9545), true);
+  assert.equal(mediaAllowed(app, ["unknown"], 9545), true, "device checks");
+  assert.equal(mediaAllowed(app, ["audio", "video"], 9545), false);
+  assert.equal(mediaAllowed(app, ["video"], 9545), false);
+  assert.equal(mediaAllowed(app, [], 9545), false);
+  assert.equal(
+    mediaAllowed("https://anime-site.example/", ["audio"], 9545),
+    false,
+  );
+  assert.equal(mediaAllowed("http://localhost:9546/", ["audio"], 9545), false);
+  assert.equal(
+    mediaAllowed("http://localhost:9545.evil.example/", ["audio"], 9545),
+    false,
+  );
+  assert.equal(mediaAllowed("not a url", ["audio"], 9545), false);
+  assert.equal(mediaAllowed(undefined, ["audio"], 9545), false);
+});

@@ -202,7 +202,8 @@ export function createSession({
         micOn = on;
         if (localMedia) mpv({ op: "osd", text: on ? "Mic on" : "Mic off" });
       } catch (err) {
-        micOn = false;
+        if (room !== r) return; // left meanwhile; LiveKit stops the track
+        micOn = Boolean(r.localParticipant.isMicrophoneEnabled);
         addMessage(
           "",
           `Can't use your microphone: ${err?.message || err}`,
@@ -258,7 +259,11 @@ export function createSession({
     // A string key is stretched with PBKDF2, which every LiveKit SDK supports.
     await keyProvider.setKey(key);
     // `e2ee` (not `encryption`): LiveKit encrypts media only, data is sealed by us.
-    const r = new lk.Room({ e2ee: { keyProvider, worker: lk.makeWorker() } });
+    const r = new lk.Room({
+      e2ee: { keyProvider, worker: lk.makeWorker() },
+      // "Mic off" lets go of the microphone, so the system's mic light goes off too.
+      publishDefaults: { stopMicTrackOnMute: true },
+    });
     const nextKey = await deriveDataKey(key);
     r.on(lk.RoomEvent.DataReceived, onData)
       .on(lk.RoomEvent.ParticipantConnected, () => {
@@ -269,14 +274,15 @@ export function createSession({
       .on(lk.RoomEvent.ParticipantDisconnected, changed)
       .on(lk.RoomEvent.ParticipantAttributesChanged, onHostChange)
       .on(lk.RoomEvent.EncryptionError, warnKey)
-      .on(lk.RoomEvent.TrackSubscribed, (track, _pub, participant) => {
+      .on(lk.RoomEvent.TrackSubscribed, (track) => {
         if (track.kind !== "audio") return;
         lk.playAudio(track);
-        if (volumes.has(participant.identity))
-          participant.setVolume(volumes.get(participant.identity));
+        changed(); // a first mic-on arrives as a new track, not an unmute
       })
       .on(lk.RoomEvent.TrackUnsubscribed, (track) => {
-        if (track.kind === "audio") lk.stopAudio(track);
+        if (track.kind !== "audio") return;
+        lk.stopAudio(track);
+        changed();
       })
       .on(lk.RoomEvent.TrackMuted, changed)
       .on(lk.RoomEvent.TrackUnmuted, changed)
@@ -409,6 +415,7 @@ export function createSession({
       if (pausedChanged) hostTick();
     },
     toggleMic: () => setMic("toggle"),
+    micOff: () => setMic(false),
     // The talk key (mpv or the panel): a tap toggles, or with push-to-talk it works while held.
     talk(state) {
       if (pushToTalk) {
@@ -436,6 +443,7 @@ export function createSession({
     localPlayerClosed() {
       localMedia = null;
       progress = null;
+      if (pushToTalk) setMic(false); // T can't be released in a closed player
     },
   };
 }

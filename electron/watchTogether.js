@@ -45,4 +45,27 @@ function hasProvider(pMap, name) {
   return own(n) || own(`@${n}`) || (n.startsWith("@") && own(n.slice(1)));
 }
 
-module.exports = { redactProtocolUrl, mpvCommandsFor, hasProvider };
+// Microphone (Watch Together voice) for the app's own page only; no camera, and
+// never for the sites the scraper or login windows load.
+function mediaAllowed(url, mediaTypes, port) {
+  let origin;
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    return false;
+  }
+  return (
+    (origin === `http://localhost:${port}` ||
+      origin === `http://127.0.0.1:${port}`) &&
+    Array.isArray(mediaTypes) &&
+    mediaTypes.length > 0 &&
+    mediaTypes.every((t) => t === "audio" || t === "unknown")
+  );
+}
+
+module.exports = {
+  redactProtocolUrl,
+  mpvCommandsFor,
+  hasProvider,
+  mediaAllowed,
+};

@@ -239,6 +239,7 @@ const {
   redactProtocolUrl,
   mpvCommandsFor,
   hasProvider,
+  mediaAllowed,
 } = require("./watchTogether");
 const { terminateAll: terminateFfmpeg } = require(
   path.join(backendDir, "utils", "ffmpeg"),
@@ -485,9 +486,11 @@ function goToBackground(win) {
     );
     tray.on("click", showMainWindow);
   }
-  // A Watch Together room lives in the window, so it only hides.
-  if (watchTogetherInRoom) win.hide();
-  else win.destroy();
+  // A Watch Together room lives in the window, so it only hides (with the mic off).
+  if (watchTogetherInRoom) {
+    win.hide();
+    win.webContents.send("watch-together-hidden");
+  } else win.destroy();
   if (!toldAboutTray && Notification.isSupported()) {
     toldAboutTray = true;
     new Notification({
@@ -973,10 +976,27 @@ global.updatePowerSaveBlocker = () => {
   }
 };
 
+// Electron grants every permission by default; keep that, except the microphone and camera.
+function limitMediaPermissions(ses) {
+  ses.setPermissionRequestHandler((wc, permission, callback, details) =>
+    callback(
+      permission !== "media" ||
+        mediaAllowed(details.requestingUrl, details.mediaTypes, global.PORT),
+    ),
+  );
+  ses.setPermissionCheckHandler(
+    (wc, permission, requestingOrigin, details) =>
+      permission !== "media" ||
+      mediaAllowed(requestingOrigin, [details.mediaType], global.PORT),
+  );
+}
+
 app.whenReady().then(async () => {
   appIcon.init(getUserDataPath());
   const PORT = 9545;
   global.PORT = PORT;
+  limitMediaPermissions(session.defaultSession);
+  limitMediaPermissions(session.fromPartition("persist:scrapper"));
   await new Promise((resolve) => {
     const server = appExpress.listen(PORT, "0.0.0.0", () => {
       resolve();

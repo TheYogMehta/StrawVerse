@@ -18,6 +18,7 @@ const ALLOWED_IPC_CHANNELS = new Set([
   "mpv-started",
   "mpv-file-loaded",
   "mpv-talk",
+  "watch-together-hidden",
   "mpv-loading",
   "mpv-closed",
   "mpv-error",

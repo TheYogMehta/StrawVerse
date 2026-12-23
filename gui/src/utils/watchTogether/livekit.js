@@ -17,6 +17,7 @@ export const lk = {
   makeWorker: () => new E2EEWorker(),
   // Others' voices play through hidden audio elements.
   playAudio: (track) => {
+    if (audioElements.has(track)) return;
     const el = track.attach();
     el.hidden = true;
     document.body.appendChild(el);
