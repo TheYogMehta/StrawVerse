@@ -1,6 +1,7 @@
 package app.strawverse.android;
 
 import android.app.Activity;
+import com.getcapacitor.JSObject;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.app.PictureInPictureParams;
@@ -85,6 +86,7 @@ public class PlayerActivity extends Activity {
 
     private PlayerView playerView;
     private Player player;
+    private WatchTogetherPlayer wt; // Watch Together: the room's chat, mic and sync in this player
     private ExoPlayer rawPlayer;
     private volatile boolean isTerminated = false;
 
@@ -598,6 +600,22 @@ public class PlayerActivity extends Activity {
                 FrameLayout.LayoutParams.WRAP_CONTENT);
         topBarParams.gravity = Gravity.TOP;
         topBar.setLayoutParams(topBarParams);
+        wt = new WatchTogetherPlayer(this, new WatchTogetherPlayer.Host() {
+            @Override
+            public Player player() {
+                return player;
+            }
+
+            @Override
+            public void showOsd(String text) {
+                showHudOverlay(text);
+            }
+
+            @Override
+            public void hideControls() {
+                if (playerView != null) playerView.hideController();
+            }
+        });
         topBar.setPadding(35, 25, 35, 25);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
 
@@ -696,6 +714,7 @@ public class PlayerActivity extends Activity {
                 }
             }
         });
+        wt.addButtons(topBar, iconSize);
         topBar.addView(btnCastIcon);
 
         // Picture-in-Picture icon (Android 8.0+)
@@ -814,7 +833,9 @@ public class PlayerActivity extends Activity {
         // Cast full-screen overlay view
         initCastOverlayView();
 
+        wt.addOverlay(rootLayout);
         setContentView(rootLayout);
+        wt.localLoad(watchTogetherMedia());
 
         // Initialize highlights overlay view on ExoPlayer seekbar
         initSeekbarHighlightsOverlay();
@@ -826,6 +847,10 @@ public class PlayerActivity extends Activity {
         playerView.setControllerVisibilityListener(new PlayerView.ControllerVisibilityListener() {
             @Override
             public void onVisibilityChanged(int visibility) {
+                // The room's chat box sits where the controls are while typing.
+                if (visibility == View.VISIBLE && wt != null && wt.isTyping()) {
+                    playerView.post(() -> playerView.hideController());
+                }
                 topBar.setVisibility(visibility);
             }
         });
@@ -1178,6 +1203,7 @@ public class PlayerActivity extends Activity {
             
             currentEpisodeId = ep.getString("id");
             episodeNumber = nextEpNum;
+            if (wt != null) wt.localLoad(watchTogetherMedia());
             
             skipTimesArray = new JSONArray();
             hasSeekedToProgress = false;
@@ -1810,9 +1836,11 @@ public class PlayerActivity extends Activity {
                         case androidx.media3.common.Player.STATE_READY:
                             stateString = "STATE_READY";
                             hideLoading();
-                            if (savedSpeed > 0 && player != null) {
-                                player.setPlaybackSpeed(savedSpeed);
+                            float speed = wt != null ? wt.speedFor(savedSpeed) : savedSpeed;
+                            if (speed > 0 && player != null) {
+                                player.setPlaybackSpeed(speed);
                             }
+                            if (wt != null) wt.ready();
                             if (selectedSubtitleIndex >= 0) {
                                 selectSubtitle(selectedSubtitleIndex, false);
                             } else {
@@ -1847,6 +1875,17 @@ public class PlayerActivity extends Activity {
                 @Override
                 public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
                     updateCustomSubtitleCues();
+                    if (wt != null && reason == Player.DISCONTINUITY_REASON_SEEK) wt.reportProgress();
+                }
+
+                @Override
+                public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+                    if (wt != null) wt.reportProgress();
+                }
+
+                @Override
+                public void onPlaybackParametersChanged(androidx.media3.common.PlaybackParameters params) {
+                    if (wt != null) wt.speedChanged(params.speed);
                 }
 
                 @Override
@@ -2457,6 +2496,7 @@ public class PlayerActivity extends Activity {
     // Touch volume & brightness (vertical) and seek (horizontal) swipe overrides
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
+        if (wt != null && wt.ownsTouch(event)) return super.dispatchTouchEvent(event);
         int width = getResources().getDisplayMetrics().widthPixels;
         int height = getResources().getDisplayMetrics().heightPixels;
 
@@ -4461,6 +4501,9 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        // Watch Together's "Show player": just come back to the front.
+        if (intent.getBooleanExtra(WatchTogetherPlayer.EXTRA_RAISE, false)) return;
+        if (wt != null) wt.closed(true); // another episode, not a stop for the room
         setIntent(intent);
         releasePlayer();
         isTerminated = false;
@@ -4475,6 +4518,7 @@ public class PlayerActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (wt != null && wt.onBack()) return;
         releasePlayer();
         super.onBackPressed();
         finish();
@@ -4518,6 +4562,7 @@ public class PlayerActivity extends Activity {
     @Override
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        if (wt != null) wt.setPip(isInPictureInPictureMode);
         if (isInPictureInPictureMode) {
             if (playerView != null) {
                 playerView.hideController();
@@ -4618,7 +4663,30 @@ public class PlayerActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (wt != null) wt.destroy();
         releasePlayer();
         super.onDestroy();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (wt != null) wt.onPermissionResult(requestCode, grantResults);
+    }
+
+    // This episode, in the shape the app's Watch Together panel shares (as for the desktop player).
+    private JSObject watchTogetherMedia() {
+        JSObject o = new JSObject();
+        o.put("mediaId", animeId);
+        o.put("episodeId", currentEpisodeId);
+        o.put("episode", episodeNumber);
+        o.put("type", mediaType);
+        o.put("provider", provider);
+        o.put("subdub", subdub);
+        o.put("title", animeTitle);
+        o.put("image", imageUrl);
+        o.put("malid", malid);
+        o.put("isDownloaded", downloaded);
+        return o;
     }
 }

@@ -15,7 +15,12 @@ import {
   Users,
 } from "lucide-react";
 
-const MOBILE_MENU_IDS = new Set(["marketplace", "logs", "settings"]);
+const MOBILE_MENU_IDS = new Set([
+  "marketplace",
+  "watch-together",
+  "logs",
+  "settings",
+]);
 
 export default function Sidebar({
   currentView,

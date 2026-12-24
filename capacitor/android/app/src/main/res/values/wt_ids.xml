@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Watch Together controls in the player -->
+    <item name="wt_chat_button" type="id" />
+    <item name="wt_mic_button" type="id" />
+    <item name="wt_chat_input" type="id" />
+    <item name="wt_mic_badge" type="id" />
+</resources>
