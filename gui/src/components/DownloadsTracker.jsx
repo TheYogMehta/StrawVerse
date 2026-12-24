@@ -14,6 +14,8 @@ import {
   Clock,
 } from "lucide-react";
 import { apiPost } from "../utils/common";
+import { useSubgenItems } from "../utils/subgen";
+import SubtitleProgress from "./subgenerator/SubtitleProgress";
 import "./css/DownloadsTracker.css";
 
 function extractTasks(data) {
@@ -50,6 +52,7 @@ function extractTasks(data) {
 
 export default function DownloadsTracker() {
   const [activeTasks, setActiveTasks] = useState([]);
+  const subgenItems = useSubgenItems();
   const [queue, setQueue] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isPaused, setIsPaused] = useState(false);
@@ -168,6 +171,12 @@ export default function DownloadsTracker() {
       console.error(err);
     }
   };
+
+  const activeEpids = new Set(activeTasks.map((task) => String(task.epid)));
+  const downloadedItems = subgenItems.filter(
+    (item) =>
+      item.downloadState === "completed" && !activeEpids.has(item.epid),
+  );
 
   return (
     <div className="downloads-tracker-container">
@@ -294,6 +303,11 @@ export default function DownloadsTracker() {
                     style={{ width: `${progressPct}%` }}
                   />
                 </div>
+                <SubtitleProgress
+                  item={subgenItems.find(
+                    (item) => item.epid === String(activeTask.epid),
+                  )}
+                />
 
                 <div className="active-footer">
                   <div className="active-footer-left">
@@ -349,6 +363,33 @@ export default function DownloadsTracker() {
               : "Downloads added from Discovery will appear here."}
           </p>
         </div>
+      )}
+
+      {downloadedItems.length > 0 && (
+        <section className="queue-section">
+          <h2 className="queue-title">Subtitles ({downloadedItems.length})</h2>
+          <div className="queue-list">
+            {downloadedItems.map((item) => (
+              <div key={item.epid} className="active-panel glass-panel">
+                <div className="active-header">
+                  <span className="active-caption">
+                    {item.season != null ? `S${item.season} ` : ""}
+                    {item.epNum !== "" ? `EP ${item.epNum} ` : ""}
+                    {item.title}
+                  </span>
+                  <span className="active-percentage">{item.downloadPct}%</span>
+                </div>
+                <div className="progress-bg">
+                  <div
+                    className="progress-fill"
+                    style={{ width: `${item.downloadPct}%` }}
+                  />
+                </div>
+                <SubtitleProgress item={item} />
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* Queue items list */}

@@ -139,6 +139,11 @@ const PRESET_THEMES = [
   },
 ];
 
+const DEFAULT_SUBTITLE_PROVIDERS = "SourceSubtitles,LocalInference";
+
+const joinProviders = (saved) =>
+  Array.isArray(saved) ? saved.join(",") : DEFAULT_SUBTITLE_PROVIDERS;
+
 export default function SettingsView({
   initialTab = "general",
   scrollToSection = null,
@@ -162,6 +167,9 @@ export default function SettingsView({
   const [malStatus, setMalStatus] = useState("watching");
   const [mergeSubtitles, setMergeSubtitles] = useState(false);
   const [subtitleFormat, setSubtitleFormat] = useState("vtt");
+  const [subtitleProviders, setSubtitleProviders] = useState(
+    DEFAULT_SUBTITLE_PROVIDERS,
+  );
   const [mediaServerNaming, setMediaServerNaming] = useState(false);
   const [preferredSubtitleLanguages, setPreferredSubtitleLanguages] = useState([
     "English",
@@ -1359,6 +1367,7 @@ export default function SettingsView({
         setMalStatus(s.status || "watching");
         setMergeSubtitles(s.mergeSubtitles);
         setSubtitleFormat(s.subtitleFormat || "vtt");
+        setSubtitleProviders(joinProviders(s.subtitleProviderPriority));
         setMediaServerNaming(s.mediaServerNaming === true);
         setPreferredSubtitleLanguages(
           s.preferredSubtitleLanguages || ["English"],
@@ -1612,6 +1621,8 @@ export default function SettingsView({
       dirty.mergeSubtitles = mergeSubtitles;
     if (subtitleFormat !== (settings.subtitleFormat || "vtt"))
       dirty.subtitleFormat = subtitleFormat;
+    if (subtitleProviders !== joinProviders(settings.subtitleProviderPriority))
+      dirty.subtitleProviderPriority = subtitleProviders.split(",");
     if (mediaServerNaming !== (settings.mediaServerNaming === true))
       dirty.mediaServerNaming = mediaServerNaming;
     if (
@@ -1844,6 +1855,7 @@ export default function SettingsView({
       malStatus !== (settings.status || "watching") ||
       mergeSubtitles !== settings.mergeSubtitles ||
       subtitleFormat !== (settings.subtitleFormat || "vtt") ||
+      subtitleProviders !== joinProviders(settings.subtitleProviderPriority) ||
       mediaServerNaming !== (settings.mediaServerNaming === true) ||
       JSON.stringify(preferredSubtitleLanguages) !==
         JSON.stringify(settings.preferredSubtitleLanguages || ["English"]) ||
@@ -1943,6 +1955,7 @@ export default function SettingsView({
     malStatus,
     mergeSubtitles,
     subtitleFormat,
+    subtitleProviders,
     mediaServerNaming,
     preferredSubtitleLanguages,
     subFontSize,
@@ -3602,6 +3615,42 @@ export default function SettingsView({
                     />
                   </div>
                 </div>
+
+                {settings?.developerMode && window.subgenAPI && (
+                  <div id="subtitle-providers" className="settings-row-item">
+                    <div className="settings-row-info">
+                      <div className="settings-row-label">
+                        Subtitle Provider Priority
+                      </div>
+                      <div className="settings-row-hint">
+                        Providers are tried in this order for each download.
+                        LocalInference runs on this computer and is set up in
+                        the SubGenerator tab.
+                      </div>
+                    </div>
+                    <div className="settings-row-control">
+                      <Dropdown
+                        value={subtitleProviders}
+                        onChange={setSubtitleProviders}
+                        options={[
+                          {
+                            value: DEFAULT_SUBTITLE_PROVIDERS,
+                            label: "Source > LocalInference",
+                          },
+                          {
+                            value: "LocalInference,SourceSubtitles",
+                            label: "LocalInference > Source",
+                          },
+                          {
+                            value: "SourceSubtitles",
+                            label: "Source only",
+                          },
+                        ]}
+                        minWidth={200}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Subtitle Appearance & Customization */}

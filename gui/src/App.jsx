@@ -3,6 +3,7 @@ import { Loader2 } from "lucide-react";
 import Sidebar from "./components/Sidebar";
 import Catalog from "./components/Catalog";
 import WatchTogether from "./components/WatchTogether";
+import LocalSubWarningModal from "./components/subgenerator/LocalSubWarningModal";
 import { playOnAndroid } from "./utils/nativePlayer";
 
 const InfoView = lazy(() => import("./components/InfoView"));
@@ -13,6 +14,7 @@ const ScheduleView = lazy(() => import("./components/ScheduleView"));
 const LogsView = lazy(() => import("./components/LogsView"));
 const SettingsView = lazy(() => import("./components/settings/SettingsView"));
 const Marketplace = lazy(() => import("./components/Marketplace"));
+const SubGenerator = lazy(() => import("./components/SubGenerator"));
 const MissingExtensionsModal = lazy(
   () => import("./components/settings/MissingExtensionsModal"),
 );
@@ -875,6 +877,17 @@ export default function App() {
         );
       case "marketplace":
         return <Marketplace initialType={current.params.type || "Anime"} />;
+      case "subgenerator":
+        return (
+          <SubGenerator
+            onOpenSubSettings={() =>
+              navigateTo("settings", {
+                tab: "player",
+                scrollTo: "subtitle-providers",
+              })
+            }
+          />
+        );
       default:
         return <div>View not implemented: {current.view}</div>;
     }
@@ -963,6 +976,17 @@ export default function App() {
             malid={activePlayerParams.malid}
           />
         </Suspense>
+      )}
+
+      {developerMode && window.subgenAPI && (
+        <LocalSubWarningModal
+          onOpenSubSettings={() =>
+            navigateTo("settings", {
+              tab: "player",
+              scrollTo: "subtitle-providers",
+            })
+          }
+        />
       )}
 
       {window.sharedStateAPI?.watchTogether && (

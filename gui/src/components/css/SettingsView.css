@@ -1421,3 +1421,7 @@
 .theme-reset-btn:active {
   transform: rotate(180deg) scale(0.92);
 }
+
+#subtitle-providers {
+  scroll-margin-top: 140px;
+}

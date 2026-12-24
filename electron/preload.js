@@ -118,4 +118,31 @@ contextBridge.exposeInMainWorld("sharedStateAPI", {
   },
 });
 
+function subscribe(channel, callback) {
+  const listener = (_event, data) => callback(data);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+/** @type {import("./whisper/types").SubgenAPI} */
+const subgenAPI = {
+  getStatus: () => ipcRenderer.invoke("subgen:getStatus"),
+  getLogs: () => ipcRenderer.invoke("subgen:getLogs"),
+  install: (options) => ipcRenderer.invoke("subgen:install", options),
+  start: () => ipcRenderer.invoke("subgen:start"),
+  stop: () => ipcRenderer.invoke("subgen:stop"),
+  setConfig: (config) => ipcRenderer.invoke("subgen:setConfig", config),
+  cancelJob: (jobId) => ipcRenderer.invoke("subgen:cancelJob", jobId),
+  acknowledgeWarning: () => ipcRenderer.invoke("subgen:acknowledgeWarning"),
+  onStatus: (callback) => subscribe("subgen:onStatus", callback),
+  onLog: (callback) => subscribe("subgen:onLog", callback),
+};
+
+/** @type {import("./whisper/types").DownloadsAPI} */
+const downloadsAPI = {
+  onUpdate: (callback) => subscribe("downloads:onUpdate", callback),
+};
+
+contextBridge.exposeInMainWorld("subgenAPI", subgenAPI);
+contextBridge.exposeInMainWorld("downloadsAPI", downloadsAPI);
 contextBridge.exposeInMainWorld("electron", true);

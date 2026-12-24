@@ -79,3 +79,16 @@ Exposes safe, explicit functions to the renderer under `window.electronAPI`:
 - Communicates via MPV's JSON IPC socket (named pipes on Windows, UNIX domain sockets on Linux and macOS).
 - Controls playback position, reads watch timestamps, and updates watch history automatically upon exit.
 - Includes pre-packaged Lua scripts (`modernx.lua`) for a modern, sleek on-screen controller (OSC).
+
+## Local subtitle generation (SubGenerator)
+
+Shown only in Developer Mode, on Windows x64 and Linux.
+
+- `electron/sidecar/server.py`: FastAPI server around faster-whisper. It listens on `127.0.0.1` on a free port, and every request needs the token Electron generates at launch. It exits by itself if Electron dies.
+- `electron/whisper/manager.js`: `WhisperSidecarManager`, which owns setup, the server process, provider fallback and the job queue. State shapes are in `types.d.ts`.
+- `electron/whisper/ipc.js`: `subgen:*` IPC handlers, plus the `global.subGen` hooks that `backend/utils/queue.js` calls. The hooks are absent on Android.
+- Everything is installed in `<userData>/whisper-sidecar`: `.venv`, `python`, `bin` (uv, when it is not on `PATH`) and `models`.
+
+Setup resolves Python packages as of `PACKAGES_AS_OF` in `manager.js`. To update them, move that date forward, then run setup and a transcription.
+
+Jobs are kept in memory, so queued subtitles are lost when the app quits.

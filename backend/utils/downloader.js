@@ -2415,6 +2415,23 @@ class downloader {
       });
   }
 
+  describeOutput() {
+    const base = path.join(this.directory, path.parse(this.mp4).name);
+    const outputPath = [".mp4", ".mkv", ".ts"]
+      .map((ext) => `${base}${ext}`)
+      .find((file) => fs.existsSync(file));
+    if (!outputPath) return null;
+    return {
+      path: outputPath,
+      directory: this.directory,
+      epNum: this.Epnum,
+      fileBase: this.fileBase ? path.basename(base) : null,
+      // Hardsubbed streams already show their subtitles in the picture.
+      hasSourceSubtitles:
+        this.downloadedPaths.length > 0 || this.subdub === "hsub",
+    };
+  }
+
   async CleanEverything(everything = false) {
     if (!this._keepSegmentsFile) {
       await fs.promises.unlink(this.SegmentsFile).catch(() => {});
@@ -2494,6 +2511,7 @@ async function download(args) {
     await obj.DownloadStart();
     await obj.CheckSubtitles();
     await obj.MergeSegments();
+    return obj.describeOutput();
   } catch (err) {
     if (err.message === "Queue Paused") {
       throw err;
