@@ -150,9 +150,26 @@ function fakeLivekit() {
   };
 }
 
+const UI_OPS = new Set(["room", "chat", "mic", "raise"]);
+const THEME = {
+  accent: "#7c3aed",
+  text: "#f3f4f6",
+  muted: "#9ca3af",
+  bg: "#16181f",
+  live: "#ef4444",
+};
+
 function setup() {
   const { lk, rooms, audio } = fakeLivekit();
-  const calls = { api: [], mpv: [], loads: [], inRoom: [], changes: 0 };
+  // mpv: playback commands; ui: what the player draws (chat, mic, room).
+  const calls = {
+    api: [],
+    mpv: [],
+    ui: [],
+    loads: [],
+    inRoom: [],
+    changes: 0,
+  };
   const entered = {
     identity: "me",
     secret: "sec",
@@ -176,7 +193,9 @@ function setup() {
   const session = createSession({
     lk,
     api,
-    mpv: async (action) => calls.mpv.push(action),
+    mpv: async (action) =>
+      (UI_OPS.has(action.op) ? calls.ui : calls.mpv).push(action),
+    theme: () => THEME,
     onLoadMedia: (m) => calls.loads.push(m),
     setInRoom: (v) => calls.inRoom.push(v),
     onChange: () => calls.changes++,
@@ -371,13 +390,26 @@ test("chat: sent, received, shown in mpv and in the list", async () => {
   await s.idle();
   assert.deepEqual(await room.lastSent(), { type: "chat", text: "hello" });
   s.session.localLoad(media);
+  s.session.localFileLoaded();
   await room.receive(ann, { type: "chat", text: "hey Bob" });
-  assert.deepEqual(s.calls.mpv.at(-1), { op: "osd", text: "Ann: hey Bob" });
+  assert.deepEqual(s.calls.ui.at(-1), {
+    op: "chat",
+    kind: "chat",
+    name: "Ann",
+    text: "hey Bob",
+  });
+  await s.session.sendChat("hi Ann");
+  assert.deepEqual(s.calls.ui.at(-1), {
+    op: "chat",
+    kind: "own",
+    name: "Me",
+    text: "hi Ann",
+  });
   const texts = s.session
     .state()
     .messages.filter((m) => !m.system)
     .map((m) => `${m.name}: ${m.text}`);
-  assert.deepEqual(texts, ["Me: hello", "Ann: hey Bob"]);
+  assert.deepEqual(texts, ["Me: hello", "Ann: hey Bob", "Me: hi Ann"]);
 });
 
 test("people list marks the host and me", async () => {
@@ -609,10 +641,11 @@ test("voice: switching to push-to-talk turns an open mic off", async () => {
 test("voice: mic changes show in mpv while the player is open", async () => {
   const s = await joined();
   s.session.localLoad(media);
+  s.session.localFileLoaded();
   await s.session.toggleMic();
-  assert.deepEqual(s.calls.mpv.at(-1), { op: "osd", text: "Mic on" });
+  assert.deepEqual(s.calls.ui.at(-1), { op: "mic", on: true, ptt: false });
   await s.session.toggleMic();
-  assert.deepEqual(s.calls.mpv.at(-1), { op: "osd", text: "Mic off" });
+  assert.deepEqual(s.calls.ui.at(-1), { op: "mic", on: false, ptt: false });
 });
 
 test("voice: others' audio is played and stopped, video never", async () => {
@@ -686,10 +719,11 @@ test("voice: muting releases the microphone, not just silences it", async () => 
 test("voice: micOff turns the mic off (window hidden)", async () => {
   const s = await joined();
   s.session.localLoad(media);
+  s.session.localFileLoaded();
   await s.session.toggleMic();
   await s.session.micOff();
   assert.equal(s.session.state().micOn, false);
-  assert.deepEqual(s.calls.mpv.at(-1), { op: "osd", text: "Mic off" });
+  assert.deepEqual(s.calls.ui.at(-1), { op: "mic", on: false, ptt: false });
 });
 
 test("voice: closing the player lets go of push-to-talk", async () => {
@@ -741,6 +775,7 @@ test("voice: someone's first mic-on updates the list", async () => {
 test("joins and leaves are told in the chat and in mpv", async () => {
   const s = await joined();
   s.session.localLoad(media);
+  s.session.localFileLoaded();
   const room = s.room();
   const cid = room.addPerson("p3", "Cid");
   room.remoteParticipants.delete("p3");
@@ -751,8 +786,13 @@ test("joins and leaves are told in the chat and in mpv", async () => {
     .map((m) => m.text);
   assert.deepEqual(notes, ["Cid joined", "Cid left"]);
   assert.deepEqual(
-    s.calls.mpv.filter((a) => a.op === "osd").map((a) => a.text),
-    ["Cid joined", "Cid left"],
+    s.calls.ui
+      .filter((a) => a.op === "chat" && / (joined|left)$/.test(a.text))
+      .map((a) => [a.kind, a.text]),
+    [
+      ["system", "Cid joined"],
+      ["system", "Cid left"],
+    ],
   );
 });
 
@@ -922,15 +962,18 @@ test("guest: pauses when the host goes quiet while playing", async () => {
   assert.deepEqual(s.calls.mpv, [], "3 s of quiet is fine");
   s.tick(1000);
   s.tick(1000);
-  assert.deepEqual(s.calls.mpv, [
-    { op: "pause" },
-    { op: "osd", text: "The host stopped playing" },
-  ]);
+  assert.deepEqual(s.calls.mpv, [{ op: "pause" }]);
+  assert.deepEqual(s.calls.ui.at(-1), {
+    op: "chat",
+    kind: "system",
+    name: "",
+    text: "The host stopped playing",
+  });
   s.tick(1000);
-  assert.equal(s.calls.mpv.length, 2, "only once");
+  assert.equal(s.calls.mpv.length, 1, "only once");
   // the host plays again: we follow
   await room.receive(host, { type: "tick", t: 104, playing: true });
-  assert.deepEqual(s.calls.mpv[2], { op: "play" });
+  assert.deepEqual(s.calls.mpv[1], { op: "play" });
 });
 
 test("guest: a paused guest isn't told anything when the host goes quiet", async () => {
@@ -944,4 +987,136 @@ test("guest: a paused guest isn't told anything when the host goes quiet", async
   await room.receive(host, { type: "tick", t: 100, playing: false });
   for (let i = 0; i < 10; i++) s.tick(1000);
   assert.deepEqual(s.calls.mpv, []);
+});
+
+// ---- chat and mic drawn in the player ----
+
+test("player: once the file is open it gets the room, theme, mic and recent chat", async () => {
+  const s = await joined();
+  const room = s.room();
+  const ann = room.addPerson("h", "Ann", true);
+  for (let i = 1; i <= 10; i++)
+    await room.receive(ann, { type: "chat", text: `m${i}` });
+  s.tick(60_000); // older than the player's pop-up time
+  s.session.localLoad(media);
+  assert.deepEqual(s.calls.ui, [], "nothing before mpv has the file");
+  s.session.localFileLoaded();
+  assert.deepEqual(s.calls.ui.slice(0, 2), [
+    { op: "room", on: true, theme: THEME },
+    { op: "mic", on: false, ptt: false, quiet: true },
+  ]);
+  const history = s.calls.ui.slice(2);
+  assert.equal(history.length, 8, "the last 8 messages");
+  assert.ok(history.every((a) => a.op === "chat" && a.history === true));
+  assert.deepEqual(history.at(-1), {
+    op: "chat",
+    kind: "chat",
+    name: "Ann",
+    text: "m10",
+    history: true,
+  });
+});
+
+test("player: joining a room while the player is already open sets it up", async () => {
+  const s = setup();
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  assert.deepEqual(s.calls.ui, [], "not in a room yet");
+  await s.session.join({
+    link: `strawverse://watch-together/${ROOM}?k=${makeRoomKey()}`,
+    defaultServer: "http://wt",
+    name: "Bob",
+  });
+  assert.deepEqual(s.calls.ui[0], { op: "room", on: true, theme: THEME });
+});
+
+test("player: leaving the room clears it from the player", async () => {
+  const s = await joined();
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  await s.session.leave();
+  assert.deepEqual(s.calls.ui.at(-1), { op: "room", on: false });
+});
+
+test("player: push to talk shows in the player's mic badge", async () => {
+  const s = await joined();
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  s.session.setPushToTalk(true);
+  await s.idle();
+  assert.deepEqual(s.calls.ui.at(-1), { op: "mic", on: false, ptt: true });
+});
+
+test("show player: brings an open player to the front", async () => {
+  const s = await joined();
+  const before = s.calls.changes;
+  s.session.localLoad(media);
+  assert.ok(s.calls.changes > before, "the panel is redrawn");
+  s.session.localFileLoaded();
+  assert.equal(s.session.state().playerOpen, true);
+  s.session.showPlayer();
+  assert.deepEqual(s.calls.ui.at(-1), { op: "raise" });
+});
+
+test("show player: reopens the host's episode after the player was closed", async () => {
+  const s = await joined();
+  const room = s.room();
+  const host = room.addPerson("h", "Ann", true);
+  await room.receive(host, { type: "load", media });
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  const before = s.calls.changes;
+  s.session.localPlayerClosed();
+  assert.ok(s.calls.changes > before, "the panel is redrawn");
+  assert.equal(s.session.state().canOpenEpisode, true);
+  s.session.showPlayer();
+  assert.deepEqual(s.calls.loads, [media, media]);
+});
+
+test("show player: nothing to show without a player or a host episode", async () => {
+  const s = await joined();
+  assert.equal(s.session.state().playerOpen, false);
+  assert.equal(s.session.state().canOpenEpisode, false);
+  s.session.showPlayer();
+  assert.deepEqual(s.calls.ui, []);
+  assert.deepEqual(s.calls.loads, []);
+});
+
+test("player: leaving while the next episode is still loading clears the player", async () => {
+  const s = await joined();
+  s.session.localLoad(media);
+  s.session.localFileLoaded();
+  s.session.localLoad({ ...media, episodeId: "show-1|4", episode: 4 });
+  await s.session.leave();
+  assert.deepEqual(s.calls.ui.at(-1), { op: "room", on: false });
+});
+
+test("chat: nothing is sent or shown as sent outside a room", async () => {
+  const s = await joined();
+  await s.session.leave();
+  const before = s.session.state().messages.length;
+  await assert.rejects(() => s.session.sendChat("anyone?"));
+  assert.equal(s.session.state().messages.length, before);
+});
+
+test("player: chat from while the next episode loaded still pops up", async () => {
+  const s = await joined();
+  const room = s.room();
+  const ann = room.addPerson("h", "Ann", true);
+  await room.receive(ann, { type: "chat", text: "old" });
+  s.tick(60_000);
+  s.session.localLoad(media);
+  await room.receive(ann, { type: "chat", text: "during load" });
+  s.session.localFileLoaded();
+  const chats = s.calls.ui.filter((a) => a.op === "chat");
+  assert.equal(chats.find((a) => a.text === "old").history, true);
+  assert.equal(chats.find((a) => a.text === "during load").history, undefined);
+});
+
+test("show player: the host can reopen the episode after closing the player", async () => {
+  const s = await hosting();
+  s.session.localPlayerClosed();
+  assert.equal(s.session.state().canOpenEpisode, true);
+  s.session.showPlayer();
+  assert.deepEqual(s.calls.loads, [media]);
 });

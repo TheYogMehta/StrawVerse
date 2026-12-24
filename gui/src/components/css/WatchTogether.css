@@ -153,6 +153,9 @@
 .wt-crown {
   color: var(--warning);
 }
+.wt-show-player {
+  width: 100%;
+}
 .wt-voice {
   display: flex;
   align-items: center;

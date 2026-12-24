@@ -110,3 +110,58 @@ test("mpvCommandsFor sets a sane playback speed only", () => {
 test("mpvCommandsFor can close the player", () => {
   assert.deepEqual(mpvCommandsFor({ op: "quit" }), [["quit"]]);
 });
+
+test("mpvCommandsFor drives the player's chat, mic and room display", () => {
+  const to = (...a) => [["script-message-to", "watchtogether", ...a]];
+  assert.deepEqual(
+    mpvCommandsFor({ op: "chat", kind: "chat", name: "Ann", text: "hi" }),
+    to("strawverse-chat", "chat", "Ann", "hi", "now"),
+  );
+  assert.deepEqual(
+    mpvCommandsFor({
+      op: "chat",
+      kind: "system",
+      name: "",
+      text: "x",
+      history: true,
+    }),
+    to("strawverse-chat", "system", "", "x", "history"),
+  );
+  assert.deepEqual(
+    mpvCommandsFor({
+      op: "chat",
+      kind: "weird",
+      name: "A\u0007nn",
+      text: "y".repeat(600),
+    }),
+    to("strawverse-chat", "chat", "Ann", "y".repeat(500), "now"),
+    "unknown kinds become chat; control characters and overlong text are cut",
+  );
+  assert.deepEqual(mpvCommandsFor({ op: "chat", text: "" }), []);
+  assert.deepEqual(mpvCommandsFor({ op: "chat", text: 5 }), []);
+  assert.deepEqual(
+    mpvCommandsFor({ op: "mic", on: true, ptt: false }),
+    to("strawverse-mic", "on", "toggle", "show"),
+  );
+  assert.deepEqual(
+    mpvCommandsFor({ op: "mic", on: false, ptt: true, quiet: true }),
+    to("strawverse-mic", "off", "ptt", "quiet"),
+  );
+  const theme = {
+    accent: "#7c3aed",
+    text: "#fff",
+    muted: "#9ca3af",
+    bg: "#16181f",
+    live: "red",
+  };
+  assert.deepEqual(
+    mpvCommandsFor({ op: "room", on: true, theme }),
+    to("strawverse-room", "on", "#7c3aed", "#ffffff", "#9ca3af", "#16181f", ""),
+    "colors are #rrggbb or left out",
+  );
+  assert.deepEqual(
+    mpvCommandsFor({ op: "room", on: false }),
+    to("strawverse-room", "off"),
+  );
+  assert.deepEqual(mpvCommandsFor({ op: "raise" }), to("strawverse-raise"));
+});

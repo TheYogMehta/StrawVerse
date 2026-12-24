@@ -1318,6 +1318,7 @@ ipcMain.handle("watch-together-has-provider", (event, type, provider) =>
 
 ipcMain.on("watch-together-in-room", (event, inRoom) => {
   watchTogetherInRoom = inRoom === true;
+  global.watchTogetherInRoom = watchTogetherInRoom;
   if (!watchTogetherInRoom) global.watchTogetherSpeed = null;
 });
 
