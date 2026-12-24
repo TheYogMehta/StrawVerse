@@ -46,14 +46,15 @@ export function parseInviteLink(text) {
   const clean = String(text || "")
     .trim()
     .replace(/^['"]|['"]$/g, "");
+  // Checked as text: older Android WebViews give custom-scheme URLs no host.
+  const rest = clean.match(/^strawverse:\/\/watch-together\/(.*)$/i)?.[1];
+  if (rest === undefined) throw bad();
   let url;
   try {
-    url = new URL(clean);
+    url = new URL(rest, "http://link.invalid/");
   } catch {
     throw bad();
   }
-  if (url.protocol !== "strawverse:" || url.hostname !== "watch-together")
-    throw bad();
   const roomId = url.pathname.replace(/^\/+|\/+$/g, "");
   const key = url.searchParams.get("k") || "";
   if (!ROOM_ID.test(roomId) || !KEY.test(key)) throw bad();

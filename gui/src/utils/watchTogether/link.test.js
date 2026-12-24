@@ -84,3 +84,38 @@ test("normalizeServer trims, drops the trailing slash and refuses other schemes"
   assert.equal(normalizeServer(""), "");
   assert.equal(normalizeServer(undefined), "");
 });
+
+test("parseInviteLink works where URL has no host for custom schemes (older Android WebView)", () => {
+  // Chrome before ~130 parses strawverse://watch-together/x with an empty hostname
+  // and "//watch-together/x" as the path.
+  const RealURL = globalThis.URL;
+  globalThis.URL = class extends RealURL {
+    get hostname() {
+      return this.protocol === "strawverse:" ? "" : super.hostname;
+    }
+    get pathname() {
+      return this.protocol === "strawverse:"
+        ? this.href.replace(/^strawverse:/, "").replace(/[?#].*$/, "")
+        : super.pathname;
+    }
+  };
+  try {
+    const key = makeRoomKey();
+    const link = buildInviteLink({
+      roomId: ROOM,
+      key,
+      server: "http://10.0.0.5:7890",
+    });
+    assert.deepEqual(parseInviteLink(link), {
+      roomId: ROOM,
+      key,
+      server: "http://10.0.0.5:7890",
+    });
+    assert.throws(
+      () => parseInviteLink(`strawverse://sync/${ROOM}?k=${key}`),
+      /valid Watch Together link/,
+    );
+  } finally {
+    globalThis.URL = RealURL;
+  }
+});

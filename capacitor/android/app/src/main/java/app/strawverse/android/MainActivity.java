@@ -128,6 +128,7 @@ public class MainActivity extends BridgeActivity {
 
         registerPlugin(CloudflareBypassPlugin.class);
         registerPlugin(AppIconPlugin.class);
+        registerPlugin(WatchTogetherPlugin.class);
         super.onCreate(savedInstanceState);
 
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
@@ -138,6 +139,39 @@ public class MainActivity extends BridgeActivity {
 
         com.getcapacitor.Bridge bridge = getBridge();
         if (bridge != null) {
+            // Watch Together voice: the mic only for the app's own page (as on desktop), and
+            // straight away once Android allows it, since Capacitor's own prompt can't answer
+            // while the player is in front. Never the camera.
+            bridge.getWebView().setWebChromeClient(new com.getcapacitor.BridgeWebChromeClient(bridge) {
+                @Override
+                public void onPermissionRequest(android.webkit.PermissionRequest request) {
+                    boolean capture = false;
+                    for (String r : request.getResources()) {
+                        if (android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)
+                                || android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) capture = true;
+                    }
+                    if (!capture) {
+                        super.onPermissionRequest(request); // anything else as before
+                        return;
+                    }
+                    Uri origin = request.getOrigin();
+                    boolean ownPage = origin != null
+                            && ("127.0.0.1".equals(origin.getHost()) || "localhost".equals(origin.getHost()))
+                            && origin.getPort() == SERVER_PORT;
+                    for (String r : request.getResources()) {
+                        if (!android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) ownPage = false;
+                    }
+                    if (!ownPage) {
+                        request.deny();
+                    } else if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M
+                            || checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                            == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        request.grant(request.getResources());
+                    } else {
+                        super.onPermissionRequest(request);
+                    }
+                }
+            });
             bridge.getWebView().setWebViewClient(new com.getcapacitor.BridgeWebViewClient(bridge) {
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -262,6 +296,12 @@ public class MainActivity extends BridgeActivity {
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return;
         Uri uri = intent.getData();
         if (uri == null || !"strawverse".equals(uri.getScheme())) return;
+
+        if ("watch-together".equalsIgnoreCase(uri.getHost())) {
+            // The Watch Together panel fills in its join box; it never joins on its own.
+            WatchTogetherPlugin.setPendingLink(uri.toString());
+            return;
+        }
 
         if ("sync".equalsIgnoreCase(uri.getHost())) {
             String syncKey = uri.getQueryParameter("key");

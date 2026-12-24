@@ -19,6 +19,8 @@ const swalTheme = { background: "#18181b", color: "#fff" };
 const api = () => window.sharedStateAPI;
 const IDLE = { status: "idle", notice: "", messages: [], people: [] };
 const PTT_KEY = "watchTogetherPushToTalk";
+// The Android player has on-screen chat and mic buttons instead of keys.
+const touchPlayer = () => Boolean(window.Capacitor?.Plugins?.CloudflareBypass);
 
 // Any CSS color as #rrggbb ("" if it isn't one), for the player's chat.
 function cssHex(value) {
@@ -406,7 +408,11 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
               {st.playerOpen ? "Show player" : "Open the episode"}
             </button>
           )}
-          <p className="wt-hint">In the player, press Enter to chat.</p>
+          <p className="wt-hint">
+            {touchPlayer()
+              ? "In the player, tap the chat button to chat."
+              : "In the player, press Enter to chat."}
+          </p>
 
           <div className="wt-voice">
             <button
@@ -446,9 +452,13 @@ export default function WatchTogether({ open, onClose, onOpen, onLoadMedia }) {
             </label>
           </div>
           <p className="wt-hint">
-            {st.pushToTalk
-              ? "In the player, hold T to talk."
-              : "In the player, press T to turn your mic on or off."}
+            {touchPlayer()
+              ? st.pushToTalk
+                ? "In the player, hold the mic button to talk."
+                : "In the player, tap the mic button to turn your mic on or off."
+              : st.pushToTalk
+                ? "In the player, hold T to talk."
+                : "In the player, press T to turn your mic on or off."}
           </p>
 
           <ul className="wt-people">

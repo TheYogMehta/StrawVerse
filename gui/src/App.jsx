@@ -3,6 +3,7 @@ import { Loader2 } from "lucide-react";
 import Sidebar from "./components/Sidebar";
 import Catalog from "./components/Catalog";
 import WatchTogether from "./components/WatchTogether";
+import { playOnAndroid } from "./utils/nativePlayer";
 
 const InfoView = lazy(() => import("./components/InfoView"));
 const VideoPlayer = lazy(() => import("./components/VideoPlayer"));
@@ -971,6 +972,24 @@ export default function App() {
           onClose={() => setShowWatchTogether(false)}
           onLoadMedia={(media) => {
             // The host opened an episode: open the same one here.
+            if (window.Capacitor?.Plugins?.CloudflareBypass) {
+              playOnAndroid({
+                type: media.type,
+                animeId: media.id,
+                episodeId: media.ep,
+                episodeNumber: media.epNum,
+                downloaded: false,
+                subdub: media.subdub,
+                provider: media.provider,
+                animeTitle: media.title,
+                malid: media.malid,
+                image: media.image,
+                episodesList: [
+                  { id: media.ep, number: media.epNum, season: media.season },
+                ],
+              });
+              return;
+            }
             setActivePlayerParams({
               id: media.id,
               ep: media.ep,

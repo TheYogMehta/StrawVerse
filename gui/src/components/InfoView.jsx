@@ -1,5 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps, no-unused-vars */
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { playOnAndroid } from "../utils/nativePlayer";
 import {
   Loader2,
   ArrowLeft,
@@ -278,34 +279,6 @@ export default function InfoView({
         "[NATIVE VIDEO PLAYBACK] Initiating native PlayerActivity from InfoView",
       );
 
-      let currentAutoSkip = false;
-      let currentAutoPlayNext = true;
-      let currentPlayerSpeed = 1.0;
-      let currentPreferredSubLangs = ["English"];
-      if (window.sharedStateAPI && window.sharedStateAPI.getSettings) {
-        try {
-          const sRes = await window.sharedStateAPI.getSettings([
-            "autoSkipIntro",
-            "autoPlayNextEpisode",
-            "playerSpeed",
-            "preferredSubtitleLanguages",
-          ]);
-          if (sRes?.settings?.autoSkipIntro !== undefined) {
-            currentAutoSkip = Boolean(sRes.settings.autoSkipIntro);
-          }
-          if (sRes?.settings?.autoPlayNextEpisode !== undefined) {
-            currentAutoPlayNext = Boolean(sRes.settings.autoPlayNextEpisode);
-          }
-          if (sRes?.settings?.playerSpeed !== undefined) {
-            const spd = parseFloat(sRes.settings.playerSpeed);
-            if (!isNaN(spd) && spd > 0) currentPlayerSpeed = spd;
-          }
-          if (Array.isArray(sRes?.settings?.preferredSubtitleLanguages)) {
-            currentPreferredSubLangs = sRes.settings.preferredSubtitleLanguages;
-          }
-        } catch (_) {}
-      }
-
       const isMovieStream =
         type === "Movies" ||
         (typeof animeId === "string" &&
@@ -318,7 +291,7 @@ export default function InfoView({
           ? "Movies"
           : "Anime";
 
-      window.Capacitor.Plugins.CloudflareBypass.playVideo({
+      playOnAndroid({
         type: finalType,
         animeId: animeId,
         episodeId:
@@ -334,13 +307,7 @@ export default function InfoView({
         animeTitle: animeTitle,
         malid: String(details?.malid || details?.MalID || ""),
         image: details?.image || "",
-        episodesList: JSON.stringify(episodesOrChapters || []),
-        autoSkipIntro: currentAutoSkip,
-        autoPlayNextEpisode: currentAutoPlayNext,
-        playerSpeed: currentPlayerSpeed,
-        preferredSubtitleLanguages: currentPreferredSubLangs,
-      }).catch((err) => {
-        console.error("Failed to start native player:", err);
+        episodesList: episodesOrChapters || [],
       });
       return;
     }
@@ -5973,9 +5940,11 @@ export default function InfoView({
             <div className="items-summary">
               {(() => {
                 const { watched, downloaded, total, missing } = progressSummary;
-                const of = (n) => (total > 0 ? `${Math.min(n, total)}/${total}` : `${n}`);
+                const of = (n) =>
+                  total > 0 ? `${Math.min(n, total)}/${total}` : `${n}`;
                 const shown = missing.slice(0, 12).join(", ");
-                const more = missing.length > 12 ? ` +${missing.length - 12} more` : "";
+                const more =
+                  missing.length > 12 ? ` +${missing.length - 12} more` : "";
                 return (
                   <>
                     <span>
