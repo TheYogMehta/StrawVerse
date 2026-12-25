@@ -1737,6 +1737,8 @@ module.exports = {
   isQueuePaused,
   pauseQueue,
   resumeQueue,
+  // true until the running episode has really stopped (after a pause or removal too)
+  isWorkerBusy: () => activeProcessingEpids.size > 0,
   parseMasterPlaylistHeights,
   evaluateServerQualityForTarget,
 };

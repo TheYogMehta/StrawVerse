@@ -130,6 +130,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AppIconPlugin.class);
         registerPlugin(WatchTogetherPlugin.class);
         super.onCreate(savedInstanceState);
+        ExitLog.lastExits(this);
 
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             if (!android.os.Environment.isExternalStorageManager()) {
@@ -187,6 +188,12 @@ public class MainActivity extends BridgeActivity {
                         }
                     }
                     return super.shouldInterceptRequest(view, request);
+                }
+
+                @Override
+                public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                    ExitLog.pageGone(MainActivity.this, detail);
+                    return super.onRenderProcessGone(view, detail);
                 }
             });
         }
