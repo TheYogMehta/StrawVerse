@@ -34,6 +34,9 @@
     "files": [
       "**/*",
       "!node_modules/ffmpeg-static/**/*",
+      "!cli.test.js",
+      "!cli-menu.test.js",
+      "!strawverse-cli.cmd",
       {
         "from": "../backend",
         "to": "backend",
@@ -60,7 +63,13 @@
         }
       ],
       "artifactName": "StrawVerse.Setup.${version}.exe",
-      "icon": "assets/luffy.ico"
+      "icon": "assets/luffy.ico",
+      "extraFiles": [
+        {
+          "from": "strawverse-cli.cmd",
+          "to": "strawverse-cli.cmd"
+        }
+      ]
     },
     "publish": {
       "provider": "github",

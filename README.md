@@ -62,6 +62,7 @@ Whether you want high-speed **anime download** queues in 1080p, full Sub and Dub
 - **Flexible Subtitle Handling:** Extract soft subtitles as raw `.vtt` / `.ass` files or merge them directly into `.mp4` containers.
 - **In-App Player & Reader:** Stream anime directly with a built-in HTML5 video player or read manga with customizable layouts.
 - **MyAnimeList Integration:** Authenticate via MAL OAuth to automatically track watched episodes, read chapters, and sync lists.
+- **Command Line:** Search, download and manage the queue from a terminal, with arrow-key menus or plain commands.
 - **Cross-Platform Support:** Unified desktop and mobile client experience across Windows, Linux, macOS, and Android.
 - **Free & Open Source:** 100% community-driven under GPL-3.0 without advertisements or locked features.
 
@@ -77,6 +78,7 @@ Whether you want high-speed **anime download** queues in 1080p, full Sub and Dub
 - [System Requirements](#system-requirements)
 - [Installation](#installation)
 - [Usage](#usage)
+  - [Command Line](#command-line)
 - [Videos](#videos)
 - [Configuration](#configuration)
 - [Uninstalling the Application](#uninstalling-the-application)
@@ -147,6 +149,45 @@ Beyond standard downloading, StrawVerse includes real-time playback synchronizat
 3. **Stream or Read:** Select a title to watch instantly in the custom HTML5 video player, or read chapters in the built-in manga reader.
 4. **Synchronized Playback:** Jump to the **Watch Together** tab to host or join a synced watch room with friends.
 5. **Bulk Download:** Select episodes/chapters from the detail view, choose your format (Sub/Dub/HSUB), and track queues in the Downloads tab.
+
+### Command Line
+
+Search and download anime from a terminal, without the app window. It uses the app's settings, library, queue and download folder, so close the app first.
+
+#### Menus
+
+Run `npm run cli` (from source) without a command and you get menus you steer with the arrow keys:
+
+- **Search:** find a title, then download the whole season, only the missing episodes, or the episodes you tick.
+- **Download queue:** see what is waiting and download or resume it.
+- **Settings:** the app's download settings (anime source, quality, folder, file naming, container).
+- **Get more sources** (in Settings): install, update, remove or switch source extensions, like the app's Marketplace.
+- **Download everything:** shows up when the app's Download All setting is on.
+
+| Key        | Does                                     |
+| ---------- | ---------------------------------------- |
+| ↑ ↓, Enter | Move, choose                             |
+| Space      | Tick an episode                          |
+| Esc        | Back; while downloading: cancel or pause |
+| q          | Quit                                     |
+
+Slow servers are normal: a segment that fails is tried again, and the progress line says how many are being retried.
+
+#### Commands
+
+```sh
+strawverse-cli search frieren                     # Windows (installed): cmd or PowerShell
+strawverse-cli info 52991                         # title, episodes, what is downloaded
+strawverse-cli download 52991 --episodes 1-4      # --dub, --quality 720p, --dry-run
+strawverse-cli download-all frieren --dry-run     # every matching title + size estimate
+strawverse-cli queue run                          # finish what is in the queue
+```
+
+- **Windows:** `strawverse-cli.cmd` is in the install folder (`%LOCALAPPDATA%\Programs\strawverse`). It runs commands only; the menus need `npm run cli` for now.
+- **Linux / macOS:** run the app binary with `--cli --`, e.g. `./StrawVerse.AppImage --cli -- search frieren`. With no command you get the menus.
+- **From source:** `npm run cli -- search frieren`.
+
+Run `--help` for all options. When a source shows a Cloudflare "Verify you are human" check, a small StrawVerse window opens for the click, like in the app.
 
 ## Videos
 

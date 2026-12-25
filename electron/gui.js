@@ -1,3 +1,9 @@
+// "strawverse --cli -- <command>" runs the command line instead of the app (see cli.js).
+if (process.argv.includes("--cli")) {
+  require("./cli.js");
+  return;
+}
+
 // suppress node:sqlite experimental warning (intentional use)
 process.removeAllListeners("warning");
 process.on("warning", (w) => {
