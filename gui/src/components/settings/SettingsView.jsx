@@ -171,6 +171,15 @@ const PRESET_THEMES = [
     bg: "#180509",
   },
   {
+    id: "cosmic",
+    name: "Cosmic",
+    primary: "#22d3ee",
+    secondary: "#8b5cf6",
+    sidebarActive: "#f472b6",
+    text: "#eef6ff",
+    bg: "#02040c",
+  },
+  {
     id: "daylight",
     name: "Clean Daylight",
     primary: "#6750a4",
@@ -301,6 +310,7 @@ export default function SettingsView({
     setThemeTextColor(theme.text);
     setThemeBgColor(theme.bg);
     applyThemeVars({
+      themePreset: theme.id,
       themeAccentColor: theme.primary,
       themeSecondaryColor: theme.secondary,
       themeSidebarColor: theme.sidebarActive,
@@ -319,6 +329,7 @@ export default function SettingsView({
 
   const handleColorChange = (key, value) => {
     setThemePreset("custom");
+    applyThemeVars({ themePreset: "custom" });
     if (key === "primary") {
       setThemeAccentColor(value);
       applyThemeVars({ themeAccentColor: value });
@@ -1528,6 +1539,7 @@ export default function SettingsView({
         );
 
         applyThemeVars({
+          themePreset: presetVal,
           themeAccentColor: accentVal,
           themeSecondaryColor: secVal,
           themeSidebarColor: sidebarVal,

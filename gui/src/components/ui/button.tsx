@@ -47,7 +47,7 @@ const glassButtonContentVariants = cva(
         glass:
           'text-[var(--lq-text)] group-hover:bg-[color-mix(in_srgb,var(--lq-highlight)_45%,transparent)]',
         accent:
-          'text-white bg-[color-mix(in_srgb,var(--lq-accent)_46%,transparent)] group-hover:bg-[color-mix(in_srgb,var(--lq-accent)_62%,transparent)] shadow-[inset_0_1px_0_rgba(255,255,255,0.38)]',
+          'button-accent text-white bg-[color-mix(in_srgb,var(--lq-accent)_46%,transparent)] group-hover:bg-[color-mix(in_srgb,var(--lq-accent)_62%,transparent)] shadow-[inset_0_1px_0_rgba(255,255,255,0.38)]',
         danger:
           'text-white bg-[color-mix(in_srgb,var(--lq-danger)_46%,transparent)] group-hover:bg-[color-mix(in_srgb,var(--lq-danger)_62%,transparent)] shadow-[inset_0_1px_0_rgba(255,255,255,0.35)]',
       },
@@ -84,7 +84,7 @@ const solidButtonVariants = cva(
       variant: {
         glass: '',
         accent: cn(
-          'bg-[var(--lq-accent)]',
+          'button-accent bg-[var(--lq-accent)]',
           'hover:not-data-disabled:bg-[color-mix(in_srgb,white_14%,var(--lq-accent))]',
           'focus-visible:outline-[color-mix(in_srgb,var(--lq-accent)_70%,transparent)]',
         ),
