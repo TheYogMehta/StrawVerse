@@ -721,11 +721,159 @@ router.get("/api/relations/:type/:id", async (req, res) => {
       if (row?.MalID) malid = parseInt(row.MalID, 10);
     }
 
+    if (!malid && id && global.mappingDb) {
+      try {
+        const candidates = getDeduplicatedProviders(
+          type === "Manga" ? global.Manga_providers : global.Anime_providers,
+        );
+        const existingTables = new Set(
+          global.mappingDb
+            .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+            .all()
+            .map((t) => t.name),
+        );
+        for (const prov of candidates) {
+          const shortName = prov
+            .split("/")
+            .pop()
+            .toLowerCase()
+            .replace(/[^a-z0-9_]/g, "");
+          if (!shortName || !existingTables.has(shortName)) continue;
+          const mapRow = global.mappingDb
+            .prepare(`SELECT malid FROM "${shortName}" WHERE id = ? LIMIT 1`)
+            .get(id);
+          if (mapRow?.malid) {
+            malid = parseInt(mapRow.malid, 10);
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+
     let watchOrder = [];
     let adaptations = [];
     let otherRelations = [];
+    let resolvedOffline = false;
 
-    if (malid) {
+    if (type === "Anime" && malid && global.mappingDb) {
+      try {
+        const hasRelTable = global.mappingDb
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='anime_relations'",
+          )
+          .get();
+        if (hasRelTable) {
+          const relRows = global.mappingDb
+            .prepare(
+              `SELECT related_malid, related_anilist_id, is_main, sort_key
+               FROM anime_relations
+               WHERE malid = ?
+               ORDER BY sort_key ASC, related_malid ASC`,
+            )
+            .all(Number(malid));
+
+          if (relRows && relRows.length > 0) {
+            const lookupAnime = (mId, aId) => {
+              if (mId) {
+                const r = global.mappingDb
+                  .prepare(
+                    "SELECT malid, anilist_id, title, type, episodes, image_url, year, season FROM anime WHERE malid = ? LIMIT 1",
+                  )
+                  .get(Number(mId));
+                if (r) return r;
+              }
+              if (aId) {
+                const r = global.mappingDb
+                  .prepare(
+                    "SELECT malid, anilist_id, title, type, episodes, image_url, year, season FROM anime WHERE anilist_id = ? LIMIT 1",
+                  )
+                  .get(Number(aId));
+                if (r) return r;
+              }
+              return null;
+            };
+
+            const seasonOrder = { WINTER: 1, SPRING: 2, SUMMER: 3, FALL: 4 };
+            const selfRow = lookupAnime(malid, null);
+            const selfSortKey =
+              selfRow?.year > 0
+                ? Number(selfRow.year) * 10 +
+                  (seasonOrder[String(selfRow.season || "").toUpperCase()] || 9)
+                : 99999;
+
+            const woList = [];
+            const otherList = [];
+            const seen = new Set();
+
+            if (selfRow) {
+              const selfType = String(selfRow.type || "").toUpperCase();
+              if (selfType === "TV" || selfType === "ONA" || selfType === "") {
+                woList.push({
+                  malid: Number(selfRow.malid) || Number(malid),
+                  anilistId: selfRow.anilist_id
+                    ? Number(selfRow.anilist_id)
+                    : null,
+                  mediaType: "Anime",
+                  title: selfRow.title || "Unknown",
+                  image: selfRow.image_url || null,
+                  relationType: null,
+                  format: selfRow.type || null,
+                  episodes: selfRow.episodes ?? null,
+                  chapters: null,
+                  _sortKey: selfSortKey,
+                });
+              }
+            }
+
+            for (const r of relRows) {
+              const key = r.related_malid
+                ? `m:${r.related_malid}`
+                : `a:${r.related_anilist_id}`;
+              if (seen.has(key)) continue;
+              seen.add(key);
+
+              const info = lookupAnime(r.related_malid, r.related_anilist_id);
+              const item = {
+                malid: r.related_malid
+                  ? Number(r.related_malid)
+                  : info?.malid || null,
+                anilistId: r.related_anilist_id
+                  ? Number(r.related_anilist_id)
+                  : info?.anilist_id || null,
+                mediaType: "Anime",
+                title:
+                  info?.title ||
+                  `MAL #${r.related_malid || r.related_anilist_id}`,
+                image: info?.image_url || null,
+                relationType: r.is_main ? "SEQUEL" : info?.type || "RELATED",
+                format: info?.type || null,
+                episodes: info?.episodes ?? null,
+                chapters: null,
+                _sortKey: Number(r.sort_key) || 99999,
+              };
+
+              if (r.is_main) {
+                woList.push(item);
+              } else {
+                otherList.push(item);
+              }
+            }
+
+            woList.sort((a, b) => a._sortKey - b._sortKey);
+            otherList.sort((a, b) => a._sortKey - b._sortKey);
+
+            watchOrder =
+              woList.length > 1
+                ? woList.map(({ _sortKey, ...rest }) => rest)
+                : [];
+            otherRelations = otherList.map(({ _sortKey, ...rest }) => rest);
+            resolvedOffline = true;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (!resolvedOffline && malid) {
       try {
         const relRes = await axios.get(
           `https://strawverse.theyogmehta.online/api/relations/${type}/${malid}`,

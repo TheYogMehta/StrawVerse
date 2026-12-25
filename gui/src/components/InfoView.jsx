@@ -667,8 +667,10 @@ export default function InfoView({
         }),
       });
       if (res.ok) {
-        const malParam = details?.malid
-          ? `?malid=${encodeURIComponent(details.malid)}`
+        const effectiveMalId =
+          details?.malid || details?.MalID || details?.mal_id || null;
+        const malParam = effectiveMalId
+          ? `?malid=${encodeURIComponent(effectiveMalId)}`
           : "";
         const relRes = await fetch(
           `/api/relations/${type}/${encodeURIComponent(effectiveId)}${malParam}`,
@@ -697,8 +699,10 @@ export default function InfoView({
       return;
     }
     let cancelled = false;
-    const malParam = details?.malid
-      ? `?malid=${encodeURIComponent(details.malid)}`
+    const effectiveMalId =
+      details?.malid || details?.MalID || details?.mal_id || null;
+    const malParam = effectiveMalId
+      ? `?malid=${encodeURIComponent(effectiveMalId)}`
       : "";
     fetch(
       `/api/relations/${type}/${encodeURIComponent(effectiveId)}${malParam}`,
@@ -721,7 +725,7 @@ export default function InfoView({
     return () => {
       cancelled = true;
     };
-  }, [details?.id, details?.malid, type]);
+  }, [details?.id, details?.malid, details?.MalID, details?.mal_id, type]);
 
   const [historyProgress, setHistoryProgress] = useState(null);
 
@@ -3576,8 +3580,10 @@ export default function InfoView({
           invalidateAllCatalogCaches();
           setIsLinkingMal(false);
           setMalSearchResults(null);
-          const malParam = details?.malid
-            ? `?malid=${encodeURIComponent(details.malid)}`
+          const effectiveMalId =
+            details?.malid || details?.MalID || details?.mal_id || null;
+          const malParam = effectiveMalId
+            ? `?malid=${encodeURIComponent(effectiveMalId)}`
             : "";
           fetch(
             `/api/relations/${type}/${encodeURIComponent(effectiveId)}${malParam}`,
@@ -5701,7 +5707,7 @@ export default function InfoView({
       {type !== "Movies" &&
         (() => {
           const wo = relationsData.watchOrder || [];
-          const showWatchOrder = wo.length > 2;
+          const showWatchOrder = wo.length > 1;
           const woMalIds = new Set(
             showWatchOrder
               ? wo.map((w) => Number(w.malid)).filter(Boolean)
@@ -5738,7 +5744,7 @@ export default function InfoView({
               .map((r) => ({ ...r, targetType: oppositeType })),
           ]);
 
-          const showSameRelated = sameTypeRelated.length > 1;
+          const showSameRelated = sameTypeRelated.length > 0;
           const showOppositeRelated = oppositeRelated.length > 0;
 
           if (!showWatchOrder && !showSameRelated && !showOppositeRelated) {

@@ -695,7 +695,8 @@ async function enrichResultsWithWatchProgress(results, AnimeManga) {
           const row = await global.mappingDb
             .prepare("SELECT episodes FROM anime WHERE malid = ? LIMIT 1")
             .get(resolvedMalId);
-          if (Number(row?.episodes) > 0) item.totalEpisodes = Number(row.episodes);
+          if (Number(row?.episodes) > 0)
+            item.totalEpisodes = Number(row.episodes);
         } catch (_) {}
       }
       if (isAnime && resolvedMalId && upcomingMap.has(resolvedMalId)) {
@@ -1328,6 +1329,106 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
     );
   }
 
+  /**
+   * Expand user-listed MAL & AniList IDs to include all related franchise entries
+   * using local mapping.db `anime_relations` (zero external API calls).
+   */
+  async function expandFranchiseIds(
+    seedMalIds,
+    seedAlIds,
+    mediaType = "Anime",
+  ) {
+    const expandedMal = new Set(seedMalIds);
+    const expandedAl = new Set(seedAlIds);
+    if (expandedMal.size === 0 && expandedAl.size === 0) {
+      return { malIds: expandedMal, alIds: expandedAl };
+    }
+
+    if (mediaType === "Anime" && global.mappingDb) {
+      try {
+        const hasTable = global.mappingDb
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='anime_relations'",
+          )
+          .get();
+        if (hasTable) {
+          const countRow = global.mappingDb
+            .prepare("SELECT COUNT(*) as c FROM anime_relations")
+            .get();
+          if ((countRow?.c || 0) > 0) {
+            let frontierMal = Array.from(expandedMal);
+            let frontierAl = Array.from(expandedAl);
+            for (
+              let hop = 0;
+              hop < 5 && (frontierMal.length > 0 || frontierAl.length > 0);
+              hop++
+            ) {
+              const nextMal = new Set();
+              const nextAl = new Set();
+              for (let i = 0; i < frontierMal.length; i += 200) {
+                const chunk = frontierMal.slice(i, i + 200);
+                const rows = global.mappingDb
+                  .prepare(
+                    `SELECT related_malid, related_anilist_id FROM anime_relations WHERE malid IN (${chunk.map(() => "?").join(",")})`,
+                  )
+                  .all(...chunk);
+                for (const r of rows) {
+                  if (
+                    r.related_malid &&
+                    !expandedMal.has(Number(r.related_malid))
+                  ) {
+                    const id = Number(r.related_malid);
+                    expandedMal.add(id);
+                    nextMal.add(id);
+                  }
+                  if (
+                    r.related_anilist_id &&
+                    !expandedAl.has(Number(r.related_anilist_id))
+                  ) {
+                    const aid = Number(r.related_anilist_id);
+                    expandedAl.add(aid);
+                    nextAl.add(aid);
+                  }
+                }
+              }
+              for (let i = 0; i < frontierAl.length; i += 200) {
+                const chunk = frontierAl.slice(i, i + 200);
+                const rows = global.mappingDb
+                  .prepare(
+                    `SELECT related_malid, related_anilist_id FROM anime_relations WHERE anilist_id IN (${chunk.map(() => "?").join(",")})`,
+                  )
+                  .all(...chunk);
+                for (const r of rows) {
+                  if (
+                    r.related_malid &&
+                    !expandedMal.has(Number(r.related_malid))
+                  ) {
+                    const id = Number(r.related_malid);
+                    expandedMal.add(id);
+                    nextMal.add(id);
+                  }
+                  if (
+                    r.related_anilist_id &&
+                    !expandedAl.has(Number(r.related_anilist_id))
+                  ) {
+                    const aid = Number(r.related_anilist_id);
+                    expandedAl.add(aid);
+                    nextAl.add(aid);
+                  }
+                }
+              }
+              frontierMal = Array.from(nextMal);
+              frontierAl = Array.from(nextAl);
+            }
+            return { malIds: expandedMal, alIds: expandedAl };
+          }
+        }
+      } catch (_) {}
+    }
+
+    return { malIds: expandedMal, alIds: expandedAl };
+  }
+
   // Unified List Status Filter (MAL + AniList + MangaBaka + Local Library + Not in List)
   if (
     filters?.malStatus &&
@@ -1335,7 +1436,8 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
     filters.malStatus !== ""
   ) {
     const rawTarget = String(filters.malStatus).toLowerCase().trim();
-    const isNotInList = rawTarget === "not_in_list";
+    const isNewSeriesOnly = rawTarget === "new_series_only";
+    const isNotInList = rawTarget === "not_in_list" || isNewSeriesOnly;
 
     const normalizeListStatus = (s) => {
       const v = String(s || "")
@@ -1343,14 +1445,16 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
         .trim()
         .replace(/[\s-]+/g, "_");
       if (!v) return "";
-      if (v === "watching" || v === "reading" || v === "current" || v === "repeating" || v === "rereading")
+      if (
+        v === "watching" ||
+        v === "reading" ||
+        v === "current" ||
+        v === "repeating" ||
+        v === "rereading"
+      )
         return "watching";
       if (v === "completed") return "completed";
-      if (
-        v === "plan_to_watch" ||
-        v === "plan_to_read" ||
-        v === "planning"
-      )
+      if (v === "plan_to_watch" || v === "plan_to_read" || v === "planning")
         return "plan_to_watch";
       if (v === "on_hold" || v === "paused") return "on_hold";
       if (v === "dropped") return "dropped";
@@ -1369,7 +1473,8 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
 
     try {
       const malTable = isAnime ? "MyAnimeList" : "MyMangaList";
-      const malRows = (await queryAll(`SELECT id, status FROM ${malTable}`)) || [];
+      const malRows =
+        (await queryAll(`SELECT id, status FROM ${malTable}`)) || [];
       for (const r of malRows) {
         if (!matchesStatus(r.status)) continue;
         const n = parseInt(r.id, 10);
@@ -1435,6 +1540,16 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
       }
     } catch (_) {}
 
+    if (isNewSeriesOnly && (malIds.size > 0 || alIds.size > 0)) {
+      const expanded = await expandFranchiseIds(
+        malIds,
+        alIds,
+        isAnime ? "Anime" : "Manga",
+      );
+      for (const relId of expanded.malIds) malIds.add(relId);
+      for (const relAlId of expanded.alIds) alIds.add(relAlId);
+    }
+
     const idClauses = [];
     if (malIds.size > 0) {
       idClauses.push(`malid IN (${Array.from(malIds).join(",")})`);
@@ -1449,6 +1564,40 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
     if (isNotInList) {
       if (idClauses.length > 0) {
         conditions.push(`NOT (${idClauses.join(" OR ")})`);
+      }
+      if (isNewSeriesOnly && isAnime && global.mappingDb) {
+        try {
+          const hasRel = global.mappingDb
+            .prepare(
+              "SELECT 1 FROM sqlite_master WHERE type='table' AND name='anime_relations'",
+            )
+            .get();
+          const relCount = hasRel
+            ? global.mappingDb
+                .prepare("SELECT COUNT(*) as c FROM anime_relations")
+                .get()?.c || 0
+            : 0;
+          if (relCount > 0) {
+            const sortExpr =
+              "(CASE WHEN COALESCE(anime.year, 0) > 0 THEN anime.year * 10 + (CASE UPPER(COALESCE(anime.season, '')) WHEN 'WINTER' THEN 1 WHEN 'SPRING' THEN 2 WHEN 'SUMMER' THEN 3 WHEN 'FALL' THEN 4 ELSE 9 END) ELSE 99999 END)";
+            const mainExpr =
+              "(CASE WHEN UPPER(COALESCE(anime.type, '')) IN ('TV', 'ONA') THEN 1 ELSE 0 END)";
+            conditions.push(`NOT EXISTS (
+              SELECT 1 FROM anime_relations r
+              WHERE (r.malid = anime.malid OR (anime.anilist_id IS NOT NULL AND r.anilist_id = anime.anilist_id))
+                AND (
+                  (r.is_main = 1 AND UPPER(COALESCE(anime.type, '')) NOT IN ('TV', 'ONA'))
+                  OR (
+                    r.is_main = ${mainExpr}
+                    AND (
+                      r.sort_key < ${sortExpr}
+                      OR (r.sort_key = ${sortExpr} AND COALESCE(r.related_malid, 999999999) < COALESCE(anime.malid, 999999999))
+                    )
+                  )
+                )
+            )`);
+          }
+        } catch (_) {}
       }
     } else {
       if (idClauses.length > 0) {
@@ -1532,6 +1681,16 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
     ) {
       const { malIds, aniIds, mbIds } =
         await getDownloadedTrackerFilterIds(AnimeManga);
+      if (isNewSeriesOnly && (malIds.size > 0 || alIds.size > 0)) {
+        const expanded = await expandFranchiseIds(
+          malIds,
+          alIds,
+          isAnime ? "Anime" : "Manga",
+        );
+        for (const relId of expanded.malIds) malIds.add(relId);
+        for (const relAlId of expanded.alIds) alIds.add(relAlId);
+      }
+
       const idClauses = [];
       if (malIds.size > 0) {
         idClauses.push(`malid IN (${Array.from(malIds).join(",")})`);

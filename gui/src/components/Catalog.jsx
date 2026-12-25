@@ -106,6 +106,7 @@ const getMalStatusOptions = (type) => {
     { label: "On Hold", value: "on_hold" },
     { label: "Dropped", value: "dropped" },
     { label: "Not in List", value: "not_in_list" },
+    { label: "New Series Only", value: "new_series_only" },
   ];
 };
 
@@ -240,7 +241,7 @@ function matchItemFilters(item, filters) {
   ) {
     const targetStatus = String(filters.malStatus).toLowerCase();
     const itemStatus = String(item.malStatus || "").toLowerCase();
-    if (targetStatus === "not_in_list") {
+    if (targetStatus === "not_in_list" || targetStatus === "new_series_only") {
       if (itemStatus) return false;
     } else if (targetStatus === "watching" || targetStatus === "reading") {
       if (itemStatus !== "watching" && itemStatus !== "reading") {
@@ -520,6 +521,25 @@ export default function Catalog({
     }
   };
 
+  const invalidateCatalogCaches = useCallback((targetType = type) => {
+    didFetchRef.current = false;
+    if (!window.catalogCache) return;
+    const prefix = `${targetType}_`;
+    Object.keys(window.catalogCache).forEach((k) => {
+      if (k.startsWith(prefix) || k.startsWith("Anime_") || k.startsWith("Manga_")) {
+        if (window.catalogCache[k] && typeof window.catalogCache[k] === "object") {
+          window.catalogCache[k] = {
+            ...window.catalogCache[k],
+            data: null,
+            fetchedPages: {},
+          };
+        } else {
+          delete window.catalogCache[k];
+        }
+      }
+    });
+  }, [type]);
+
   const handleToggleHidden = async (item) => {
     if (!item) return;
     try {
@@ -551,9 +571,7 @@ export default function Catalog({
             return next;
           });
         }
-        if (window.catalogCache) {
-          delete window.catalogCache[`${type}_${provider}`];
-        }
+        invalidateCatalogCaches(type);
       }
     } catch (_) {}
   };
@@ -1393,9 +1411,7 @@ export default function Catalog({
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          buildListBody(page, currentFilters, activeSearch),
-        ),
+        body: JSON.stringify(buildListBody(page, currentFilters, activeSearch)),
       });
 
       if (!response.ok) throw new Error("Network error fetching catalog data.");
@@ -2793,7 +2809,10 @@ export default function Catalog({
                 onChange={(val) => handleFilterChange("year", val)}
                 options={[
                   { value: "", label: "All Years" },
-                  ...YEARS_LIST.map((y) => ({ value: String(y), label: String(y) })),
+                  ...YEARS_LIST.map((y) => ({
+                    value: String(y),
+                    label: String(y),
+                  })),
                 ]}
               />
             </div>
@@ -2946,80 +2965,79 @@ export default function Catalog({
         </div>
       )}
 
-        {/* Discover Provider-native Filter panel */}
-        {provider === "provider" &&
-          type !== "Movies" &&
-          isFilterPanelOpen &&
-          availableFilters &&
-          Object.keys(availableFilters).length > 0 && (
-            <div className="filter-panel glass-panel">
-              {activeFilterCount > 0 && (
-                <div className="filter-panel-header">
-                  <div className="filter-panel-left">
-                    <span className="filter-count-label">
-                      {activeFilterCount} active
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleResetFilters}
-                    className="filter-reset-btn"
-                    title="Clear all filters"
-                  >
-                    <RotateCcw size={13} />
-                    <span>Reset All</span>
-                  </button>
+      {/* Discover Provider-native Filter panel */}
+      {provider === "provider" &&
+        type !== "Movies" &&
+        isFilterPanelOpen &&
+        availableFilters &&
+        Object.keys(availableFilters).length > 0 && (
+          <div className="filter-panel glass-panel">
+            {activeFilterCount > 0 && (
+              <div className="filter-panel-header">
+                <div className="filter-panel-left">
+                  <span className="filter-count-label">
+                    {activeFilterCount} active
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="filter-reset-btn"
+                  title="Clear all filters"
+                >
+                  <RotateCcw size={13} />
+                  <span>Reset All</span>
+                </button>
+              </div>
+            )}
+            <div className="filter-grid">
+              {provider === "local" && (
+                <div className="filter-group">
+                  <label className="filter-label">Downloads</label>
+                  <Dropdown
+                    value={activeFilters.downloadStatus || ""}
+                    onChange={(val) =>
+                      handleFilterChange("downloadStatus", val)
+                    }
+                    options={[
+                      { value: "", label: "All" },
+                      { value: "downloaded", label: "Downloaded Only" },
+                      { value: "not_downloaded", label: "Not Downloaded" },
+                    ]}
+                  />
                 </div>
               )}
-              <div className="filter-grid">
-                {provider === "local" && (
-                  <div className="filter-group">
-                    <label className="filter-label">Downloads</label>
+              {availableFilters && Object.keys(availableFilters).length > 0 ? (
+                Object.entries(availableFilters).map(([key, filter]) => (
+                  <div key={key} className="filter-group">
+                    <label className="filter-label">{filter.label}</label>
                     <Dropdown
-                      value={activeFilters.downloadStatus || ""}
-                      onChange={(val) =>
-                        handleFilterChange("downloadStatus", val)
-                      }
-                      options={[
-                        { value: "", label: "All" },
-                        { value: "downloaded", label: "Downloaded Only" },
-                        { value: "not_downloaded", label: "Not Downloaded" },
-                      ]}
+                      value={activeFilters[key] || ""}
+                      onChange={(val) => handleFilterChange(key, val)}
+                      options={Object.entries(filter.options).map(
+                        ([optLabel, optVal]) => ({
+                          value: optVal,
+                          label: optLabel,
+                        }),
+                      )}
                     />
                   </div>
-                )}
-                {availableFilters &&
-                Object.keys(availableFilters).length > 0 ? (
-                  Object.entries(availableFilters).map(([key, filter]) => (
-                    <div key={key} className="filter-group">
-                      <label className="filter-label">{filter.label}</label>
-                      <Dropdown
-                        value={activeFilters[key] || ""}
-                        onChange={(val) => handleFilterChange(key, val)}
-                        options={Object.entries(filter.options).map(
-                          ([optLabel, optVal]) => ({
-                            value: optVal,
-                            label: optLabel,
-                          }),
-                        )}
-                      />
-                    </div>
-                  ))
-                ) : (
-                  <div
-                    style={{
-                      gridColumn: "1 / -1",
-                      fontSize: "13px",
-                      color: "var(--text-muted, rgba(255, 255, 255, 0.6))",
-                      padding: "4px 0",
-                    }}
-                  >
-                    No filters available for this provider.
-                  </div>
-                )}
-              </div>
+                ))
+              ) : (
+                <div
+                  style={{
+                    gridColumn: "1 / -1",
+                    fontSize: "13px",
+                    color: "var(--text-muted, rgba(255, 255, 255, 0.6))",
+                    padding: "4px 0",
+                  }}
+                >
+                  No filters available for this provider.
+                </div>
+              )}
             </div>
-          )}
+          </div>
+        )}
 
       <LibraryStats
         type={type}

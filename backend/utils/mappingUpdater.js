@@ -85,6 +85,14 @@ async function ensureMappingTablesExist() {
         image TEXT,
         PRIMARY KEY (livechart_id, episode)
       );
+      CREATE TABLE IF NOT EXISTS anime_relations (
+        malid INTEGER,
+        anilist_id INTEGER,
+        related_malid INTEGER,
+        related_anilist_id INTEGER,
+        is_main INTEGER NOT NULL DEFAULT 0,
+        sort_key INTEGER NOT NULL DEFAULT 99999
+      );
       CREATE TABLE IF NOT EXISTS anime (
         uid TEXT PRIMARY KEY,
         malid INTEGER UNIQUE,
@@ -252,6 +260,10 @@ async function ensureMappingTablesExist() {
         CREATE INDEX IF NOT EXISTS idx_unmapped_provider ON unmapped_items(provider);
         CREATE INDEX IF NOT EXISTS idx_unmapped_media_type ON unmapped_items(media_type);
         CREATE INDEX IF NOT EXISTS idx_next_episodes_date ON next_episodes(date);
+        CREATE INDEX IF NOT EXISTS idx_anime_relations_malid ON anime_relations(malid);
+        CREATE INDEX IF NOT EXISTS idx_anime_relations_al ON anime_relations(anilist_id);
+        CREATE INDEX IF NOT EXISTS idx_anime_relations_rel_malid ON anime_relations(related_malid);
+        CREATE INDEX IF NOT EXISTS idx_anime_relations_rel_al ON anime_relations(related_anilist_id);
         CREATE INDEX IF NOT EXISTS idx_anime_genres ON anime(genres);
         CREATE INDEX IF NOT EXISTS idx_manga_genres ON manga(genres);
       `);
@@ -287,6 +299,14 @@ async function ensureMappingTablesExist() {
         date: "TEXT",
         title: "TEXT",
         image: "TEXT",
+      },
+      anime_relations: {
+        malid: "INTEGER",
+        anilist_id: "INTEGER",
+        related_malid: "INTEGER",
+        related_anilist_id: "INTEGER",
+        is_main: "INTEGER DEFAULT 0",
+        sort_key: "INTEGER DEFAULT 99999",
       },
       unmapped_items: {
         id: "TEXT",
@@ -945,6 +965,7 @@ async function runCheckForMappingUpdates(force = false) {
     "manga",
     "anime_titles",
     "next_episodes",
+    "anime_relations",
     ...Array.from(installedProviders),
   ];
   const reqTables = {};
@@ -971,7 +992,8 @@ async function runCheckForMappingUpdates(force = false) {
       tbl === "anime" ||
       tbl === "manga" ||
       tbl === "anime_titles" ||
-      tbl === "next_episodes";
+      tbl === "next_episodes" ||
+      tbl === "anime_relations";
     const effectiveTs =
       actualCount === 0 || (force && !isCoreTable) ? 0 : storedTs;
     reqTables[tbl] = {

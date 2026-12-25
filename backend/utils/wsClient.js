@@ -7,8 +7,14 @@ const { logger } = require("./AppLogger");
 const { isAndroid } = require("./constants");
 const { scrapeLiveChartScheduleUrl } = require("./livechartClient");
 
-const WebSocketImpl =
-  typeof WebSocket !== "undefined" ? WebSocket : require("ws");
+let WebSocketImpl;
+let isNodeWs = false;
+try {
+  WebSocketImpl = require("ws");
+  isNodeWs = true;
+} catch {
+  WebSocketImpl = typeof WebSocket !== "undefined" ? WebSocket : null;
+}
 
 const MAPPING_API_BASE =
   process.env.MAPPING_API_URL || "https://strawverse.theyogmehta.online";
@@ -153,7 +159,9 @@ function connect() {
 
   let socket;
   try {
-    socket = new WebSocketImpl(url);
+    socket = isNodeWs
+      ? new WebSocketImpl(url, { maxPayload: 64 * 1024 * 1024 })
+      : new WebSocketImpl(url);
     ws = socket;
   } catch (_) {
     scheduleReconnect();
@@ -207,12 +215,15 @@ function connect() {
     }
   });
 
-  socket.addEventListener("close", () => {
+  socket.addEventListener("close", (event) => {
     if (ws !== socket) return;
     if (wasConnected) {
       wasConnected = false;
+      const codeInfo = event?.code
+        ? ` (code=${event.code}${event.reason ? `, reason=${event.reason}` : ""})`
+        : "";
       logger.info(
-        "[wsClient] Disconnected from StrawVerse sync/task WebSocket",
+        `[wsClient] Disconnected from StrawVerse sync/task WebSocket${codeInfo}`,
       );
     }
     if (pingTimer) {
@@ -271,7 +282,7 @@ async function sendWsRpc(action, payload = {}, timeoutMs = 10000) {
         clearTimeout(t);
         resolve();
       };
-      const t = setTimeout(done, 4000);
+      const t = setTimeout(done, 12000);
       if (typeof t.unref === "function") t.unref();
       ws.addEventListener("open", done, { once: true });
       ws.addEventListener("close", done, { once: true });
