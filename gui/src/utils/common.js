@@ -262,6 +262,14 @@ export function applyThemeVars(s = {}) {
       root.style.setProperty("--catalog-columns", s.catalogColumns);
     }
   }
+  if (s.themePreset !== undefined) {
+    // Lets a preset carry its own touches in CSS (see the Cosmic block in index.css).
+    if (s.themePreset && s.themePreset !== "custom") {
+      root.setAttribute("data-theme-preset", s.themePreset);
+    } else {
+      root.removeAttribute("data-theme-preset");
+    }
+  }
   if (s.catalogCardMaxHeight !== undefined) {
     if (!s.catalogCardMaxHeight || s.catalogCardMaxHeight === "auto") {
       root.style.removeProperty("--catalog-card-max-height");

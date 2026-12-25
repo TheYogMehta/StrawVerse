@@ -1993,3 +1993,43 @@ body:not(.swal2-toast-shown)
     border-radius: 6px;
   }
 }
+
+/* Cosmic preset: the gradient-and-glow touches from the Zap look. Only applies
+   while Cosmic is the active preset (applyThemeVars sets data-theme-preset). */
+:root[data-theme-preset="cosmic"] {
+  --cosmic-gradient: linear-gradient(
+    135deg,
+    var(--md-sys-color-primary, #22d3ee),
+    var(--md-sys-color-secondary, #8b5cf6)
+  );
+}
+
+:root[data-theme-preset="cosmic"] .button-accent,
+:root[data-theme-preset="cosmic"] .glow-button {
+  background-image: var(--cosmic-gradient);
+  /* White on bright cyan is too faint; the app already works out a readable colour. */
+  color: var(--accent-contrast, #02040c);
+  box-shadow:
+    0 0 22px color-mix(in srgb, var(--md-sys-color-primary, #22d3ee) 45%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
+}
+
+:root[data-theme-preset="cosmic"] .group:hover .button-accent,
+:root[data-theme-preset="cosmic"] .button-accent:hover,
+:root[data-theme-preset="cosmic"] .glow-button:hover {
+  filter: brightness(1.1);
+}
+
+:root[data-theme-preset="cosmic"] .sidebar button[aria-current="page"] {
+  box-shadow:
+    0 0 16px color-mix(in srgb, var(--md-sys-color-primary, #22d3ee) 30%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--md-sys-color-primary, #22d3ee) 35%, transparent);
+}
+
+:root[data-theme-preset="cosmic"] .continue-progress-bar,
+:root[data-theme-preset="cosmic"] .progress-fill:not(.paused-fill):not(.subgen-progress .progress-fill),
+:root[data-theme-preset="cosmic"] .item-progress-bar-bg > div {
+  background-image: var(--cosmic-gradient);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--md-sys-color-primary, #22d3ee) 55%, transparent);
+}
+
