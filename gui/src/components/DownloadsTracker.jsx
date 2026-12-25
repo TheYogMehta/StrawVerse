@@ -14,6 +14,9 @@ import {
   Clock,
 } from "lucide-react";
 import { apiPost } from "../utils/common";
+import { useSubgenItems } from "../utils/subgen";
+import SubtitleProgress from "./subgenerator/SubtitleProgress";
+import { Button } from "@/components/ui/button";
 import "./css/DownloadsTracker.css";
 
 function extractTasks(data) {
@@ -50,6 +53,7 @@ function extractTasks(data) {
 
 export default function DownloadsTracker() {
   const [activeTasks, setActiveTasks] = useState([]);
+  const subgenItems = useSubgenItems();
   const [queue, setQueue] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isPaused, setIsPaused] = useState(false);
@@ -169,38 +173,50 @@ export default function DownloadsTracker() {
     }
   };
 
+  const activeEpids = new Set(activeTasks.map((task) => String(task.epid)));
+  const downloadedItems = subgenItems.filter(
+    (item) =>
+      item.downloadState === "completed" && !activeEpids.has(item.epid),
+  );
+
   return (
     <div className="downloads-tracker-container">
-      <header className="tracker-header">
+      <div className="catalog-sticky-top">
+        <header className="tracker-header">
         <div className="tracker-title-group">
           <h1 className="u-style-26 tracker-main-title">Downloads</h1>
-          <p className="tracker-subtitle">
-            Manage your active and queued downloads
-          </p>
         </div>
 
         <div className="header-actions">
-          <button
+          <Button
+            type="button"
+            variant={isPaused ? "accent" : "glass"}
+            size="sm"
             onClick={handleTogglePause}
-            className={`btn-pause-toggle ${isPaused ? "resume" : "pause"}`}
           >
             {isPaused ? <Play size={15} /> : <Pause size={15} />}
             <span>{isPaused ? "Resume Queue" : "Pause Queue"}</span>
-          </button>
+          </Button>
 
-          <button onClick={fetchDownloads} className="btn-refresh">
+          <Button type="button" variant="glass" size="sm" onClick={fetchDownloads}>
             <RefreshCw size={15} />
             <span>Refresh</span>
-          </button>
+          </Button>
 
           {(activeTasks.length > 0 || queue.length > 0) && (
-            <button onClick={handleClearQueue} className="btn-clear-all">
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              onClick={handleClearQueue}
+            >
               <Trash2 size={15} />
               <span>Clear Queue</span>
-            </button>
+            </Button>
           )}
         </div>
-      </header>
+        </header>
+      </div>
 
       {/* Active Downloading Progress */}
       {activeTasks.length > 0 ? (
@@ -294,6 +310,11 @@ export default function DownloadsTracker() {
                     style={{ width: `${progressPct}%` }}
                   />
                 </div>
+                <SubtitleProgress
+                  item={subgenItems.find(
+                    (item) => item.epid === String(activeTask.epid),
+                  )}
+                />
 
                 <div className="active-footer">
                   <div className="active-footer-left">
@@ -349,6 +370,33 @@ export default function DownloadsTracker() {
               : "Downloads added from Discovery will appear here."}
           </p>
         </div>
+      )}
+
+      {downloadedItems.length > 0 && (
+        <section className="queue-section">
+          <h2 className="queue-title">Subtitles ({downloadedItems.length})</h2>
+          <div className="queue-list">
+            {downloadedItems.map((item) => (
+              <div key={item.epid} className="active-panel glass-panel">
+                <div className="active-header">
+                  <span className="active-caption">
+                    {item.season != null ? `S${item.season} ` : ""}
+                    {item.epNum !== "" ? `EP ${item.epNum} ` : ""}
+                    {item.title}
+                  </span>
+                  <span className="active-percentage">{item.downloadPct}%</span>
+                </div>
+                <div className="progress-bg">
+                  <div
+                    className="progress-fill"
+                    style={{ width: `${item.downloadPct}%` }}
+                  />
+                </div>
+                <SubtitleProgress item={item} />
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* Queue items list */}

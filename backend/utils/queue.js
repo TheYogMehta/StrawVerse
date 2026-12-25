@@ -187,6 +187,7 @@ async function removeQueue(AnimeEpId, isSuccess = false) {
     if (!AnimeEpId) {
       await run("DELETE FROM DownloadQueue");
       AnimeQueue.length = 0;
+      global.subGen?.mediaRemoved(null);
       resetDomainConcurrency();
       try {
         global.sendToRenderer("download-logger", {
@@ -210,6 +211,7 @@ async function removeQueue(AnimeEpId, isSuccess = false) {
   if (indexToRemove !== -1) {
     removedItem = AnimeQueue[indexToRemove];
     AnimeQueue.splice(indexToRemove, 1);
+    if (!isSuccess) global.subGen?.mediaRemoved(AnimeEpId);
   }
   if (AnimeQueue.length === 0) {
     resetDomainConcurrency();
@@ -291,6 +293,7 @@ async function removeMultipleFromQueue(epids = []) {
     }
     const epidsSet = new Set(epids.map((id) => String(id)));
     AnimeQueue = AnimeQueue.filter((item) => !epidsSet.has(String(item.epid)));
+    for (const epid of epidsSet) global.subGen?.mediaRemoved(epid);
     if (AnimeQueue.length === 0) {
       resetDomainConcurrency();
     }
@@ -390,6 +393,8 @@ async function updateQueue(
       totalSegments > 0
         ? Math.floor((currentSegments / totalSegments) * 100)
         : 0;
+
+    global.subGen?.mediaProgress(epid, progressPercentage);
 
     const lastPct = AnimeQueue[indexToUpdate].lastSavedPct;
     if (
@@ -627,7 +632,8 @@ async function continuousExecution() {
               Type,
             } = currentTask;
             if (config && Title && EpNum && epid && SubDub) {
-              await downloadep(
+              await global.subGen?.mediaStarted(currentTask);
+              const media = await downloadep(
                 {
                   ...config,
                   Type,
@@ -641,6 +647,8 @@ async function continuousExecution() {
                 malid,
                 animeId,
               );
+              if (media) global.subGen?.mediaReady(currentTask, media);
+              else global.subGen?.mediaRemoved(epid);
             } else {
               logger.error(
                 `Error message: Some ${currentTask.Type || "Media"} Data missing [ removing from queue ]`,
@@ -951,7 +959,7 @@ async function downloadep(
     });
 
     logger.info(`[queueWorker] ${AnimeEpId} phase: resolving-sources`);
-    await downloadEpisodeByQuality(
+    return await downloadEpisodeByQuality(
       Videoconfig,
       EpNum,
       directoryPath,
@@ -1493,7 +1501,7 @@ async function downloadEpisodeByQuality(
       });
     }
 
-    await downloadVideo(
+    const media = await downloadVideo(
       selectedSource.url,
       directoryName,
       episodeNumber,
@@ -1575,6 +1583,7 @@ async function downloadEpisodeByQuality(
         logger.warn(`[queueWorker] Failed to save skip times: ${err.message}`);
       }
     }
+    return media;
   } catch (err) {
     throw err;
   }
@@ -1613,7 +1622,7 @@ async function downloadVideo(
         : "";
     const epPrefix = isSingleMovie ? "Movie" : `EP ${cleanEp}`;
 
-    await download({
+    return await download({
       directory: directoryPath,
       Epnum: episodeNumber,
       streamUrl: Url,

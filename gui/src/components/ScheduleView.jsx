@@ -275,7 +275,8 @@ export default function ScheduleView({ onSelectMedia }) {
         );
       }}
     >
-      <header className="catalog-header">
+      <div className="catalog-sticky-top">
+        <header className="catalog-header">
         <div className="header-left-section">
           <div className="header-title-group">
             <h1 className="catalog-title">Schedule</h1>
@@ -297,7 +298,8 @@ export default function ScheduleView({ onSelectMedia }) {
             </div>
           </div>
         </div>
-      </header>
+        </header>
+      </div>
 
       <div className="calendar-view-container">
         {loading ? (

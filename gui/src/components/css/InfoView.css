@@ -6,7 +6,7 @@
   width: 100%;
   box-sizing: border-box;
   height: 100%;
-  background-color: var(--bg-primary);
+  background-color: transparent;
   position: relative;
 }
 

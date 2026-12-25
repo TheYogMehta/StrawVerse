@@ -1,9 +1,9 @@
 .market-wrapper {
   flex: 1;
-  padding: 16px;
+  padding: 0 16px 16px 16px;
   overflow-y: auto;
   height: 100%;
-  background-color: var(--bg-primary);
+  background-color: transparent;
 }
 
 .market-header {
@@ -122,55 +122,6 @@
   display: flex;
   gap: 8px;
   width: 100%;
-}
-
-.btn-use-provider {
-  background: rgba(124, 58, 237, 0.16);
-  border: 1px solid rgba(124, 58, 237, 0.45);
-  color: #c084fc;
-  padding: 8px 12px;
-  border-radius: 6px;
-  cursor: pointer;
-  font-weight: 700;
-  font-size: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.btn-use-provider:hover:not(:disabled) {
-  background: var(--accent, #7c3aed);
-  border-color: var(--accent, #7c3aed);
-  color: #ffffff;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.35);
-}
-
-.btn-use-provider:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.btn-in-use {
-  background: rgba(16, 185, 129, 0.16);
-  border: 1px solid rgba(16, 185, 129, 0.45);
-  color: #34d399;
-  padding: 8px 12px;
-  border-radius: 6px;
-  font-weight: 700;
-  font-size: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
-  box-sizing: border-box;
-  box-shadow: 0 0 10px rgba(16, 185, 129, 0.12);
-  user-select: none;
 }
 
 .market-card.in-use {
@@ -376,7 +327,7 @@
   font-size: 14px;
   font-weight: 700;
   margin: 0;
-  color: #fff;
+  color: var(--text-main);
 }
 
 .market-player-instructions p {
@@ -406,55 +357,6 @@
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.btn-header-action {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background-color: var(--bg-secondary);
-  border: 1px solid var(--border);
-  color: var(--text-main);
-  padding: 8px 14px;
-  border-radius: 20px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: var(--transition);
-}
-
-.btn-header-action:hover {
-  background-color: var(--bg-tertiary);
-  border-color: rgba(255, 255, 255, 0.2);
-  transform: translateY(-1px);
-}
-
-.btn-add-repo-primary {
-  background-color: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-}
-
-.btn-add-repo-primary:hover {
-  filter: brightness(1.15);
-}
-
-.repo-filter-select {
-  background: var(--bg-primary);
-  border: 1px solid var(--border);
-  color: var(--text-main);
-  padding: 8px 12px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  outline: none;
-  transition: var(--transition);
-}
-
-.repo-filter-select:hover,
-.repo-filter-select:focus {
-  border-color: var(--accent);
 }
 
 .market-card-title-row {

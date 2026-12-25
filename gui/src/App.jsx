@@ -3,8 +3,18 @@ import { Loader2 } from "lucide-react";
 import Sidebar from "./components/Sidebar";
 import Catalog from "./components/Catalog";
 import WatchTogether from "./components/WatchTogether";
+import LocalSubWarningModal from "./components/subgenerator/LocalSubWarningModal";
 import { playOnAndroid } from "./utils/nativePlayer";
 
+import { DesignSystemProvider } from "./design-system/themes/ThemeProvider";
+import { Button } from "./components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogActions,
+} from "./components/ui/dialog";
+import { GlassCard } from "./components/custom/GlassCard";
 const InfoView = lazy(() => import("./components/InfoView"));
 const VideoPlayer = lazy(() => import("./components/VideoPlayer"));
 const MangaReader = lazy(() => import("./components/MangaReader"));
@@ -13,6 +23,7 @@ const ScheduleView = lazy(() => import("./components/ScheduleView"));
 const LogsView = lazy(() => import("./components/LogsView"));
 const SettingsView = lazy(() => import("./components/settings/SettingsView"));
 const Marketplace = lazy(() => import("./components/Marketplace"));
+const SubGenerator = lazy(() => import("./components/SubGenerator"));
 const MissingExtensionsModal = lazy(
   () => import("./components/settings/MissingExtensionsModal"),
 );
@@ -875,6 +886,17 @@ export default function App() {
         );
       case "marketplace":
         return <Marketplace initialType={current.params.type || "Anime"} />;
+      case "subgenerator":
+        return (
+          <SubGenerator
+            onOpenSubSettings={() =>
+              navigateTo("settings", {
+                tab: "player",
+                scrollTo: "subtitle-providers",
+              })
+            }
+          />
+        );
       default:
         return <div>View not implemented: {current.view}</div>;
     }
@@ -883,7 +905,8 @@ export default function App() {
   const isReading = current.view === "read";
 
   return (
-    <div className={`app-layout ${isReading ? "is-reading" : ""}`}>
+    <DesignSystemProvider>
+      <div className={`app-layout ${isReading ? "is-reading" : ""}`}>
       {!isReading && (
         <Sidebar
           currentView={current.view}
@@ -965,6 +988,17 @@ export default function App() {
         </Suspense>
       )}
 
+      {developerMode && window.subgenAPI && (
+        <LocalSubWarningModal
+          onOpenSubSettings={() =>
+            navigateTo("settings", {
+              tab: "player",
+              scrollTo: "subtitle-providers",
+            })
+          }
+        />
+      )}
+
       {window.sharedStateAPI?.watchTogether && (
         <WatchTogether
           open={showWatchTogether}
@@ -1012,50 +1046,42 @@ export default function App() {
       )}
 
       {whatsNewData && (
-        <div className="whats-new-overlay">
-          <div className="whats-new-card">
-            <div className="whats-new-header">
-              <div className="whats-new-header-main">
-                <div className="whats-new-title-container">
-                  <h2 className="whats-new-title">What's New</h2>
+        <Dialog open={Boolean(whatsNewData)} onOpenChange={(open) => !open && handleCloseWhatsNew()}>
+          <DialogContent className="max-w-2xl max-h-[82vh] flex flex-col">
+            <div className="flex items-start justify-between gap-4 pb-2">
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center gap-2.5">
+                  <DialogTitle className="m3-headline-small">What&apos;s New</DialogTitle>
                   {whatsNewVersion && (
-                    <span className="whats-new-version-badge">
+                    <span className="m3-label-medium rounded-full bg-[var(--md-sys-color-primary-container)] px-2.5 py-0.5 text-[var(--md-sys-color-on-primary-container)]">
                       v{whatsNewVersion}
                     </span>
                   )}
                 </div>
                 {whatsNewDate && (
-                  <span className="whats-new-date">{whatsNewDate}</span>
+                  <span className="m3-body-small text-[var(--lq-text-dim)]">{whatsNewDate}</span>
                 )}
               </div>
-              <button
-                className="whats-new-close"
-                onClick={handleCloseWhatsNew}
-                aria-label="Close dialog"
-              >
-                &times;
-              </button>
             </div>
-            <div className="whats-new-body">{renderMarkdown(whatsNewData)}</div>
-            <div className="whats-new-footer">
-              <button
-                className="whats-new-button"
-                onClick={handleCloseWhatsNew}
-              >
+            <div className="whats-new-body overflow-y-auto pr-1">{renderMarkdown(whatsNewData)}</div>
+            <DialogActions>
+              <Button variant="accent" onClick={handleCloseWhatsNew}>
                 Got it!
-              </button>
-            </div>
-          </div>
-        </div>
+              </Button>
+            </DialogActions>
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* toast notifications */}
       {toasts.length > 0 && (
         <div className="toast-container">
           {toasts.map((toast) => (
-            <div
+            <GlassCard
               key={toast.id}
-              className={`toast-card ${toast.fadeOut ? "fade-out" : ""}`}
+              variant="elevatedCard"
+              className={`toast-card border-none bg-transparent shadow-none ${toast.fadeOut ? "fade-out" : ""}`}
+              contentClassName="flex-row items-center gap-3 p-3.5"
             >
               <div
                 className={`toast-icon-container ${toast.icon === "error" ? "error" : "success"}`}
@@ -1094,18 +1120,19 @@ export default function App() {
                   </svg>
                 )}
               </div>
-              <div className="toast-content">
-                <div className="toast-title">{toast.title}</div>
-                <div className="toast-body">{toast.body}</div>
+              <div className="toast-content min-w-0 flex-1">
+                <div className="toast-title m3-title-small">{toast.title}</div>
+                <div className="toast-body m3-body-small">{toast.body}</div>
               </div>
               <button
+                type="button"
                 className="toast-close-btn"
                 onClick={() => removeToast(toast.id)}
                 aria-label="Close notification"
               >
                 &times;
               </button>
-            </div>
+            </GlassCard>
           ))}
         </div>
       )}
@@ -1120,104 +1147,80 @@ export default function App() {
                 : 84,
             zIndex: 9600,
             maxWidth: "min(380px, calc(100vw - 32px))",
-            background: "var(--bg-secondary, #18181b)",
-            border: "1px solid var(--border, rgba(255,255,255,0.14))",
-            borderRadius: 12,
-            padding: "12px 14px",
-            boxShadow: "0 12px 32px rgba(0,0,0,0.5)",
-            display: "flex",
-            flexDirection: "column",
-            gap: 10,
           }}
         >
-          <div style={{ fontSize: 13, color: "#fff", lineHeight: 1.35 }}>
-            Add <strong>{watchPrompt.title}</strong> to{" "}
-            <strong>{watchPrompt.targetTag}</strong>
-            {Array.isArray(watchPrompt.trackersToAdd) &&
-            watchPrompt.trackersToAdd.length > 0 ? (
-              <>
-                {" "}
-                on{" "}
-                <strong>
-                  {watchPrompt.trackersToAdd
-                    .map((t) =>
-                      t === "mal"
-                        ? "MAL"
-                        : t === "anilist"
-                          ? "AniList"
-                          : t === "mangabaka"
-                            ? "MangaBaka"
-                            : t,
-                    )
-                    .join(", ")}
-                </strong>
-              </>
-            ) : (
-              " list"
-            )}
-            ?
-          </div>
-          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-            <button
-              type="button"
-              onClick={() => {
-                const payload = watchPrompt;
-                if (watchPromptTimerRef.current) {
-                  clearTimeout(watchPromptTimerRef.current);
-                }
-                setWatchPrompt(null);
-                if (payload) {
-                  fetch("/api/library/decline-watch-prompt", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(payload),
-                  }).catch(() => {});
-                }
-              }}
-              style={{
-                background: "rgba(255,255,255,0.08)",
-                color: "#fff",
-                border: "1px solid var(--border, rgba(255,255,255,0.12))",
-                borderRadius: 8,
-                padding: "6px 12px",
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              No
-            </button>
-            <button
-              type="button"
-              onClick={async () => {
-                const payload = watchPrompt;
-                if (watchPromptTimerRef.current) {
-                  clearTimeout(watchPromptTimerRef.current);
-                }
-                setWatchPrompt(null);
-                try {
-                  await fetch("/api/library/quick-add-watching", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(payload),
-                  });
-                  window.refreshCatalogHistory?.();
-                } catch (_) {}
-              }}
-              style={{
-                background: "var(--primary-accent, #8b5cf6)",
-                color: "#fff",
-                border: "none",
-                borderRadius: 8,
-                padding: "6px 14px",
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              Yes
-            </button>
-          </div>
+          <GlassCard variant="elevatedCard" contentClassName="gap-3 p-4">
+            <div className="m3-body-medium leading-snug text-[var(--lq-text)]">
+              Add <strong>{watchPrompt.title}</strong> to{" "}
+              <strong>{watchPrompt.targetTag}</strong>
+              {Array.isArray(watchPrompt.trackersToAdd) &&
+              watchPrompt.trackersToAdd.length > 0 ? (
+                <>
+                  {" "}
+                  on{" "}
+                  <strong>
+                    {watchPrompt.trackersToAdd
+                      .map((t) =>
+                        t === "mal"
+                          ? "MAL"
+                          : t === "anilist"
+                            ? "AniList"
+                            : t === "mangabaka"
+                              ? "MangaBaka"
+                              : t,
+                      )
+                      .join(", ")}
+                  </strong>
+                </>
+              ) : (
+                " list"
+              )}
+              ?
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                variant="glass"
+                size="sm"
+                onClick={() => {
+                  const payload = watchPrompt;
+                  if (watchPromptTimerRef.current) {
+                    clearTimeout(watchPromptTimerRef.current);
+                  }
+                  setWatchPrompt(null);
+                  if (payload) {
+                    fetch("/api/library/decline-watch-prompt", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify(payload),
+                    }).catch(() => {});
+                  }
+                }}
+              >
+                No
+              </Button>
+              <Button
+                variant="accent"
+                size="sm"
+                onClick={async () => {
+                  const payload = watchPrompt;
+                  if (watchPromptTimerRef.current) {
+                    clearTimeout(watchPromptTimerRef.current);
+                  }
+                  setWatchPrompt(null);
+                  try {
+                    await fetch("/api/library/quick-add-watching", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify(payload),
+                    });
+                    window.refreshCatalogHistory?.();
+                  } catch (_) {}
+                }}
+              >
+                Yes
+              </Button>
+            </div>
+          </GlassCard>
         </div>
       )}
       {missingExtensions.length > 0 && !missingBannerDismissed && (
@@ -1228,61 +1231,38 @@ export default function App() {
             bottom: 84,
             zIndex: 9500,
             maxWidth: "calc(100vw - 32px)",
-            background: "var(--bg-secondary, #18181b)",
-            border: "1px solid var(--border, rgba(255,255,255,0.12))",
-            borderRadius: 12,
-            padding: "12px 14px",
-            boxShadow: "0 10px 30px rgba(0,0,0,0.45)",
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
           }}
         >
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontWeight: 700, fontSize: 13, color: "#fff" }}>
-              Missing Synced Extensions
-            </div>
-            <div style={{ fontSize: 12, color: "var(--text-muted, #a1a1aa)" }}>
-              {missingExtensions.length} extension
-              {missingExtensions.length === 1 ? "" : "s"} missing from your
-              device
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowMissingExtsModal(true)}
-            style={{
-              background: "var(--accent, #2563eb)",
-              color: "#fff",
-              border: "none",
-              borderRadius: 8,
-              padding: "7px 14px",
-              fontWeight: 600,
-              fontSize: 12,
-              cursor: "pointer",
-              whiteSpace: "nowrap",
-              flexShrink: 0,
-            }}
+          <GlassCard
+            variant="elevatedCard"
+            contentClassName="flex-row items-center gap-3 p-3.5"
           >
-            View
-          </button>
-          <button
-            type="button"
-            onClick={() => setMissingBannerDismissed(true)}
-            aria-label="Dismiss missing extensions notice"
-            style={{
-              background: "transparent",
-              border: "none",
-              color: "var(--text-muted, #a1a1aa)",
-              fontSize: 18,
-              lineHeight: 1,
-              cursor: "pointer",
-              padding: "2px 6px",
-              flexShrink: 0,
-            }}
-          >
-            &times;
-          </button>
+            <div className="min-w-0 flex-1">
+              <div className="m3-title-small text-[var(--lq-text)]">
+                Missing Synced Extensions
+              </div>
+              <div className="m3-body-small text-[var(--lq-text-dim)]">
+                {missingExtensions.length} extension
+                {missingExtensions.length === 1 ? "" : "s"} missing from your
+                device
+              </div>
+            </div>
+            <Button
+              variant="accent"
+              size="sm"
+              onClick={() => setShowMissingExtsModal(true)}
+            >
+              View
+            </Button>
+            <button
+              type="button"
+              onClick={() => setMissingBannerDismissed(true)}
+              aria-label="Dismiss missing extensions notice"
+              className="cursor-pointer rounded-full px-2 py-1 text-lg leading-none text-[var(--lq-text-dim)] hover:bg-[var(--lq-highlight)] hover:text-[var(--lq-text)]"
+            >
+              &times;
+            </button>
+          </GlassCard>
         </div>
       )}
       {showMissingExtsModal && missingExtensions.length > 0 && (
@@ -1294,6 +1274,7 @@ export default function App() {
           />
         </Suspense>
       )}
-    </div>
+      </div>
+    </DesignSystemProvider>
   );
 }

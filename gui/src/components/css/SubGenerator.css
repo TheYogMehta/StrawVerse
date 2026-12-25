@@ -1,0 +1,314 @@
+.subgen-wrapper {
+  flex: 1;
+  height: 100%;
+  padding: 0 16px 16px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  background-color: transparent;
+}
+
+.subgen-section {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: stretch;
+}
+
+.subgen-section h2,
+.subgen-modal h2 {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.subgen-hint {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  max-width: 70ch;
+}
+
+.subgen-error {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.subgen-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.subgen-facts > div {
+  display: flex;
+  gap: 16px;
+}
+
+.subgen-facts dt {
+  width: 130px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.subgen-server-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.subgen-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.subgen-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.subgen-dot.ready {
+  background: var(--success);
+}
+
+.subgen-dot.starting {
+  background: var(--warning);
+}
+
+.subgen-dot.error {
+  background: var(--danger);
+}
+
+.subgen-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  gap: 8px;
+  flex-shrink: 0;
+  height: 38px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-tertiary);
+  color: var(--text-main);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.subgen-server-row .subgen-btn {
+  align-self: center;
+}
+
+.subgen-btn:hover:not(:disabled) {
+  border-color: var(--text-muted);
+}
+
+.subgen-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.subgen-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.subgen-btn:focus-visible,
+.subgen-link:focus-visible,
+.subgen-icon-btn:focus-visible,
+.subgen-switch:focus-visible {
+  outline: 2px solid var(--text-main);
+  outline-offset: 2px;
+}
+
+.subgen-link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--text-main);
+  font-size: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.subgen-switch {
+  appearance: none;
+  position: relative;
+  width: 40px;
+  height: 22px;
+  border-radius: 11px;
+  background: var(--border);
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.subgen-switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-main);
+  transition: transform 0.2s;
+}
+
+.subgen-switch:checked {
+  background: var(--accent);
+}
+
+.subgen-switch:checked::after {
+  transform: translateX(18px);
+}
+
+.subgen-switch:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.subgen-meters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.subgen-meter {
+  flex: 1 1 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.subgen-active-job {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.subgen-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.subgen-progress-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.subgen-progress-row > strong {
+  margin-left: auto;
+  color: var(--text-main);
+}
+
+.subgen-progress.failed .subgen-progress-row > span:first-child {
+  color: var(--danger);
+}
+
+.subgen-progress.fallback_used .subgen-progress-row > span:first-child {
+  color: var(--warning);
+}
+
+.progress-bg.subgen-bar {
+  height: 5px;
+}
+
+.subgen-progress .progress-fill {
+  background-color: var(--success);
+}
+
+.subgen-badge {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.subgen-icon-btn {
+  display: inline-flex;
+  padding: 3px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.subgen-icon-btn:hover {
+  color: var(--danger);
+}
+
+.subgen-log {
+  max-height: 240px;
+  overflow: auto;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--bg-primary);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.subgen-modal {
+  margin: auto;
+  width: min(440px, calc(100vw - 32px));
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-secondary);
+  color: var(--text-main);
+}
+
+.subgen-modal::backdrop {
+  background: rgba(0, 0, 0, 0.7);
+}
+
+.subgen-modal p {
+  margin: 10px 0 20px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.subgen-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+@media (max-width: 768px) {
+  .subgen-wrapper {
+    padding: 16px;
+  }
+
+  .subgen-facts > div {
+    flex-direction: column;
+    gap: 2px;
+  }
+}

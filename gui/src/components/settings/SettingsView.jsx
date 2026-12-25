@@ -18,6 +18,8 @@ import {
   RotateCcw,
   Search,
   X,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { swalSuccess, swalError, swalConfirm } from "../../utils/swal";
 import AppIconRows from "./AppIconRows";
@@ -34,6 +36,9 @@ import SettingsRow from "./SettingsRow";
 import CloudSyncCard from "./CloudSyncCard";
 import TrackerSyncCards from "./TrackerSyncCards";
 import Dropdown from "../common/Dropdown";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { SnappedSlider } from "@/components/custom/SnappedSlider";
 import "../css/SettingsView.css";
 
 const DiscordIcon = ({ size = 16, className = "" }) => (
@@ -66,17 +71,45 @@ const ALL_SUBTITLE_LANGUAGES = [
   "Hindi",
 ];
 
-const SETTINGS_TABS = [
-  "general",
-  "anime",
-  "manga",
-  "movies",
-  "player",
-  "tags",
-  "history",
-  "changelog",
-  "about",
+const SETTINGS_GROUPS = [
+  {
+    id: "preferences",
+    label: "Preferences",
+    items: [
+      { id: "general", label: "General" },
+      { id: "appearance", label: "Appearance" },
+      { id: "behaviour", label: "Behaviour" },
+      { id: "player", label: "Player" },
+    ],
+  },
+  {
+    id: "content",
+    label: "Content",
+    items: [
+      { id: "anime", label: "Anime" },
+      { id: "manga", label: "Manga" },
+      { id: "movies", label: "TV" },
+    ],
+  },
+  {
+    id: "library",
+    label: "Library",
+    items: [
+      { id: "tags", label: "Tagging" },
+      { id: "history", label: "Stats" },
+    ],
+  },
+  {
+    id: "news",
+    label: "News",
+    items: [
+      { id: "changelog", label: "Updates" },
+      { id: "about", label: "About" },
+    ],
+  },
 ];
+
+const SETTINGS_TABS = SETTINGS_GROUPS.flatMap((g) => g.items.map((i) => i.id));
 
 const PREVIEW_SAMPLE_CARDS = [
   {
@@ -137,7 +170,21 @@ const PRESET_THEMES = [
     text: "#ffe8eb",
     bg: "#180509",
   },
+  {
+    id: "daylight",
+    name: "Clean Daylight",
+    primary: "#6750a4",
+    secondary: "#2563eb",
+    sidebarActive: "#7c3aed",
+    text: "#111827",
+    bg: "#f5f4f8",
+  },
 ];
+
+const DEFAULT_SUBTITLE_PROVIDERS = "SourceSubtitles,LocalInference";
+
+const joinProviders = (saved) =>
+  Array.isArray(saved) ? saved.join(",") : DEFAULT_SUBTITLE_PROVIDERS;
 
 export default function SettingsView({
   initialTab = "general",
@@ -145,6 +192,14 @@ export default function SettingsView({
   onSelectMedia,
   onSettingsSaved,
 }) {
+  const [hiddenNavItems, setHiddenNavItems] = useState([
+    "logs",
+    "subgenerator",
+  ]);
+  const [mobileSubmenuOpen, setMobileSubmenuOpen] = useState(
+    () => !scrollToSection && initialTab === "general",
+  );
+  const [glassTranslucency, setGlassTranslucency] = useState(100);
   const [settings, setSettings] = useState(null);
   const [url, setUrl] = useState("");
   const [malLoggedIn, setMalLoggedIn] = useState(false);
@@ -162,6 +217,9 @@ export default function SettingsView({
   const [malStatus, setMalStatus] = useState("watching");
   const [mergeSubtitles, setMergeSubtitles] = useState(false);
   const [subtitleFormat, setSubtitleFormat] = useState("vtt");
+  const [subtitleProviders, setSubtitleProviders] = useState(
+    DEFAULT_SUBTITLE_PROVIDERS,
+  );
   const [mediaServerNaming, setMediaServerNaming] = useState(false);
   const [preferredSubtitleLanguages, setPreferredSubtitleLanguages] = useState([
     "English",
@@ -759,15 +817,16 @@ export default function SettingsView({
         </div>
       )}
       <div>
-        <button
+        <Button
           type="button"
-          className="settings-market-btn download-location-btn"
+          variant="glass"
+          size="sm"
           onClick={() => handleAddLibraryPath(type)}
           disabled={browsingFolder}
         >
           <Plus size={14} />
           {browsingFolder ? "Browsing..." : "Add Library Path"}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -1359,6 +1418,7 @@ export default function SettingsView({
         setMalStatus(s.status || "watching");
         setMergeSubtitles(s.mergeSubtitles);
         setSubtitleFormat(s.subtitleFormat || "vtt");
+        setSubtitleProviders(joinProviders(s.subtitleProviderPriority));
         setMediaServerNaming(s.mediaServerNaming === true);
         setPreferredSubtitleLanguages(
           s.preferredSubtitleLanguages || ["English"],
@@ -1454,6 +1514,18 @@ export default function SettingsView({
         setThemeSidebarColor(sidebarVal);
         setThemeTextColor(textVal);
         setThemeBgColor(bgVal);
+        const transVal =
+          s.glassTranslucency !== undefined
+            ? Number(s.glassTranslucency)
+            : 100;
+        setGlassTranslucency(transVal);
+        setHiddenNavItems(
+          Array.isArray(s.hiddenNavItems)
+            ? s.hiddenNavItems
+            : s.developerMode
+              ? []
+              : ["logs", "subgenerator"],
+        );
 
         applyThemeVars({
           themeAccentColor: accentVal,
@@ -1461,6 +1533,9 @@ export default function SettingsView({
           themeSidebarColor: sidebarVal,
           themeTextColor: textVal,
           themeBgColor: bgVal,
+          glassTranslucency: transVal,
+          themeMode: s.themeMode || "dark",
+          glassMaterial: s.glassMaterial || "auto",
           catalogTitleFontSize: fontSizeVal,
           catalogTitleLines: linesVal,
           catalogColumns: columnsVal,
@@ -1612,6 +1687,8 @@ export default function SettingsView({
       dirty.mergeSubtitles = mergeSubtitles;
     if (subtitleFormat !== (settings.subtitleFormat || "vtt"))
       dirty.subtitleFormat = subtitleFormat;
+    if (subtitleProviders !== joinProviders(settings.subtitleProviderPriority))
+      dirty.subtitleProviderPriority = subtitleProviders.split(",");
     if (mediaServerNaming !== (settings.mediaServerNaming === true))
       dirty.mediaServerNaming = mediaServerNaming;
     if (
@@ -1761,6 +1838,13 @@ export default function SettingsView({
       dirty.themeTextColor = themeTextColor;
     if (themeBgColor !== (settings.themeBgColor || "#0f0d19"))
       dirty.themeBgColor = themeBgColor;
+    if (
+      glassTranslucency !==
+      (settings.glassTranslucency !== undefined
+        ? Number(settings.glassTranslucency)
+        : 100)
+    )
+      dirty.glassTranslucency = glassTranslucency;
     if (isValidLimit && finalLimit !== (settings.imageCacheSizeLimit || 5))
       dirty.imageCacheSizeLimit = finalLimit;
 
@@ -1844,6 +1928,7 @@ export default function SettingsView({
       malStatus !== (settings.status || "watching") ||
       mergeSubtitles !== settings.mergeSubtitles ||
       subtitleFormat !== (settings.subtitleFormat || "vtt") ||
+      subtitleProviders !== joinProviders(settings.subtitleProviderPriority) ||
       mediaServerNaming !== (settings.mediaServerNaming === true) ||
       JSON.stringify(preferredSubtitleLanguages) !==
         JSON.stringify(settings.preferredSubtitleLanguages || ["English"]) ||
@@ -1922,6 +2007,10 @@ export default function SettingsView({
       themeSidebarColor !== (settings.themeSidebarColor || "#ec4899") ||
       themeTextColor !== (settings.themeTextColor || "#f3f4f6") ||
       themeBgColor !== (settings.themeBgColor || "#0f0d19") ||
+      glassTranslucency !==
+        (settings.glassTranslucency !== undefined
+          ? Number(settings.glassTranslucency)
+          : 100) ||
       (isValidLimit && finalLimit !== (settings.imageCacheSizeLimit || 5));
 
     setHasChanges(changed);
@@ -1943,6 +2032,7 @@ export default function SettingsView({
     malStatus,
     mergeSubtitles,
     subtitleFormat,
+    subtitleProviders,
     mediaServerNaming,
     preferredSubtitleLanguages,
     subFontSize,
@@ -1987,6 +2077,7 @@ export default function SettingsView({
     themeSidebarColor,
     themeTextColor,
     themeBgColor,
+    glassTranslucency,
     imageCacheSizeLimit,
     settings,
   ]);
@@ -2067,7 +2158,20 @@ export default function SettingsView({
       <div className="settings-container-inner">
         <div className="settings-top-section">
           <header className="settings-header">
-            <h1 className="settings-title">App Settings</h1>
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              {!mobileSubmenuOpen && (
+                <button
+                  type="button"
+                  className="settings-mobile-back"
+                  onClick={() => setMobileSubmenuOpen(true)}
+                  aria-label="Back to Settings menu"
+                >
+                  <ChevronLeft size={16} />
+                  <span>Menu</span>
+                </button>
+              )}
+              <h1 className="settings-title">App Settings</h1>
+            </div>
             <div className="u-style-66">
               {saving ? (
                 <>
@@ -2092,75 +2196,43 @@ export default function SettingsView({
               )}
             </div>
           </header>
-
-          {/* Horizontal Tabs Navigation */}
-          <div className="settings-tabs-row" ref={tabsRowRef}>
-            <button
-              type="button"
-              onClick={() => setActiveTab("general")}
-              className={`settings-tab-btn ${activeTab === "general" ? "active" : ""}`}
-            >
-              General & UI
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("anime")}
-              className={`settings-tab-btn ${activeTab === "anime" ? "active" : ""}`}
-            >
-              Anime Settings
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("manga")}
-              className={`settings-tab-btn ${activeTab === "manga" ? "active" : ""}`}
-            >
-              Manga Settings
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("movies")}
-              className={`settings-tab-btn ${activeTab === "movies" ? "active" : ""}`}
-            >
-              Movies & Series
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("player")}
-              className={`settings-tab-btn ${activeTab === "player" ? "active" : ""}`}
-            >
-              Player Settings
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("tags")}
-              className={`settings-tab-btn ${activeTab === "tags" ? "active" : ""}`}
-            >
-              Library Tags
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("history")}
-              className={`settings-tab-btn ${activeTab === "history" ? "active" : ""}`}
-            >
-              History & Stats
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("changelog")}
-              className={`settings-tab-btn ${activeTab === "changelog" ? "active" : ""}`}
-            >
-              Release Notes
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("about")}
-              className={`settings-tab-btn ${activeTab === "about" ? "active" : ""}`}
-            >
-              About & Disclaimer
-            </button>
-          </div>
         </div>
 
+        <div
+          className={`settings-shell ${mobileSubmenuOpen ? "mobile-viewing-menu" : "mobile-viewing-section"}`}
+        >
+          <aside
+            className="settings-submenu-nav"
+            aria-label="Settings categories"
+          >
+            {SETTINGS_GROUPS.map((group) => (
+              <div key={group.id} className="settings-submenu-group">
+                <div className="settings-submenu-group-label">
+                  {group.label}
+                </div>
+                {group.items.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileSubmenuOpen(false);
+                    }}
+                    className={`settings-submenu-item ${activeTab === item.id ? "active" : ""}`}
+                    aria-current={activeTab === item.id ? "page" : undefined}
+                  >
+                    <span>{item.label}</span>
+                    <ChevronRight
+                      size={16}
+                      className="settings-submenu-item-chevron"
+                    />
+                  </button>
+                ))}
+              </div>
+            ))}
+          </aside>
+
+          <div className="settings-content-pane">
         <form onSubmit={(e) => e.preventDefault()} className="settings-form">
           {activeTab === "general" && (
             <div className="settings-column">
@@ -2172,73 +2244,45 @@ export default function SettingsView({
                     label="Download Notifications"
                     desc="Show active download progress notification in the Android status bar."
                   >
-                    <Dropdown
-                      value={String(downloadNotification)}
-                      onChange={(val) =>
-                        setDownloadNotification(val === "true")
-                      }
-                      options={[
-                        { value: "true", label: "Enabled" },
-                        { value: "false", label: "Disabled" },
-                      ]}
-                      minWidth={200}
+                    <Switch
+                      checked={Boolean(downloadNotification)}
+                      onCheckedChange={setDownloadNotification}
                     />
                   </SettingsRow>
                 )}
-                <SettingsRow
-                  label="Developer Mode"
-                  desc="Enable advanced logs viewer tab and debug utilities."
-                >
-                  <Dropdown
-                    value={String(developerMode)}
-                    onChange={(val) => setDeveloperMode(val === "true")}
-                    options={[
-                      { value: "true", label: "Enabled" },
-                      { value: "false", label: "Disabled" },
-                    ]}
-                    minWidth={200}
-                  />
-                </SettingsRow>
-                <SettingsRow
-                  label="Cast to TV"
-                  desc="Show Cast to TV buttons on media and episode lists."
-                >
-                  <Dropdown
-                    value={String(enableCast)}
-                    onChange={(val) => setEnableCast(val === "true")}
-                    options={[
-                      { value: "true", label: "Enabled" },
-                      { value: "false", label: "Disabled" },
-                    ]}
-                    minWidth={200}
-                  />
-                </SettingsRow>
                 {!isMobileApp() && (
                   <SettingsRow
                     label="Discord Rich Presence"
                     desc="Show your current StrawVerse watching/reading activity on Discord."
                   >
-                    <Dropdown
-                      value={String(enableDiscordRPC)}
-                      onChange={(val) => setEnableDiscordRPC(val === "true")}
-                      options={[
-                        { value: "true", label: "Enabled" },
-                        { value: "false", label: "Disabled" },
-                      ]}
-                      minWidth={200}
+                    <Switch
+                      checked={Boolean(enableDiscordRPC)}
+                      onCheckedChange={setEnableDiscordRPC}
                     />
                   </SettingsRow>
                 )}
                 {!isMobileApp() && (
                   <SettingsRow
                     label="Keep Running in Background"
-                    desc="Close the window but keep StrawVerse in the tray, so downloads and episode checks continue with less memory. Open it again from the tray icon."
+                    desc="Keep StrawVerse in the tray when closed so downloads and episode checks continue."
+                  >
+                    <Switch
+                      checked={backgroundMode !== "off"}
+                      onCheckedChange={(checked) =>
+                        setBackgroundMode(checked ? "close" : "off")
+                      }
+                    />
+                  </SettingsRow>
+                )}
+                {!isMobileApp() && backgroundMode !== "off" && (
+                  <SettingsRow
+                    label="Background Trigger"
+                    desc="Choose when StrawVerse should minimize to the system tray."
                   >
                     <Dropdown
                       value={backgroundMode}
                       onChange={setBackgroundMode}
                       options={[
-                        { value: "off", label: "Off" },
                         { value: "close", label: "When closed" },
                         { value: "minimize", label: "When minimized" },
                         { value: "both", label: "When closed or minimized" },
@@ -2249,27 +2293,20 @@ export default function SettingsView({
                 )}
                 <SettingsRow
                   label="Pagination Controls"
-                  desc="Toggle between numbered pages or infinite scroll loading."
+                  desc="Use numbered page buttons instead of infinite scroll loading."
                 >
-                  <Dropdown
-                    value={String(pagination)}
-                    onChange={(val) => setPagination(val === "true")}
-                    options={[
-                      { value: "true", label: "Enabled (Page Buttons)" },
-                      { value: "false", label: "Disabled (Infinite Scroll)" },
-                    ]}
-                    minWidth={200}
+                  <Switch
+                    checked={Boolean(pagination)}
+                    onCheckedChange={setPagination}
                   />
                 </SettingsRow>
               </div>
-              {/* Unified Tracker Integrations (MAL, AniList, MangaBaka) */}
-              <TrackerSyncCards
-                malLoggedIn={malLoggedIn}
-                malAuthUrl={url}
-                onMalLogout={handleMalLogout}
-              />
-              {/* Instant Cross-Device Cloud Sync */}
-              <CloudSyncCard />
+            </div>
+          )}
+          {(activeTab === "appearance" || activeTab === "behaviour" || activeTab === "general" || activeTab === "about") && (
+            <div className="settings-column">
+              {activeTab === "appearance" && (
+              <>
               {/* Catalog Layout & Appearance */}
               <div className="settings-section glass-panel">
                 <h2 className="settings-section-title">
@@ -2280,33 +2317,24 @@ export default function SettingsView({
                   label="Catalog Items Per Row"
                   desc="Control the density and number of cards displayed per row in the catalog grid."
                 >
-                  <div
-                    className="catalog-columns-picker"
-                    style={{ flexWrap: "wrap", gap: "6px" }}
-                  >
-                    {[
-                      "auto",
-                      "2",
-                      "3",
-                      "4",
-                      "5",
-                      "6",
-                      "7",
-                      "8",
-                      "9",
-                      "10",
-                      "12",
-                    ].map((col) => (
-                      <button
-                        key={col}
-                        type="button"
-                        className={`catalog-col-btn ${catalogColumns === col ? "active" : ""}`}
-                        onClick={() => handleCatalogColumnsChange(col)}
-                      >
-                        {col === "auto" ? "Auto" : col}
-                      </button>
-                    ))}
-                  </div>
+                  <Dropdown
+                    value={catalogColumns}
+                    onChange={handleCatalogColumnsChange}
+                    options={[
+                      { value: "auto", label: "Auto" },
+                      { value: "2", label: "2 per row" },
+                      { value: "3", label: "3 per row" },
+                      { value: "4", label: "4 per row" },
+                      { value: "5", label: "5 per row" },
+                      { value: "6", label: "6 per row" },
+                      { value: "7", label: "7 per row" },
+                      { value: "8", label: "8 per row" },
+                      { value: "9", label: "9 per row" },
+                      { value: "10", label: "10 per row" },
+                      { value: "12", label: "12 per row" },
+                    ]}
+                    minWidth={200}
+                  />
                 </SettingsRow>
 
                 <SettingsRow
@@ -2450,12 +2478,107 @@ export default function SettingsView({
                     ))}
                   </div>
                 </div>
-              </div>{" "}
-              {/* Custom Themes & Component Colors */}
+              </div>
+              </>
+              )}
+
+              {activeTab === "behaviour" && (
+              /* Sidebar Menu Visibility */
               <div className="settings-section glass-panel">
                 <h2 className="settings-section-title">
-                  Theme & Color Customization
+                  Sidebar Menu Visibility
                 </h2>
+                {[
+                  { id: "home", label: "Home", desc: "Show Home library tab in the sidebar." },
+                  { id: "discover", label: "Discover", desc: "Show Discover catalog tab in the sidebar." },
+                  { id: "filters", label: "Filters", desc: "Show Filters catalog tab in the sidebar." },
+                  { id: "downloads", label: "Downloads", desc: "Show Downloads queue tab in the sidebar." },
+                  { id: "schedule", label: "Schedule", desc: "Show Schedule & airing queue tab in the sidebar." },
+                  { id: "marketplace", label: "Extensions", desc: "Show Extensions marketplace tab in the sidebar." },
+                  { id: "watch-together", label: "Watch Together", desc: "Show Watch Together room button in the sidebar." },
+                  { id: "subgenerator", label: "SubGenerator", desc: "Show local subtitle generator tab (disabled by default)." },
+                  { id: "logs", label: "Logs", desc: "Show application logs viewer tab (disabled by default)." },
+                ].map((navItem) => {
+                  const isVisible = !hiddenNavItems.includes(navItem.id);
+                  return (
+                    <SettingsRow
+                      key={navItem.id}
+                      label={navItem.label}
+                      desc={navItem.desc}
+                    >
+                      <Switch
+                        checked={isVisible}
+                        onCheckedChange={(checked) => {
+                          const nextHidden = checked
+                            ? hiddenNavItems.filter((x) => x !== navItem.id)
+                            : Array.from(new Set([...hiddenNavItems, navItem.id]));
+                          setHiddenNavItems(nextHidden);
+                          if (navItem.id === "logs" || navItem.id === "subgenerator") {
+                            const nextDev =
+                              !nextHidden.includes("logs") ||
+                              !nextHidden.includes("subgenerator");
+                            setDeveloperMode(nextDev);
+                          }
+                          window.dispatchEvent(
+                            new CustomEvent("strawverse-nav-visibility", {
+                              detail: nextHidden,
+                            }),
+                          );
+                          if (window.sharedStateAPI?.updateSetting) {
+                            window.sharedStateAPI
+                              .updateSetting("hiddenNavItems", nextHidden)
+                              .then(() => {
+                                setSettings((prev) =>
+                                  prev
+                                    ? { ...prev, hiddenNavItems: nextHidden }
+                                    : prev,
+                                );
+                              })
+                              .catch(() => {});
+                          }
+                        }}
+                      />
+                    </SettingsRow>
+                  );
+                })}
+              </div>
+              )}
+
+              {activeTab === "appearance" && (
+              <div className="settings-section glass-panel">
+                <h2 className="settings-section-title">
+                  Preset Themes &amp; Colors
+                </h2>
+
+                <SettingsRow
+                  label="Glass Translucency"
+                  desc="Slide from 0% (solid opaque panels) to 100% (full translucent Liquid Glass)."
+                >
+                  <SnappedSlider
+                    values={[0, 25, 50, 75, 100]}
+                    value={glassTranslucency}
+                    ariaLabel="Glass Translucency"
+                    formatLabel={(v) => (v === 0 ? "Solid" : `${v}%`)}
+                    onChange={(val) => {
+                      setGlassTranslucency(val);
+                      applyThemeVars({
+                        themeBgColor,
+                        themeTextColor,
+                        glassTranslucency: val,
+                      });
+                      if (window.sharedStateAPI?.updateSetting) {
+                        window.sharedStateAPI
+                          .updateSetting("glassTranslucency", val)
+                          .then(() => {
+                            setSettings((prev) =>
+                              prev ? { ...prev, glassTranslucency: val } : prev,
+                            );
+                          })
+                          .catch(() => {});
+                      }
+                    }}
+                  />
+                </SettingsRow>
 
                 <div className="settings-preset-row-block">
                   <div className="settings-row-info">
@@ -2602,7 +2725,9 @@ export default function SettingsView({
 
                 <AppIconRows />
               </div>
-              {/* Storage & Cache */}
+              )}
+              {activeTab === "general" && (
+              /* Storage & Cache */
               <div className="settings-section glass-panel">
                 <h2 className="settings-section-title">Storage & Cache</h2>
 
@@ -2649,11 +2774,12 @@ export default function SettingsView({
                     </div>
                   </div>
                   <div className="settings-row-control">
-                    <button
+                    <Button
                       type="button"
+                      variant="danger"
+                      size="sm"
                       onClick={handleClearCache}
                       disabled={clearingCache}
-                      className="settings-logout-btn u-style-75"
                     >
                       {clearingCache ? (
                         <Loader2 size={14} className="spin" />
@@ -2661,21 +2787,16 @@ export default function SettingsView({
                         <Trash2 size={14} />
                       )}
                       <span>Clear Image Cache</span>
-                    </button>
+                    </Button>
                   </div>
                 </div>
                 <SettingsRow
                   label="Save Log Files"
                   desc="Keep a log file per app session in a folder outside the app, useful for troubleshooting and sharing."
                 >
-                  <Dropdown
-                    value={String(externalLogEnabled)}
-                    onChange={(val) => setExternalLogEnabled(val === "true")}
-                    options={[
-                      { value: "true", label: "Enabled" },
-                      { value: "false", label: "Disabled" },
-                    ]}
-                    minWidth={200}
+                  <Switch
+                    checked={Boolean(externalLogEnabled)}
+                    onCheckedChange={setExternalLogEnabled}
                   />
                 </SettingsRow>
                 {externalLogEnabled && (
@@ -2712,7 +2833,9 @@ export default function SettingsView({
                   </>
                 )}
               </div>
-              {/* Community & Support */}
+              )}
+              {activeTab === "about" && (
+              /* Community & Support */
               <div className="settings-section glass-panel">
                 <h2 className="settings-section-title">Community & Support</h2>
                 <div className="settings-row-item">
@@ -2755,6 +2878,7 @@ export default function SettingsView({
                   </div>
                 </div>
               </div>
+              )}
             </div>
           )}
 
@@ -2906,10 +3030,9 @@ export default function SettingsView({
                     label="Jellyfin & Plex Compatibility"
                     desc="Automatically updates anime download file naming to Plex/Jellyfin format and generates .nfo metadata and poster.jpg for existing and new downloads. Disabling keeps existing NFO files."
                   >
-                    <Dropdown
-                      value={String(jellyfinCompatibility)}
-                      onChange={(val) => {
-                        const isEnabled = val === "true";
+                    <Switch
+                      checked={Boolean(jellyfinCompatibility)}
+                      onCheckedChange={(isEnabled) => {
                         setJellyfinCompatibility(isEnabled);
                         if (isEnabled) {
                           setAnimeNamingScheme("plex_jellyfin");
@@ -2917,11 +3040,6 @@ export default function SettingsView({
                           setAnimeNamingScheme("default");
                         }
                       }}
-                      options={[
-                        { value: "true", label: "Enabled" },
-                        { value: "false", label: "Disabled" },
-                      ]}
-                      minWidth={200}
                     />
                   </SettingsRow>
                 )}
@@ -2940,14 +3058,9 @@ export default function SettingsView({
                     </div>
                   </div>
                   <div className="settings-row-control">
-                    <Dropdown
-                      value={String(mediaServerNaming)}
-                      onChange={(val) => setMediaServerNaming(val === "true")}
-                      options={[
-                        { value: "true", label: "On (Show - S01E05 [1080p])" },
-                        { value: "false", label: "Off (5Ep.mp4)" },
-                      ]}
-                      minWidth={200}
+                    <Switch
+                      checked={Boolean(mediaServerNaming)}
+                      onCheckedChange={setMediaServerNaming}
                     />
                   </div>
                 </div>
@@ -2956,14 +3069,9 @@ export default function SettingsView({
                   label="Download All Button"
                   desc="Shows a Download All button on Anime and Movies & Series catalogs and search results. It queues every episode of every title in the current source (matching your search and filters), skips episodes you already have, and warns with a size estimate first, as this can reach several TB."
                 >
-                  <Dropdown
-                    value={String(enableDownloadAll)}
-                    onChange={(val) => setEnableDownloadAll(val === "true")}
-                    options={[
-                      { value: "true", label: "Enabled" },
-                      { value: "false", label: "Disabled" },
-                    ]}
-                    minWidth={200}
+                  <Switch
+                    checked={Boolean(enableDownloadAll)}
+                    onCheckedChange={setEnableDownloadAll}
                   />
                 </SettingsRow>
               </div>
@@ -3040,39 +3148,12 @@ export default function SettingsView({
                   label="Manga Reader Width"
                   desc="Adjust the maximum page display width inside the manga reader."
                 >
-                  <Dropdown
-                    value={String(mangaReaderWidth)}
-                    onChange={(val) => setMangaReaderWidth(parseInt(val, 10))}
-                    options={[
-                      { value: "600", label: "600px (Compact)" },
-                      { value: "700", label: "700px" },
-                      { value: "800", label: "800px (Default)" },
-                      { value: "900", label: "900px" },
-                      { value: "1000", label: "1000px (Medium)" },
-                      { value: "1100", label: "1100px" },
-                      { value: "1200", label: "1200px (Wide)" },
-                      { value: "1400", label: "1400px (Extra Wide)" },
-                      { value: "1600", label: "1600px (Full Width)" },
-                      ...(![
-                        "600",
-                        "700",
-                        "800",
-                        "900",
-                        "1000",
-                        "1100",
-                        "1200",
-                        "1400",
-                        "1600",
-                      ].includes(String(mangaReaderWidth))
-                        ? [
-                            {
-                              value: String(mangaReaderWidth),
-                              label: `${mangaReaderWidth}px (Custom)`,
-                            },
-                          ]
-                        : []),
-                    ]}
-                    minWidth={200}
+                  <SnappedSlider
+                    values={[600, 700, 800, 900, 1000, 1100, 1200, 1400, 1600]}
+                    value={mangaReaderWidth}
+                    ariaLabel="Manga Reader Width"
+                    formatLabel={(v) => `${v}px`}
+                    onChange={(val) => setMangaReaderWidth(val)}
                   />
                 </SettingsRow>
 
@@ -3080,20 +3161,12 @@ export default function SettingsView({
                   label="Auto-Scroll Speed"
                   desc="Default continuous vertical scrolling speed in Long Strip mode."
                 >
-                  <Dropdown
-                    value={String(mangaAutoScrollSpeed)}
-                    onChange={(val) =>
-                      setMangaAutoScrollSpeed(parseInt(val, 10))
-                    }
-                    options={[
-                      { value: "1", label: "1.0x (Slowest)" },
-                      { value: "2", label: "2.0x (Default)" },
-                      { value: "3", label: "3.0x (Normal)" },
-                      { value: "4", label: "4.0x (Fast)" },
-                      { value: "5", label: "5.0x (Faster)" },
-                      { value: "6", label: "6.0x (Fastest)" },
-                    ]}
-                    minWidth={200}
+                  <SnappedSlider
+                    values={[1, 2, 3, 4, 5, 6]}
+                    value={mangaAutoScrollSpeed}
+                    ariaLabel="Auto-Scroll Speed"
+                    formatLabel={(v) => `${v}.0x`}
+                    onChange={(val) => setMangaAutoScrollSpeed(val)}
                   />
                 </SettingsRow>
 
@@ -3108,14 +3181,9 @@ export default function SettingsView({
                     </div>
                   </div>
                   <div className="settings-row-control">
-                    <Dropdown
-                      value={String(autoLoadNextChapter)}
-                      onChange={(val) => setAutoLoadNextChapter(val === "true")}
-                      options={[
-                        { value: "true", label: "Enabled" },
-                        { value: "false", label: "Disabled" },
-                      ]}
-                      minWidth={200}
+                    <Switch
+                      checked={Boolean(autoLoadNextChapter)}
+                      onCheckedChange={setAutoLoadNextChapter}
                     />
                   </div>
                 </div>
@@ -3348,6 +3416,16 @@ export default function SettingsView({
               <div className="settings-section glass-panel">
                 <h2 className="settings-section-title">Playback & Streaming</h2>
 
+                <SettingsRow
+                  label="Hide Casting"
+                  desc="Hide Cast to TV buttons on media and episode lists."
+                >
+                  <Switch
+                    checked={!enableCast}
+                    onCheckedChange={(checked) => setEnableCast(!checked)}
+                  />
+                </SettingsRow>
+
                 <div className="settings-row-item">
                   <div className="settings-row-info">
                     <div className="settings-row-label">Preferred Quality</div>
@@ -3402,14 +3480,9 @@ export default function SettingsView({
                     </div>
                   </div>
                   <div className="settings-row-control">
-                    <Dropdown
-                      value={String(autoSkipIntro)}
-                      onChange={(val) => setAutoSkipIntro(val === "true")}
-                      options={[
-                        { value: "true", label: "Yes" },
-                        { value: "false", label: "No" },
-                      ]}
-                      minWidth={200}
+                    <Switch
+                      checked={Boolean(autoSkipIntro)}
+                      onCheckedChange={setAutoSkipIntro}
                     />
                   </div>
                 </div>
@@ -3450,40 +3523,24 @@ export default function SettingsView({
                       marginBottom: "12px",
                     }}
                   >
-                    <button
+                    <Button
                       type="button"
+                      variant="accent"
+                      size="sm"
                       onClick={() =>
                         setPreferredSubtitleLanguages(ALL_SUBTITLE_LANGUAGES)
                       }
-                      style={{
-                        padding: "5px 14px",
-                        fontSize: "12px",
-                        fontWeight: "600",
-                        borderRadius: "6px",
-                        background: "rgba(59, 130, 246, 0.2)",
-                        border: "1px solid rgba(59, 130, 246, 0.4)",
-                        color: "#60a5fa",
-                        cursor: "pointer",
-                      }}
                     >
                       Select All
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      variant="danger"
+                      size="sm"
                       onClick={() => setPreferredSubtitleLanguages([])}
-                      style={{
-                        padding: "5px 14px",
-                        fontSize: "12px",
-                        fontWeight: "600",
-                        borderRadius: "6px",
-                        background: "rgba(239, 68, 68, 0.2)",
-                        border: "1px solid rgba(239, 68, 68, 0.4)",
-                        color: "#f87171",
-                        cursor: "pointer",
-                      }}
                     >
                       Deselect All
-                    </button>
+                    </Button>
                   </div>
                   <div
                     className="settings-lang-pills"
@@ -3498,9 +3555,11 @@ export default function SettingsView({
                       const isSelected =
                         preferredSubtitleLanguages.includes(lang);
                       return (
-                        <button
+                        <Button
                           key={lang}
                           type="button"
+                          variant={isSelected ? "accent" : "glass"}
+                          size="sm"
                           onClick={() => {
                             if (isSelected) {
                               setPreferredSubtitleLanguages(
@@ -3514,23 +3573,6 @@ export default function SettingsView({
                                 lang,
                               ]);
                             }
-                          }}
-                          style={{
-                            padding: "6px 14px",
-                            borderRadius: "20px",
-                            fontSize: "12px",
-                            fontWeight: "600",
-                            border: isSelected
-                              ? "1px solid #3b82f6"
-                              : "1px solid rgba(255, 255, 255, 0.15)",
-                            backgroundColor: isSelected
-                              ? "rgba(59, 130, 246, 0.25)"
-                              : "rgba(255, 255, 255, 0.04)",
-                            color: isSelected
-                              ? "#93c5fd"
-                              : "rgba(255, 255, 255, 0.6)",
-                            cursor: "pointer",
-                            transition: "all 0.2s ease",
                           }}
                         >
                           {isSelected ? (
@@ -3546,7 +3588,7 @@ export default function SettingsView({
                             "+ "
                           )}
                           {lang}
-                        </button>
+                        </Button>
                       );
                     })}
                   </div>
@@ -3585,23 +3627,48 @@ export default function SettingsView({
                     </div>
                   </div>
                   <div className="settings-row-control">
-                    <Dropdown
-                      value={String(mergeSubtitles)}
-                      onChange={(val) => setMergeSubtitles(val === "true")}
-                      options={[
-                        {
-                          value: "true",
-                          label: "Yes (Merge subtitles inside MP4)",
-                        },
-                        {
-                          value: "false",
-                          label: "No (Download subtitles in subfolder)",
-                        },
-                      ]}
-                      minWidth={200}
+                    <Switch
+                      checked={Boolean(mergeSubtitles)}
+                      onCheckedChange={setMergeSubtitles}
                     />
                   </div>
                 </div>
+
+                {settings?.developerMode && window.subgenAPI && (
+                  <div id="subtitle-providers" className="settings-row-item">
+                    <div className="settings-row-info">
+                      <div className="settings-row-label">
+                        Subtitle Provider Priority
+                      </div>
+                      <div className="settings-row-hint">
+                        Providers are tried in this order for each download.
+                        LocalInference runs on this computer and is set up in
+                        the SubGenerator tab.
+                      </div>
+                    </div>
+                    <div className="settings-row-control">
+                      <Dropdown
+                        value={subtitleProviders}
+                        onChange={setSubtitleProviders}
+                        options={[
+                          {
+                            value: DEFAULT_SUBTITLE_PROVIDERS,
+                            label: "Source > LocalInference",
+                          },
+                          {
+                            value: "LocalInference,SourceSubtitles",
+                            label: "LocalInference > Source",
+                          },
+                          {
+                            value: "SourceSubtitles",
+                            label: "Source only",
+                          },
+                        ]}
+                        minWidth={200}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Subtitle Appearance & Customization */}
@@ -3729,22 +3796,19 @@ export default function SettingsView({
                   label="Subtitle Background Box"
                   desc="Background fill behind subtitle text."
                 >
-                  <div className="theme-color-picker-row">
-                    {[
-                      { name: "None", value: "transparent" },
-                      { name: "Dark (50%)", value: "rgba(0, 0, 0, 0.5)" },
-                      { name: "Solid Black", value: "#000000" },
-                    ].map((bg) => (
-                      <button
-                        key={bg.value}
-                        type="button"
-                        className={`catalog-col-btn ${subBgColor === bg.value ? "active" : ""}`}
-                        onClick={() => setSubBgColor(bg.value)}
-                      >
-                        {bg.name}
-                      </button>
-                    ))}
-                  </div>
+                  <SnappedSlider
+                    values={["transparent", "rgba(0, 0, 0, 0.5)", "#000000"]}
+                    value={subBgColor}
+                    ariaLabel="Subtitle Background Box"
+                    formatLabel={(v) =>
+                      v === "transparent"
+                        ? "None"
+                        : v === "#000000"
+                          ? "Solid"
+                          : "50%"
+                    }
+                    onChange={(val) => setSubBgColor(val)}
+                  />
                 </SettingsRow>
 
                 {/* Subtitle Live Preview */}
@@ -4060,6 +4124,14 @@ export default function SettingsView({
           )}
           {activeTab === "history" && (
             <div className="u-style-83">
+              {/* Unified Tracker Integrations (MAL, AniList, MangaBaka) */}
+              <TrackerSyncCards
+                malLoggedIn={malLoggedIn}
+                malAuthUrl={url}
+                onMalLogout={handleMalLogout}
+              />
+              {/* Instant Cross-Device Cloud Sync */}
+              <CloudSyncCard />
               {statsLoading ? (
                 <div className="settings-loading-center">
                   <Loader2 size={32} className="spin" />
@@ -4291,29 +4363,16 @@ export default function SettingsView({
                   </p>
                 </div>
 
-                <div className="tag-type-toggle">
-                  <button
-                    type="button"
-                    onClick={() => setTagType("Anime")}
-                    className={`tag-type-btn ${tagType === "Anime" ? "active" : ""}`}
-                  >
-                    Anime Tags
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTagType("Manga")}
-                    className={`tag-type-btn ${tagType === "Manga" ? "active" : ""}`}
-                  >
-                    Manga Tags
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTagType("Movies")}
-                    className={`tag-type-btn ${tagType === "Movies" ? "active" : ""}`}
-                  >
-                    Movies & Series Tags
-                  </button>
-                </div>
+                <Dropdown
+                  value={tagType}
+                  onChange={(val) => setTagType(val)}
+                  options={[
+                    { value: "Anime", label: "Anime Tags" },
+                    { value: "Manga", label: "Manga Tags" },
+                    { value: "Movies", label: "TV Tags" },
+                  ]}
+                  minWidth={180}
+                />
               </div>
 
               {/* Library-wide Anime missing episodes scan */}
@@ -4464,15 +4523,16 @@ export default function SettingsView({
                     placeholder={`Enter new ${tagType} tag name...`}
                     className="settings-text-input create-tag-input"
                   />
-                  <button
+                  <Button
                     type="button"
+                    variant="accent"
+                    size="sm"
                     onClick={handleCreateTag}
                     disabled={creatingTag || !newTagInput.trim()}
-                    className="btn-create-tag"
                   >
                     <Plus size={16} />
                     Create Tag
-                  </button>
+                  </Button>
                 </div>
               </div>
 
@@ -4814,14 +4874,15 @@ export default function SettingsView({
 
                 <div className="settings-update-action">
                   {updateStatus === "idle" && (
-                    <button
+                    <Button
                       type="button"
+                      variant="accent"
+                      size="sm"
                       onClick={handleCheckForUpdates}
-                      className="update-btn-premium"
                     >
                       <RefreshCw size={13} />
                       <span>Check for Updates</span>
-                    </button>
+                    </Button>
                   )}
 
                   {updateStatus === "checking" && (
@@ -4836,13 +4897,14 @@ export default function SettingsView({
                       <span className="update-uptodate-badge">
                         <Check size={14} /> Up to date
                       </span>
-                      <button
+                      <Button
                         type="button"
+                        variant="glass"
+                        size="sm"
                         onClick={handleCheckForUpdates}
-                        className="update-btn-secondary"
                       >
                         Check Again
-                      </button>
+                      </Button>
                     </div>
                   )}
 
@@ -4919,6 +4981,8 @@ export default function SettingsView({
             </div>
           )}
         </form>
+          </div>
+        </div>
       </div>
       {unmappedModal.open && (
         <div
