@@ -281,6 +281,7 @@ final class WatchTogetherPlayer {
     void onPermissionResult(int requestCode, int[] results) {
         if (requestCode != MIC_PERMISSION_REQUEST) return;
         boolean granted = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+        if (granted && WatchTogetherService.isRunning()) WatchTogetherService.update(activity, true); // now with the mic
         if (!granted) host.showOsd("Voice chat needs the microphone");
         else if (micPtt) host.showOsd("Hold the mic button to talk");
         else talk("press");
