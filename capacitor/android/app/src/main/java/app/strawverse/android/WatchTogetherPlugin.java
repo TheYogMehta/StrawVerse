@@ -88,9 +88,10 @@ public class WatchTogetherPlugin extends Plugin {
         call.resolve(r);
     }
 
-    // The desktop app opens its player differently in a room; Android's player needs nothing.
+    // Keeps the app's page (and with it the room) running behind the player while in a room.
     @PluginMethod
     public void setInRoom(PluginCall call) {
+        WatchTogetherService.update(getContext(), Boolean.TRUE.equals(call.getBoolean("inRoom", false)));
         call.resolve();
     }
 
