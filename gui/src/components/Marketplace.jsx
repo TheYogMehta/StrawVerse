@@ -14,6 +14,7 @@ import {
 import Swal from "sweetalert2";
 import { swalSuccess, swalError, swalConfirm } from "../utils/swal";
 import Dropdown from "./common/Dropdown";
+import { Button } from "@/components/ui/button";
 import "./css/Marketplace.css";
 
 export default function Marketplace({ initialType }) {
@@ -574,7 +575,8 @@ export default function Marketplace({ initialType }) {
 
   return (
     <div className="market-wrapper">
-      <header className="market-header">
+      <div className="catalog-sticky-top">
+        <header className="market-header">
         <div className="market-header-row">
           <h1 className="market-title">Extensions</h1>
 
@@ -591,46 +593,50 @@ export default function Marketplace({ initialType }) {
               minWidth={160}
             />
 
-            <button
+            <Button
+              type="button"
+              variant="accent"
+              size="sm"
               onClick={handleAddRepository}
-              className="btn-header-action btn-add-repo-primary"
               title="Add a custom extension repository"
             >
-              <Plus size={16} />
+              <Plus size={15} />
               <span>Add Repo</span>
-            </button>
+            </Button>
 
-            <button
+            <Button
+              type="button"
+              variant="glass"
+              size="sm"
               onClick={() => setShowRepoModal(true)}
-              className="btn-header-action"
               title="Manage extension repositories"
             >
-              <FolderGit2 size={16} />
+              <FolderGit2 size={15} />
               <span>Repos ({repos.length})</span>
-            </button>
+            </Button>
 
             {repos.length > 1 && (
-              <select
+              <Dropdown
                 value={selectedRepoFilter}
-                onChange={(e) => setSelectedRepoFilter(e.target.value)}
-                className="repo-filter-select"
-                title="Filter extensions by repository"
-              >
-                <option value="all">All Repositories ({repos.length})</option>
-                {repos.map((r) => {
-                  const val = r.id || `${r.owner}/${r.name}`;
-                  const label = r.name ? `${r.owner}/${r.name}` : `@${r.owner}`;
-                  return (
-                    <option key={val} value={val}>
-                      {label} {r.isDefault ? "(Official)" : ""}
-                    </option>
-                  );
-                })}
-              </select>
+                onChange={(val) => setSelectedRepoFilter(val)}
+                options={[
+                  { value: "all", label: `All Repositories (${repos.length})` },
+                  ...repos.map((r) => {
+                    const val = r.id || `${r.owner}/${r.name}`;
+                    const label = r.name ? `${r.owner}/${r.name}` : `@${r.owner}`;
+                    return {
+                      value: val,
+                      label: `${label}${r.isDefault ? " (Official)" : ""}`,
+                    };
+                  }),
+                ]}
+                minWidth={190}
+              />
             )}
           </div>
         </div>
-      </header>
+        </header>
+      </div>
 
       {loading ? (
         <div className="market-loading-center">
@@ -736,90 +742,107 @@ export default function Marketplace({ initialType }) {
 
                   <div className="market-card-actions">
                     {isProcessing ? (
-                      <button disabled className="btn-market-loading">
-                        <Loader2 size={16} className="spin" />
+                      <Button disabled variant="glass" size="sm" className="w-full">
+                        <Loader2 size={15} className="spin" />
                         <span>Processing...</span>
-                      </button>
+                      </Button>
                     ) : isAppOutdated && !installed ? (
-                      <button
+                      <Button
+                        type="button"
+                        variant="glass"
+                        size="sm"
+                        className="w-full"
                         onClick={() => handleAction("add", provider)}
-                        className="btn-install"
-                        style={{
-                          opacity: 0.65,
-                          background: "rgba(245, 158, 11, 0.15)",
-                          borderColor: "rgba(245, 158, 11, 0.4)",
-                          color: "#fbbf24",
-                        }}
                         title={`Requires StrawVerse v${provider.MinAppVersion} or higher (current: v${appVersion})`}
                       >
                         <ShieldAlert size={14} />
                         <span>v{provider.MinAppVersion}+ Required</span>
-                      </button>
+                      </Button>
                     ) : installed ? (
                       <>
                         {inUse ? (
-                          <div
-                            className="btn-in-use"
+                          <Button
+                            type="button"
+                            variant="glass"
+                            size="sm"
+                            disabled
+                            className="w-full"
                             title="Currently selected as your active provider"
                           >
                             In Use
-                          </div>
+                          </Button>
                         ) : (
-                          <button
+                          <Button
                             type="button"
-                            className="btn-use-provider"
+                            variant="accent"
+                            size="sm"
+                            className="w-full"
                             onClick={() => handleUseProvider(provider)}
                             disabled={provider.disabled}
                             title={`Set ${provider.name} as active ${activeType.toLowerCase()} provider`}
                           >
                             Use Provider
-                          </button>
+                          </Button>
                         )}
 
                         <div className="market-card-actions-row">
                           {!provider.disabled &&
                             (isAppOutdated ? (
-                              <button
+                              <Button
+                                type="button"
+                                variant="glass"
+                                size="sm"
                                 disabled
-                                className="btn-update"
-                                style={{ opacity: 0.5, cursor: "not-allowed" }}
+                                className="flex-1"
                                 title={`Update requires StrawVerse v${provider.MinAppVersion}`}
                               >
                                 v{provider.MinAppVersion}+ Required
-                              </button>
+                              </Button>
                             ) : hasUpdate ? (
-                              <button
+                              <Button
+                                type="button"
+                                variant="accent"
+                                size="sm"
+                                className="flex-1"
                                 onClick={() => handleAction("add", provider)}
-                                className="btn-update"
                                 title={`New version v${provider.version} available!`}
                               >
                                 Update
-                              </button>
+                              </Button>
                             ) : (
-                              <button
+                              <Button
+                                type="button"
+                                variant="glass"
+                                size="sm"
+                                className="flex-1"
                                 onClick={() => handleAction("add", provider)}
-                                className="btn-reinstall"
                                 title="Reinstall current version"
                               >
                                 Reinstall
-                              </button>
+                              </Button>
                             ))}
-                          <button
+                          <Button
+                            type="button"
+                            variant="danger"
+                            size="sm"
+                            className="flex-1"
                             onClick={() => handleAction("remove", provider)}
-                            className="btn-remove"
                           >
                             Remove
-                          </button>
+                          </Button>
                         </div>
                       </>
                     ) : (
-                      <button
+                      <Button
+                        type="button"
+                        variant="accent"
+                        size="sm"
+                        className="w-full"
                         onClick={() => handleAction("add", provider)}
-                        className="btn-install"
                       >
                         <Download size={14} />
                         <span>Install Scraper</span>
-                      </button>
+                      </Button>
                     )}
                   </div>
                 </div>
@@ -916,29 +939,31 @@ export default function Marketplace({ initialType }) {
               }}
             >
               {!repos.some((r) => r.isDefault) ? (
-                <button
+                <Button
+                  type="button"
+                  variant="glass"
+                  size="sm"
                   onClick={handleRestoreDefaultRepository}
-                  className="btn-header-action"
-                  style={{ borderRadius: 8 }}
                   title="Add back the official StrawVerse extensions repository"
                 >
                   <RotateCcw size={14} />
                   <span>Restore Official Repo</span>
-                </button>
+                </Button>
               ) : (
                 <div />
               )}
-              <button
+              <Button
+                type="button"
+                variant="accent"
+                size="sm"
                 onClick={() => {
                   setShowRepoModal(false);
                   handleAddRepository();
                 }}
-                className="btn-header-action btn-add-repo-primary"
-                style={{ borderRadius: 8 }}
               >
                 <Plus size={14} />
                 <span>Add Another Repository</span>
-              </button>
+              </Button>
             </div>
           </div>
         </div>

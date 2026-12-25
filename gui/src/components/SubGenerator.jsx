@@ -51,12 +51,11 @@ export default function SubGenerator({ onOpenSubSettings }) {
 
   return (
     <div className="subgen-wrapper">
-      <header>
-        <h1 className="u-style-26">SubGenerator</h1>
-        <p className="subgen-hint">
-          Generate subtitles for downloads on this computer.
-        </p>
-      </header>
+      <div className="catalog-sticky-top">
+        <header className="subgen-header">
+          <h1 className="u-style-26">SubGenerator</h1>
+        </header>
+      </div>
 
       {error && (
         <p className="subgen-error" role="alert">

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ImagePlus, RotateCcw } from "lucide-react";
 import SettingsRow from "./SettingsRow";
 import Dropdown from "../common/Dropdown";
+import { Button } from "@/components/ui/button";
 import { isMobileApp } from "../../utils/nativeBridge";
 import { swalSuccess, swalError } from "../../utils/swal";
 
@@ -147,14 +148,15 @@ export default function AppIconRows() {
           desc="Android can't use your own image as the app icon, but it can add a home screen shortcut with it."
         >
           {picker}
-          <button
+          <Button
             type="button"
-            className="settings-market-btn"
+            variant="glass"
+            size="sm"
             onClick={() => fileInput.current?.click()}
           >
             <ImagePlus size={14} />
             <span>Choose Image</span>
-          </button>
+          </Button>
         </SettingsRow>
       </>
     );
@@ -177,18 +179,20 @@ export default function AppIconRows() {
             style={{ borderRadius: "6px" }}
           />
         )}
-        <button
+        <Button
           type="button"
-          className="settings-market-btn"
+          variant="glass"
+          size="sm"
           onClick={() => fileInput.current?.click()}
         >
           <ImagePlus size={14} />
           <span>Choose Image</span>
-        </button>
+        </Button>
         {customIcon && (
-          <button
+          <Button
             type="button"
-            className="theme-reset-btn"
+            variant="glass"
+            size="sm"
             onClick={() =>
               setDesktopIcon(null).catch((err) =>
                 swalError("Could Not Change Icon", err.message),
@@ -197,8 +201,8 @@ export default function AppIconRows() {
             title="Use the default icon"
             aria-label="Use the default icon"
           >
-            <RotateCcw size={16} />
-          </button>
+            <RotateCcw size={15} />
+          </Button>
         )}
       </div>
     </SettingsRow>

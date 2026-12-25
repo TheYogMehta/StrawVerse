@@ -3733,18 +3733,11 @@ export default function InfoView({
 
   const handleUnlinkMal = async () => {
     if (type === "Movies") return;
-    const confirmResult = await Swal.fire({
-      title: "Unlink MyAnimeList?",
-      text: "Are you sure you want to unlink this item from MyAnimeList?",
-      icon: "warning",
-      showCancelButton: true,
-      confirmButtonText: "Yes, unlink",
-      cancelButtonText: "Cancel",
-      background: "var(--bg-secondary)",
-      color: "var(--text-main)",
-      confirmButtonColor: "var(--danger)",
-      cancelButtonColor: "var(--bg-tertiary)",
-    });
+    const confirmResult = await swalConfirm(
+      "Unlink MyAnimeList?",
+      "Are you sure you want to unlink this item from MyAnimeList?",
+      "Yes, unlink",
+    );
     if (!confirmResult.isConfirmed) return;
 
     try {

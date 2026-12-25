@@ -77,6 +77,12 @@ export function applyThemeVars(s = {}) {
   const accent = cleanColor(s.themeAccentColor);
   if (accent) {
     root.style.setProperty("--accent", accent);
+    root.style.setProperty("--md-sys-color-primary", accent);
+    root.style.setProperty("--lq-accent", accent);
+    root.style.setProperty(
+      "--md-sys-color-primary-container",
+      hexToRgba(accent, 0.24, "rgba(139, 92, 246, 0.24)"),
+    );
     root.style.setProperty(
       "--accent-hover",
       hexToRgba(accent, 0.85, "#9061f9"),
@@ -95,6 +101,11 @@ export function applyThemeVars(s = {}) {
   const secColor = cleanColor(s.themeSecondaryColor || s.themeSubColor);
   if (secColor) {
     root.style.setProperty("--accent-secondary", secColor);
+    root.style.setProperty("--md-sys-color-secondary", secColor);
+    root.style.setProperty(
+      "--md-sys-color-secondary-container",
+      hexToRgba(secColor, 0.22, "rgba(59, 130, 246, 0.22)"),
+    );
     root.style.setProperty("--sub-btn-color", secColor);
     root.style.setProperty(
       "--sub-btn-bg",
@@ -108,6 +119,7 @@ export function applyThemeVars(s = {}) {
   const sidebarColor =
     cleanColor(s.themeSidebarColor || s.themeAccentColor) || "#8b5cf6";
   root.style.setProperty("--sidebar-active-color", sidebarColor);
+  root.style.setProperty("--md-sys-color-tertiary", sidebarColor);
   root.style.setProperty(
     "--sidebar-active-bg",
     hexToRgba(sidebarColor, 0.2, "rgba(139, 92, 246, 0.2)"),
@@ -122,19 +134,117 @@ export function applyThemeVars(s = {}) {
   );
 
   const bg = cleanColor(s.themeBgColor);
+  const translucencyRaw =
+    s.glassTranslucency !== undefined ? Number(s.glassTranslucency) : 100;
+  const translucency = Number.isFinite(translucencyRaw)
+    ? Math.max(0, Math.min(100, translucencyRaw))
+    : 100;
+  // 0 = solid (alpha 1.0, blur 0px), 100 = full Liquid Glass (dark alpha 0.38 / light alpha 0.48, blur 26px)
+  const t = translucency / 100;
+  const blurPx = Math.round(26 * t);
+  const satVal = (1 + 0.65 * t).toFixed(2);
+  root.style.setProperty("--lq-blur", `${blurPx}px`);
+  root.style.setProperty("--lq-saturate", satVal);
+  if (translucency === 0) {
+    root.setAttribute("data-glass-solid", "true");
+  } else {
+    root.removeAttribute("data-glass-solid");
+  }
+
+  let detectedMode = s.themeMode;
   if (bg) {
+    const bgLuminance = getContrastColor(bg) === "#0a0a0f";
+    detectedMode = bgLuminance ? "light" : "dark";
+    const tintAlpha = bgLuminance ? 1 - 0.52 * t : 1 - 0.62 * t;
+    const deepAlpha = bgLuminance ? 1 - 0.7 * t : 1 - 0.76 * t;
+    const secAlpha = bgLuminance ? 1 - 0.28 * t : 1 - 0.44 * t;
+    const tertAlpha = bgLuminance ? 1 - 0.4 * t : 1 - 0.58 * t;
     root.style.setProperty("--bg-primary", bg);
-    root.style.setProperty("--bg-secondary", hexToRgba(bg, 0.95, "#16181f"));
-    root.style.setProperty("--bg-tertiary", hexToRgba(bg, 0.85, "#1f222d"));
+    root.style.setProperty("--md-sys-color-background", bg);
+    root.style.setProperty(
+      "--bg-secondary",
+      hexToRgba(bg, secAlpha, bgLuminance ? "#ffffff" : "#16181f"),
+    );
+    root.style.setProperty(
+      "--bg-tertiary",
+      hexToRgba(bg, tertAlpha, bgLuminance ? "#f3f4f6" : "#1f222d"),
+    );
     root.style.setProperty(
       "--glass",
-      hexToRgba(bg, 0.75, "rgba(22, 24, 31, 0.75)"),
+      bgLuminance
+        ? `rgba(255, 255, 255, ${tintAlpha.toFixed(2)})`
+        : hexToRgba(bg, tintAlpha, "rgba(22, 24, 31, 0.38)"),
     );
+    root.style.setProperty(
+      "--lq-tint",
+      bgLuminance
+        ? `rgba(255, 255, 255, ${tintAlpha.toFixed(2)})`
+        : hexToRgba(bg, tintAlpha, "rgba(26, 28, 42, 0.38)"),
+    );
+    root.style.setProperty(
+      "--lq-tint-deep",
+      bgLuminance
+        ? `rgba(255, 255, 255, ${deepAlpha.toFixed(2)})`
+        : hexToRgba(bg, deepAlpha, "rgba(14, 16, 26, 0.24)"),
+    );
+
+    // Automatically ensure high-contrast text when background is light/white-ish
+    const autoText = bgLuminance ? "#111827" : cleanColor(s.themeTextColor) || "#f3f4f6";
+    if (translucency === 0) {
+      // Solid mode: uniform border matching text color (white in dark mode, black in light mode)
+      root.setAttribute("data-glass-solid", "true");
+      root.style.setProperty("--lq-rim-hi", autoText);
+      root.style.setProperty("--lq-rim-lo", autoText);
+      root.style.setProperty("--border", autoText);
+      root.style.setProperty("--glass-border", autoText);
+    } else if (bgLuminance) {
+      // Light/white mode: invert glass borders to subtle dark rims
+      root.removeAttribute("data-glass-solid");
+      root.style.setProperty("--lq-rim-hi", "rgba(28, 27, 31, 0.24)");
+      root.style.setProperty("--lq-rim-lo", "rgba(28, 27, 31, 0.14)");
+      root.style.setProperty("--border", "rgba(28, 27, 31, 0.16)");
+      root.style.setProperty("--glass-border", "rgba(28, 27, 31, 0.12)");
+    } else {
+      // Dark mode: light specular glass rims
+      root.removeAttribute("data-glass-solid");
+      root.style.setProperty("--lq-rim-hi", "rgba(255, 255, 255, 0.52)");
+      root.style.setProperty("--lq-rim-lo", "rgba(255, 255, 255, 0.22)");
+      root.style.setProperty("--border", "rgba(255, 255, 255, 0.12)");
+      root.style.setProperty("--glass-border", "rgba(255, 255, 255, 0.1)");
+    }
+    root.style.setProperty("--text-main", autoText);
+    root.style.setProperty("--md-sys-color-on-surface", autoText);
+    root.style.setProperty("--lq-text", autoText);
+    root.style.setProperty(
+      "--text-muted",
+      hexToRgba(autoText, 0.68, bgLuminance ? "#4b5563" : "#9ca3af"),
+    );
+    root.style.setProperty(
+      "--lq-text-dim",
+      hexToRgba(autoText, 0.65, bgLuminance ? "#4b5563" : "rgba(243, 244, 246, 0.62)"),
+    );
+  } else {
+    const text = cleanColor(s.themeTextColor);
+    if (text) {
+      root.style.setProperty("--text-main", text);
+      root.style.setProperty("--md-sys-color-on-surface", text);
+      root.style.setProperty("--lq-text", text);
+      root.style.setProperty("--text-muted", hexToRgba(text, 0.7, "#9ca3af"));
+      root.style.setProperty(
+        "--lq-text-dim",
+        hexToRgba(text, 0.65, "rgba(243, 244, 246, 0.62)"),
+      );
+    }
   }
-  const text = cleanColor(s.themeTextColor);
-  if (text) {
-    root.style.setProperty("--text-main", text);
-    root.style.setProperty("--text-muted", hexToRgba(text, 0.7, "#9ca3af"));
+  if (detectedMode || s.glassMaterial) {
+    window.dispatchEvent(
+      new CustomEvent("strawverse-theme-sync", {
+        detail: {
+          themeMode: detectedMode,
+          glassMaterial: s.glassMaterial,
+        },
+      }),
+    );
   }
   if (s.catalogTitleFontSize) {
     root.style.setProperty(

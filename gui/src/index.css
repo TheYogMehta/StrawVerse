@@ -28,20 +28,22 @@
   --catalog-columns: auto;
 }
 
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-  font-family:
-    "Plus Jakarta Sans",
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    Roboto,
-    Helvetica,
-    Arial,
-    sans-serif;
-  user-select: none;
+@layer base {
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    font-family:
+      "Plus Jakarta Sans",
+      -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
+      Roboto,
+      Helvetica,
+      Arial,
+      sans-serif;
+    user-select: none;
+  }
 }
 
 ::selection {
@@ -94,6 +96,11 @@ body {
   width: 100vw;
   overflow: hidden;
   flex: 1;
+  background:
+    radial-gradient(circle at 12% 16%, color-mix(in srgb, var(--md-sys-color-primary, #8b5cf6) 24%, transparent), transparent 46%),
+    radial-gradient(circle at 86% 22%, color-mix(in srgb, var(--md-sys-color-secondary, #3b82f6) 20%, transparent), transparent 46%),
+    radial-gradient(circle at 52% 88%, color-mix(in srgb, var(--md-sys-color-tertiary, #ec4899) 14%, transparent), transparent 50%),
+    var(--md-sys-color-background, var(--bg-primary));
 }
 
 .glow-button {

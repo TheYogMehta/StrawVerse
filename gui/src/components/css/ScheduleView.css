@@ -78,7 +78,7 @@
 .schedule-icon-btn:hover {
   border-color: var(--accent);
   background: rgba(124, 58, 237, 0.16);
-  color: #fff;
+  color: var(--text-main);
 }
 
 .schedule-danger-btn {

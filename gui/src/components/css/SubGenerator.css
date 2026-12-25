@@ -1,12 +1,12 @@
 .subgen-wrapper {
   flex: 1;
   height: 100%;
-  padding: 24px 28px;
+  padding: 0 16px 16px 16px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  background-color: var(--bg-primary);
+  background-color: transparent;
 }
 
 .subgen-section {

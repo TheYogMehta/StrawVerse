@@ -16,6 +16,7 @@ import {
 import { apiPost } from "../utils/common";
 import { useSubgenItems } from "../utils/subgen";
 import SubtitleProgress from "./subgenerator/SubtitleProgress";
+import { Button } from "@/components/ui/button";
 import "./css/DownloadsTracker.css";
 
 function extractTasks(data) {
@@ -180,36 +181,42 @@ export default function DownloadsTracker() {
 
   return (
     <div className="downloads-tracker-container">
-      <header className="tracker-header">
+      <div className="catalog-sticky-top">
+        <header className="tracker-header">
         <div className="tracker-title-group">
           <h1 className="u-style-26 tracker-main-title">Downloads</h1>
-          <p className="tracker-subtitle">
-            Manage your active and queued downloads
-          </p>
         </div>
 
         <div className="header-actions">
-          <button
+          <Button
+            type="button"
+            variant={isPaused ? "accent" : "glass"}
+            size="sm"
             onClick={handleTogglePause}
-            className={`btn-pause-toggle ${isPaused ? "resume" : "pause"}`}
           >
             {isPaused ? <Play size={15} /> : <Pause size={15} />}
             <span>{isPaused ? "Resume Queue" : "Pause Queue"}</span>
-          </button>
+          </Button>
 
-          <button onClick={fetchDownloads} className="btn-refresh">
+          <Button type="button" variant="glass" size="sm" onClick={fetchDownloads}>
             <RefreshCw size={15} />
             <span>Refresh</span>
-          </button>
+          </Button>
 
           {(activeTasks.length > 0 || queue.length > 0) && (
-            <button onClick={handleClearQueue} className="btn-clear-all">
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              onClick={handleClearQueue}
+            >
               <Trash2 size={15} />
               <span>Clear Queue</span>
-            </button>
+            </Button>
           )}
         </div>
-      </header>
+        </header>
+      </div>
 
       {/* Active Downloading Progress */}
       {activeTasks.length > 0 ? (

@@ -1,5 +1,5 @@
-import { useState, useEffect } from "react";
-import "./css/Sidebar.css";
+import { useState, useEffect, useRef } from "react";
+import { LiquiGlass } from "@liqui-design/glass";
 import {
   Play,
   Library,
@@ -15,35 +15,81 @@ import {
   Users,
   Captions,
 } from "lucide-react";
+import { GLASS_MATERIAL_PRESETS } from "@/design-system/materials/glassPresets";
+import {
+  Tooltip,
+  TooltipTrigger,
+  TooltipContent,
+} from "@/components/ui/tooltip";
+import { TabBar, TabBarItem } from "@/components/ui/tab-bar";
+import { cn } from "@/lib/utils";
+import "./css/Sidebar.css";
 
-const MOBILE_MENU_IDS = new Set([
-  "marketplace",
-  "subgenerator",
-  "watch-together",
-  "logs",
-  "settings",
-]);
+const MOBILE_TAB_SLOT_PX = 76;
 
 export default function Sidebar({
   currentView,
   setView,
   isCollapsed,
   toggleCollapse,
-  developerMode = false,
+  developerMode: _developerMode = false,
 }) {
-  const [isMobile, setIsMobile] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth <= 768 : false,
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1024,
   );
+  const [tabBarWidth, setTabBarWidth] = useState(0);
+  const tabBarShellRef = useRef(null);
+  const isMobile = viewportWidth <= 768;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [hiddenNavItems, setHiddenNavItems] = useState([
+    "logs",
+    "subgenerator",
+  ]);
 
   useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    const mq = window.matchMedia("(max-width: 768px)");
-    const update = () => setIsMobile(mq.matches);
-    update();
-    mq.addEventListener?.("change", update);
-    return () => mq.removeEventListener?.("change", update);
+    const onNavVisibility = (e) => {
+      if (Array.isArray(e?.detail)) {
+        setHiddenNavItems(e.detail);
+      }
+    };
+    window.addEventListener("strawverse-nav-visibility", onNavVisibility);
+    if (window.sharedStateAPI?.getSettings) {
+      window.sharedStateAPI
+        .getSettings()
+        .then((data) => {
+          const saved = data?.settings?.hiddenNavItems;
+          if (Array.isArray(saved)) {
+            setHiddenNavItems(saved);
+          } else {
+            // Legacy fallback: respect developerMode only when hiddenNavItems hasn't been configured
+            const dev = Boolean(data?.settings?.developerMode);
+            setHiddenNavItems(dev ? [] : ["logs", "subgenerator"]);
+          }
+        })
+        .catch(() => {});
+    }
+    return () =>
+      window.removeEventListener("strawverse-nav-visibility", onNavVisibility);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => setViewportWidth(window.innerWidth);
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    const el = tabBarShellRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect?.width;
+      if (width > 0) setTabBarWidth(width);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isMobile]);
 
   const menuItems = [
     { id: "home", label: "Home", icon: Library },
@@ -59,25 +105,35 @@ export default function Sidebar({
   ];
 
   const filteredMenuItems = menuItems.filter((item) => {
-    if (item.id === "logs") {
-      return developerMode;
-    }
     if (item.id === "subgenerator") {
-      return Boolean(developerMode && window.subgenAPI);
+      return Boolean(window.subgenAPI) && !hiddenNavItems.includes(item.id);
     }
     if (item.id === "watch-together") {
-      return Boolean(window.sharedStateAPI?.watchTogether);
+      return (
+        Boolean(window.sharedStateAPI?.watchTogether) &&
+        !hiddenNavItems.includes(item.id)
+      );
+    }
+    if (item.id !== "settings" && hiddenNavItems.includes(item.id)) {
+      return false;
     }
     return true;
   });
 
-  const mobileBarItems = filteredMenuItems.filter(
-    (item) => !MOBILE_MENU_IDS.has(item.id),
+  const measuredBarWidth =
+    tabBarWidth > 0 ? tabBarWidth : Math.max(152, viewportWidth - 24);
+  const availableTabWidth = Math.max(152, measuredBarWidth - 12);
+  const maxMobileSlots = Math.max(
+    2,
+    Math.floor(availableTabWidth / MOBILE_TAB_SLOT_PX),
   );
-  const mobileDrawerItems = filteredMenuItems.filter((item) =>
-    MOBILE_MENU_IDS.has(item.id),
-  );
-  const isMoreActive = mobileMenuOpen || MOBILE_MENU_IDS.has(currentView);
+  const needsMoreMenu = filteredMenuItems.length > maxMobileSlots;
+  const mobileBarItems = needsMoreMenu
+    ? filteredMenuItems.slice(0, maxMobileSlots - 1)
+    : filteredMenuItems;
+  const mobileDrawerItems = needsMoreMenu
+    ? filteredMenuItems.slice(maxMobileSlots - 1)
+    : [];
 
   const settingsItem = filteredMenuItems.find((item) => item.id === "settings");
   const mainItems = filteredMenuItems.filter((item) => item.id !== "settings");
@@ -94,152 +150,240 @@ export default function Sidebar({
               className="mobile-more-menu"
               onClick={(e) => e.stopPropagation()}
             >
-              {mobileDrawerItems.map((item) => {
-                const Icon = item.icon;
-                const isActive = currentView === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`mobile-more-item ${isActive ? "active" : ""}`}
-                    onClick={() => {
-                      setMobileMenuOpen(false);
-                      setView(item.id);
-                    }}
-                  >
-                    <Icon
-                      size={18}
-                      color={
-                        isActive
-                          ? "var(--sidebar-active-color, var(--accent))"
-                          : "#9ca3af"
-                      }
-                    />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
+              <LiquiGlass
+                {...GLASS_MATERIAL_PRESETS.floating}
+                contentClassName="flex flex-col gap-1 p-2"
+              >
+                {mobileDrawerItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = currentView === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={cn(
+                        "mobile-more-item rounded-xl transition-colors",
+                        isActive &&
+                          "active bg-[var(--md-sys-color-primary-container)] text-[var(--lq-text)]",
+                      )}
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        setView(item.id);
+                      }}
+                    >
+                      <Icon
+                        size={18}
+                        color={
+                          isActive
+                            ? "var(--sidebar-active-color, var(--md-sys-color-primary))"
+                            : "var(--lq-text-dim)"
+                        }
+                      />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </LiquiGlass>
             </div>
           </div>
         )}
 
-        <aside className="sidebar">
-          <nav className="sidebar-nav">
+        <div ref={tabBarShellRef} className="mobile-tabbar-shell">
+          <TabBar
+            value={mobileMenuOpen ? "__more__" : currentView}
+            onValueChange={(nextVal) => {
+              if (nextVal === "__more__") {
+                setMobileMenuOpen((prev) => !prev);
+                return;
+              }
+              setMobileMenuOpen(false);
+              setView(nextVal);
+            }}
+            className="w-full"
+          >
             {mobileBarItems.map((item) => {
               const Icon = item.icon;
-              const isActive = !mobileMenuOpen && currentView === item.id;
               return (
-                <button
+                <TabBarItem
                   key={item.id}
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setView(item.id);
-                  }}
-                  className={`sidebar-item ${isActive ? "active" : ""}`}
-                  title={item.label}
+                  value={item.id}
+                  icon={<Icon size={20} />}
+                  className="min-w-0 flex-1 px-1.5"
                 >
-                  <Icon
-                    size={22}
-                    color={
-                      isActive
-                        ? "var(--sidebar-active-color, var(--accent))"
-                        : "#9ca3af"
-                    }
-                  />
-                </button>
+                  {item.label}
+                </TabBarItem>
               );
             })}
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className={`sidebar-item ${isMoreActive ? "active" : ""}`}
-              title="More"
-            >
-              <Menu
-                size={22}
-                color={
-                  isMoreActive
-                    ? "var(--sidebar-active-color, var(--accent))"
-                    : "#9ca3af"
-                }
-              />
-            </button>
-          </nav>
-        </aside>
+            {needsMoreMenu && (
+              <TabBarItem
+                value="__more__"
+                icon={<Menu size={20} />}
+                className="min-w-0 flex-1 px-1.5"
+              >
+                More
+              </TabBarItem>
+            )}
+          </TabBar>
+        </div>
       </>
     );
   }
 
   return (
-    <aside className={`sidebar ${isCollapsed ? "collapsed" : ""}`}>
-      <div className="sidebar-header">
-        <div className="sidebar-logo-wrapper">
-          <img
-            src="/images/logo.webp"
-            alt="logo"
-            className="sidebar-logo-img"
-          />
-          {!isCollapsed && (
-            <span className="sidebar-logo-text">StrawVerse</span>
-          )}
-        </div>
-        <button
-          onClick={toggleCollapse}
-          className="sidebar-toggle-btn"
-          title={isCollapsed ? "Expand Menu" : "Collapse Menu"}
-        >
-          {isCollapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
-        </button>
-      </div>
-
-      <nav className="sidebar-nav">
-        {mainItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = currentView === item.id;
-
-          return (
-            <button
-              key={item.id}
-              onClick={() => setView(item.id)}
-              className={`sidebar-item ${isActive ? "active" : ""}`}
-              title={item.label}
-            >
-              <Icon
-                size={22}
-                color={
-                  isActive
-                    ? "var(--sidebar-active-color, var(--accent))"
-                    : "#9ca3af"
-                }
+    <aside
+      className={cn(
+        "sidebar shrink-0 p-2.5",
+        isCollapsed && "collapsed",
+      )}
+      style={{
+        width: isCollapsed ? 80 : 228,
+        background: "transparent",
+        border: "none",
+      }}
+    >
+      <LiquiGlass
+        {...GLASS_MATERIAL_PRESETS.navigation}
+        className="h-full w-full"
+        contentClassName="flex h-full w-full flex-col justify-between p-2.5"
+      >
+        <div className="flex flex-col gap-2">
+          <div
+            className={cn(
+              "flex items-center gap-2 px-1 py-1",
+              isCollapsed ? "flex-col justify-center" : "justify-between",
+            )}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <img
+                src="/images/logo.webp"
+                alt="StrawVerse"
+                className="h-8 w-8 shrink-0 rounded-xl object-contain"
               />
+              {!isCollapsed && (
+                <span className="m3-title-medium truncate text-[var(--lq-text)]">
+                  StrawVerse
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={toggleCollapse}
+              className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border border-[var(--lq-rim-lo)] bg-[var(--lq-tint-deep)] text-[var(--lq-text)] transition-colors hover:bg-[var(--lq-highlight)] focus-visible:outline-2 focus-visible:outline-[var(--md-sys-color-primary)]"
+              title={isCollapsed ? "Expand Menu" : "Collapse Menu"}
+              aria-label={isCollapsed ? "Expand Menu" : "Collapse Menu"}
+            >
+              {isCollapsed ? (
+                <ChevronRight size={16} />
+              ) : (
+                <ChevronLeft size={16} />
+              )}
             </button>
-          );
-        })}
-      </nav>
+          </div>
 
-      {settingsItem &&
-        (() => {
-          const Icon = settingsItem.icon;
-          const isActive = currentView === settingsItem.id;
-          return (
-            <div className="sidebar-footer">
+          <nav
+            aria-label="Primary navigation"
+            className="flex flex-col gap-1 pt-1"
+          >
+            {mainItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = currentView === item.id;
+
+              const btn = (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setView(item.id)}
+                  aria-current={isActive ? "page" : undefined}
+                  className={cn(
+                    "group flex w-full cursor-pointer items-center gap-3 rounded-full px-3 py-2 text-left transition-all duration-150 outline-none",
+                    "focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]",
+                    isCollapsed && "justify-center px-0",
+                    isActive
+                      ? "bg-[var(--md-sys-color-primary-container)] text-[var(--lq-text)]"
+                      : "text-[var(--lq-text-dim)] hover:bg-[var(--lq-highlight)] hover:text-[var(--lq-text)]",
+                  )}
+                >
+                  <Icon
+                    size={19}
+                    strokeWidth={isActive ? 2.25 : 1.9}
+                    color={
+                      isActive
+                        ? "var(--sidebar-active-color, var(--md-sys-color-primary))"
+                        : "currentColor"
+                    }
+                    className="shrink-0"
+                  />
+                  {!isCollapsed && (
+                    <span className="m3-label-large truncate">{item.label}</span>
+                  )}
+                </button>
+              );
+
+              if (isCollapsed) {
+                return (
+                  <Tooltip key={item.id}>
+                    <TooltipTrigger render={btn} />
+                    <TooltipContent side="right">{item.label}</TooltipContent>
+                  </Tooltip>
+                );
+              }
+              return btn;
+            })}
+          </nav>
+        </div>
+
+        {settingsItem &&
+          (() => {
+            const Icon = settingsItem.icon;
+            const isActive = currentView === settingsItem.id;
+            const settingsBtn = (
               <button
+                type="button"
                 onClick={() => setView(settingsItem.id)}
-                className={`sidebar-item ${isActive ? "active" : ""}`}
-                title={settingsItem.label}
+                aria-current={isActive ? "page" : undefined}
+                className={cn(
+                  "group flex w-full cursor-pointer items-center gap-3 rounded-full px-3 py-2 text-left transition-all duration-150 outline-none",
+                  "focus-visible:ring-2 focus-visible:ring-[var(--md-sys-color-primary)]",
+                  isCollapsed && "justify-center px-0",
+                  isActive
+                    ? "bg-[var(--md-sys-color-primary-container)] text-[var(--lq-text)]"
+                    : "text-[var(--lq-text-dim)] hover:bg-[var(--lq-highlight)] hover:text-[var(--lq-text)]",
+                )}
               >
                 <Icon
-                  size={22}
+                  size={19}
+                  strokeWidth={isActive ? 2.25 : 1.9}
                   color={
                     isActive
-                      ? "var(--sidebar-active-color, var(--accent))"
-                      : "#9ca3af"
+                      ? "var(--sidebar-active-color, var(--md-sys-color-primary))"
+                      : "currentColor"
                   }
+                  className="shrink-0"
                 />
+                {!isCollapsed && (
+                  <span className="m3-label-large truncate">
+                    {settingsItem.label}
+                  </span>
+                )}
               </button>
-            </div>
-          );
-        })()}
+            );
+
+            return (
+              <div className="border-t border-[var(--md-sys-color-outline-variant)] pt-2">
+                {isCollapsed ? (
+                  <Tooltip>
+                    <TooltipTrigger render={settingsBtn} />
+                    <TooltipContent side="right">
+                      {settingsItem.label}
+                    </TooltipContent>
+                  </Tooltip>
+                ) : (
+                  settingsBtn
+                )}
+              </div>
+            );
+          })()}
+      </LiquiGlass>
     </aside>
   );
 }
