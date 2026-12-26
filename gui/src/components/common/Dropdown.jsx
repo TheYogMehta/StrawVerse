@@ -15,19 +15,56 @@ export default function Dropdown({
   value,
   options = [],
   onChange,
+  multiple = false,
+  placeholder,
   className = "",
   triggerClassName = "",
   menuClassName = "",
   itemClassName = "",
   minWidth,
 }) {
-  const selectedOption = options.find((opt) => opt.value === value);
-  const displayText =
-    label && selectedOption
-      ? `${label} ${selectedOption.label}`
-      : selectedOption
-        ? selectedOption.label
-        : label || (value !== undefined && value !== null ? String(value) : "");
+  const emptyOption = options.find((opt) => opt.value === "");
+  const selectableOptions = multiple
+    ? options.filter((opt) => opt.value !== "")
+    : options;
+
+  const multiValues = multiple
+    ? (Array.isArray(value)
+        ? value
+        : value
+          ? String(value)
+              .split(",")
+              .map((v) => v.trim())
+          : []
+      ).filter(Boolean)
+    : [];
+
+  const selectedOption = multiple
+    ? null
+    : options.find((opt) => opt.value === value);
+
+  let displayText;
+  if (multiple) {
+    if (multiValues.length === 0) {
+      displayText = placeholder || emptyOption?.label || label || "All";
+    } else {
+      const selectedLabels = multiValues.map(
+        (v) => selectableOptions.find((o) => o.value === v)?.label || v,
+      );
+      displayText =
+        selectedLabels.length <= 2
+          ? selectedLabels.join(", ")
+          : `${selectedLabels[0]}, ${selectedLabels[1]} +${selectedLabels.length - 2}`;
+    }
+  } else {
+    displayText =
+      label && selectedOption
+        ? `${label} ${selectedOption.label}`
+        : selectedOption
+          ? selectedOption.label
+          : label ||
+            (value !== undefined && value !== null ? String(value) : "");
+  }
 
   return (
     <div
@@ -37,7 +74,8 @@ export default function Dropdown({
       }}
     >
       <Select
-        value={value ?? ""}
+        multiple={multiple}
+        value={multiple ? multiValues : (value ?? "")}
         onValueChange={(nextVal) => {
           if (nextVal !== undefined && onChange) {
             onChange(nextVal);
@@ -60,7 +98,7 @@ export default function Dropdown({
         </SelectTrigger>
 
         <SelectContent className={cn("z-[9999]", menuClassName)}>
-          {options.map((opt) => (
+          {selectableOptions.map((opt) => (
             <SelectItem
               key={String(opt.value)}
               value={opt.value}

@@ -107,6 +107,7 @@ const getMalStatusOptions = (type) => {
     { label: "Dropped", value: "dropped" },
     { label: "Not in List", value: "not_in_list" },
     { label: "New Series Only", value: "new_series_only" },
+    { label: "Unwatched Sequels / Related", value: "unwatched_related" },
   ];
 };
 
@@ -241,7 +242,11 @@ function matchItemFilters(item, filters) {
   ) {
     const targetStatus = String(filters.malStatus).toLowerCase();
     const itemStatus = String(item.malStatus || "").toLowerCase();
-    if (targetStatus === "not_in_list" || targetStatus === "new_series_only") {
+    if (
+      targetStatus === "not_in_list" ||
+      targetStatus === "new_series_only" ||
+      targetStatus === "unwatched_related"
+    ) {
       if (itemStatus) return false;
     } else if (targetStatus === "watching" || targetStatus === "reading") {
       if (itemStatus !== "watching" && itemStatus !== "reading") {
@@ -261,11 +266,36 @@ function matchItemFilters(item, filters) {
     }
   }
 
-  // 4. Genre filter
+  // 4. Genre filter (supports single string or multi-select array)
   if (filters.genre && filters.genre !== "All" && filters.genre !== "") {
-    if (item.genres) {
-      const targetGenre = String(filters.genre).toLowerCase();
-      if (!String(item.genres).toLowerCase().includes(targetGenre))
+    const selectedGenres = (
+      Array.isArray(filters.genre)
+        ? filters.genre
+        : String(filters.genre)
+            .split(",")
+            .map((g) => g.trim())
+    ).filter((g) => g && g.toLowerCase() !== "all");
+    if (selectedGenres.length > 0 && item.genres) {
+      const itemGenresLower = String(item.genres).toLowerCase();
+      if (
+        !selectedGenres.every((g) => itemGenresLower.includes(g.toLowerCase()))
+      )
+        return false;
+    }
+  }
+
+  // 4b. Exclude Genres (blacklist)
+  if (filters.excludeGenre && filters.excludeGenre !== "") {
+    const excludedGenres = (
+      Array.isArray(filters.excludeGenre)
+        ? filters.excludeGenre
+        : String(filters.excludeGenre)
+            .split(",")
+            .map((g) => g.trim())
+    ).filter((g) => g && g.toLowerCase() !== "all");
+    if (excludedGenres.length > 0 && item.genres) {
+      const itemGenresLower = String(item.genres).toLowerCase();
+      if (excludedGenres.some((g) => itemGenresLower.includes(g.toLowerCase())))
         return false;
     }
   }
@@ -521,24 +551,34 @@ export default function Catalog({
     }
   };
 
-  const invalidateCatalogCaches = useCallback((targetType = type) => {
-    didFetchRef.current = false;
-    if (!window.catalogCache) return;
-    const prefix = `${targetType}_`;
-    Object.keys(window.catalogCache).forEach((k) => {
-      if (k.startsWith(prefix) || k.startsWith("Anime_") || k.startsWith("Manga_")) {
-        if (window.catalogCache[k] && typeof window.catalogCache[k] === "object") {
-          window.catalogCache[k] = {
-            ...window.catalogCache[k],
-            data: null,
-            fetchedPages: {},
-          };
-        } else {
-          delete window.catalogCache[k];
+  const invalidateCatalogCaches = useCallback(
+    (targetType = type) => {
+      didFetchRef.current = false;
+      if (!window.catalogCache) return;
+      const prefix = `${targetType}_`;
+      Object.keys(window.catalogCache).forEach((k) => {
+        if (
+          k.startsWith(prefix) ||
+          k.startsWith("Anime_") ||
+          k.startsWith("Manga_")
+        ) {
+          if (
+            window.catalogCache[k] &&
+            typeof window.catalogCache[k] === "object"
+          ) {
+            window.catalogCache[k] = {
+              ...window.catalogCache[k],
+              data: null,
+              fetchedPages: {},
+            };
+          } else {
+            delete window.catalogCache[k];
+          }
         }
-      }
-    });
-  }, [type]);
+      });
+    },
+    [type],
+  );
 
   const handleToggleHidden = async (item) => {
     if (!item) return;
@@ -1225,8 +1265,10 @@ export default function Catalog({
         label: "Sort",
         options: {
           Latest: "",
+          Oldest: "oldest",
           "Top Rated": "score",
           "Most Popular": "popularity",
+          "Least Popular": "least_popular",
           "Title A-Z": "title-az",
         },
       },
@@ -2779,12 +2821,33 @@ export default function Catalog({
             <div className="filter-group">
               <label className="filter-label">Genre</label>
               <Dropdown
-                value={activeFilters.genre || ""}
-                onChange={(val) => handleFilterChange("genre", val)}
-                options={[
-                  { value: "", label: "All Genres" },
-                  ...UNIVERSAL_GENRES.map((g) => ({ value: g, label: g })),
-                ]}
+                multiple
+                placeholder="All Genres"
+                value={activeFilters.genre || []}
+                onChange={(val) =>
+                  handleFilterChange(
+                    "genre",
+                    Array.isArray(val) && val.length > 0 ? val : "",
+                  )
+                }
+                options={UNIVERSAL_GENRES.map((g) => ({ value: g, label: g }))}
+              />
+            </div>
+
+            {/* 2b. Exclude Genres */}
+            <div className="filter-group">
+              <label className="filter-label">Exclude Genres</label>
+              <Dropdown
+                multiple
+                placeholder="None"
+                value={activeFilters.excludeGenre || []}
+                onChange={(val) =>
+                  handleFilterChange(
+                    "excludeGenre",
+                    Array.isArray(val) && val.length > 0 ? val : "",
+                  )
+                }
+                options={UNIVERSAL_GENRES.map((g) => ({ value: g, label: g }))}
               />
             </div>
 

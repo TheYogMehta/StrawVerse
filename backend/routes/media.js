@@ -1437,7 +1437,9 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
   ) {
     const rawTarget = String(filters.malStatus).toLowerCase().trim();
     const isNewSeriesOnly = rawTarget === "new_series_only";
-    const isNotInList = rawTarget === "not_in_list" || isNewSeriesOnly;
+    const isUnwatchedRelated = rawTarget === "unwatched_related";
+    const isNotInList =
+      rawTarget === "not_in_list" || isNewSeriesOnly || isUnwatchedRelated;
 
     const normalizeListStatus = (s) => {
       const v = String(s || "")
@@ -1540,70 +1542,121 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
       }
     } catch (_) {}
 
-    if (isNewSeriesOnly && (malIds.size > 0 || alIds.size > 0)) {
-      const expanded = await expandFranchiseIds(
-        malIds,
-        alIds,
-        isAnime ? "Anime" : "Manga",
-      );
-      for (const relId of expanded.malIds) malIds.add(relId);
-      for (const relAlId of expanded.alIds) alIds.add(relAlId);
-    }
-
-    const idClauses = [];
-    if (malIds.size > 0) {
-      idClauses.push(`malid IN (${Array.from(malIds).join(",")})`);
-    }
-    if (alIds.size > 0 && tableColNames.includes("anilist_id")) {
-      idClauses.push(`anilist_id IN (${Array.from(alIds).join(",")})`);
-    }
-    if (mbIds.size > 0 && tableColNames.includes("mangabaka_id")) {
-      idClauses.push(`mangabaka_id IN (${Array.from(mbIds).join(",")})`);
-    }
-
-    if (isNotInList) {
-      if (idClauses.length > 0) {
-        conditions.push(`NOT (${idClauses.join(" OR ")})`);
-      }
-      if (isNewSeriesOnly && isAnime && global.mappingDb) {
-        try {
-          const hasRel = global.mappingDb
-            .prepare(
-              "SELECT 1 FROM sqlite_master WHERE type='table' AND name='anime_relations'",
-            )
-            .get();
-          const relCount = hasRel
-            ? global.mappingDb
-                .prepare("SELECT COUNT(*) as c FROM anime_relations")
-                .get()?.c || 0
-            : 0;
-          if (relCount > 0) {
-            const sortExpr =
-              "(CASE WHEN COALESCE(anime.year, 0) > 0 THEN anime.year * 10 + (CASE UPPER(COALESCE(anime.season, '')) WHEN 'WINTER' THEN 1 WHEN 'SPRING' THEN 2 WHEN 'SUMMER' THEN 3 WHEN 'FALL' THEN 4 ELSE 9 END) ELSE 99999 END)";
-            const mainExpr =
-              "(CASE WHEN UPPER(COALESCE(anime.type, '')) IN ('TV', 'ONA') THEN 1 ELSE 0 END)";
-            conditions.push(`NOT EXISTS (
-              SELECT 1 FROM anime_relations r
-              WHERE (r.malid = anime.malid OR (anime.anilist_id IS NOT NULL AND r.anilist_id = anime.anilist_id))
-                AND (
-                  (r.is_main = 1 AND UPPER(COALESCE(anime.type, '')) NOT IN ('TV', 'ONA'))
-                  OR (
-                    r.is_main = ${mainExpr}
-                    AND (
-                      r.sort_key < ${sortExpr}
-                      OR (r.sort_key = ${sortExpr} AND COALESCE(r.related_malid, 999999999) < COALESCE(anime.malid, 999999999))
-                    )
-                  )
-                )
-            )`);
+    if (isUnwatchedRelated) {
+      if (malIds.size === 0 && alIds.size === 0) {
+        conditions.push("1 = 0");
+      } else {
+        const listedMal = new Set(malIds);
+        const listedAl = new Set(alIds);
+        const expanded = await expandFranchiseIds(
+          listedMal,
+          listedAl,
+          isAnime ? "Anime" : "Manga",
+        );
+        const unwatchedMal = Array.from(expanded.malIds).filter(
+          (id) => !listedMal.has(id),
+        );
+        const unwatchedAl = Array.from(expanded.alIds).filter(
+          (id) => !listedAl.has(id),
+        );
+        const includeClauses = [];
+        if (unwatchedMal.length > 0) {
+          includeClauses.push(`malid IN (${unwatchedMal.join(",")})`);
+        }
+        if (unwatchedAl.length > 0 && tableColNames.includes("anilist_id")) {
+          includeClauses.push(`anilist_id IN (${unwatchedAl.join(",")})`);
+        }
+        if (includeClauses.length === 0) {
+          conditions.push("1 = 0");
+        } else {
+          conditions.push(`(${includeClauses.join(" OR ")})`);
+          const excludeClauses = [];
+          if (listedMal.size > 0) {
+            excludeClauses.push(
+              `malid IN (${Array.from(listedMal).join(",")})`,
+            );
           }
-        } catch (_) {}
+          if (listedAl.size > 0 && tableColNames.includes("anilist_id")) {
+            excludeClauses.push(
+              `anilist_id IN (${Array.from(listedAl).join(",")})`,
+            );
+          }
+          if (mbIds.size > 0 && tableColNames.includes("mangabaka_id")) {
+            excludeClauses.push(
+              `mangabaka_id IN (${Array.from(mbIds).join(",")})`,
+            );
+          }
+          if (excludeClauses.length > 0) {
+            conditions.push(`NOT (${excludeClauses.join(" OR ")})`);
+          }
+        }
       }
     } else {
-      if (idClauses.length > 0) {
-        conditions.push(`(${idClauses.join(" OR ")})`);
+      if (isNewSeriesOnly && (malIds.size > 0 || alIds.size > 0)) {
+        const expanded = await expandFranchiseIds(
+          malIds,
+          alIds,
+          isAnime ? "Anime" : "Manga",
+        );
+        for (const relId of expanded.malIds) malIds.add(relId);
+        for (const relAlId of expanded.alIds) alIds.add(relAlId);
+      }
+
+      const idClauses = [];
+      if (malIds.size > 0) {
+        idClauses.push(`malid IN (${Array.from(malIds).join(",")})`);
+      }
+      if (alIds.size > 0 && tableColNames.includes("anilist_id")) {
+        idClauses.push(`anilist_id IN (${Array.from(alIds).join(",")})`);
+      }
+      if (mbIds.size > 0 && tableColNames.includes("mangabaka_id")) {
+        idClauses.push(`mangabaka_id IN (${Array.from(mbIds).join(",")})`);
+      }
+
+      if (isNotInList) {
+        if (idClauses.length > 0) {
+          conditions.push(`NOT (${idClauses.join(" OR ")})`);
+        }
+        if (isNewSeriesOnly && isAnime && global.mappingDb) {
+          try {
+            const hasRel = global.mappingDb
+              .prepare(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='anime_relations'",
+              )
+              .get();
+            const relCount = hasRel
+              ? global.mappingDb
+                  .prepare("SELECT COUNT(*) as c FROM anime_relations")
+                  .get()?.c || 0
+              : 0;
+            if (relCount > 0) {
+              const sortExpr =
+                "(CASE WHEN COALESCE(anime.year, 0) > 0 THEN anime.year * 10 + (CASE UPPER(COALESCE(anime.season, '')) WHEN 'WINTER' THEN 1 WHEN 'SPRING' THEN 2 WHEN 'SUMMER' THEN 3 WHEN 'FALL' THEN 4 ELSE 9 END) ELSE 99999 END)";
+              const mainExpr =
+                "(CASE WHEN UPPER(COALESCE(anime.type, '')) IN ('TV', 'ONA') THEN 1 ELSE 0 END)";
+              conditions.push(`NOT EXISTS (
+                SELECT 1 FROM anime_relations r
+                WHERE (r.malid = anime.malid OR (anime.anilist_id IS NOT NULL AND r.anilist_id = anime.anilist_id))
+                  AND (
+                    (r.is_main = 1 AND UPPER(COALESCE(anime.type, '')) NOT IN ('TV', 'ONA'))
+                    OR (
+                      r.is_main = ${mainExpr}
+                      AND (
+                        r.sort_key < ${sortExpr}
+                        OR (r.sort_key = ${sortExpr} AND COALESCE(r.related_malid, 999999999) < COALESCE(anime.malid, 999999999))
+                      )
+                    )
+                  )
+              )`);
+            }
+          } catch (_) {}
+        }
       } else {
-        conditions.push("1 = 0");
+        if (idClauses.length > 0) {
+          conditions.push(`(${idClauses.join(" OR ")})`);
+        } else {
+          conditions.push("1 = 0");
+        }
       }
     }
   }
@@ -1652,8 +1705,31 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
   }
 
   if (filters?.genre && filters.genre !== "All" && filters.genre !== "") {
-    conditions.push("LOWER(genres) LIKE ?");
-    params.push(`%${String(filters.genre).toLowerCase()}%`);
+    const selectedGenres = (
+      Array.isArray(filters.genre)
+        ? filters.genre
+        : String(filters.genre)
+            .split(",")
+            .map((g) => g.trim())
+    ).filter((g) => g && g.toLowerCase() !== "all");
+    for (const g of selectedGenres) {
+      conditions.push("LOWER(genres) LIKE ?");
+      params.push(`%${g.toLowerCase()}%`);
+    }
+  }
+
+  if (filters?.excludeGenre && filters.excludeGenre !== "") {
+    const excludedGenres = (
+      Array.isArray(filters.excludeGenre)
+        ? filters.excludeGenre
+        : String(filters.excludeGenre)
+            .split(",")
+            .map((g) => g.trim())
+    ).filter((g) => g && g.toLowerCase() !== "all");
+    for (const g of excludedGenres) {
+      conditions.push("COALESCE(LOWER(genres), '') NOT LIKE ?");
+      params.push(`%${g.toLowerCase()}%`);
+    }
   }
 
   if (filters?.status && filters.status !== "All" && filters.status !== "") {
@@ -1681,15 +1757,6 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
     ) {
       const { malIds, aniIds, mbIds } =
         await getDownloadedTrackerFilterIds(AnimeManga);
-      if (isNewSeriesOnly && (malIds.size > 0 || alIds.size > 0)) {
-        const expanded = await expandFranchiseIds(
-          malIds,
-          alIds,
-          isAnime ? "Anime" : "Manga",
-        );
-        for (const relId of expanded.malIds) malIds.add(relId);
-        for (const relAlId of expanded.alIds) alIds.add(relAlId);
-      }
 
       const idClauses = [];
       if (malIds.size > 0) {
@@ -1788,6 +1855,20 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
     } catch (_) {}
   }
 
+  if (filters?.excludeGenre && filters.excludeGenre !== "") {
+    const excludedGenres = (
+      Array.isArray(filters.excludeGenre)
+        ? filters.excludeGenre
+        : String(filters.excludeGenre)
+            .split(",")
+            .map((g) => g.trim())
+    ).filter((g) => g && g.toLowerCase() !== "all");
+    for (const g of excludedGenres) {
+      conditions.push("COALESCE(LOWER(genres), '') NOT LIKE ?");
+      params.push(`%${g.toLowerCase()}%`);
+    }
+  }
+
   const whereClause = conditions.join(" AND ");
   const sortKey = String(filters?.sort || "").toLowerCase();
   let orderClause;
@@ -1802,6 +1883,13 @@ async function buildLocalCatalogWhere(AnimeManga, filters = {}, keyword = "") {
   ) {
     orderClause =
       "ORDER BY COALESCE(popularity, 0) DESC, COALESCE(score, 0) DESC, malid DESC";
+  } else if (sortKey === "least_popular" || sortKey === "least-popular") {
+    orderClause =
+      "ORDER BY COALESCE(NULLIF(popularity, 0), 999999999) ASC, COALESCE(score, 0) ASC, malid ASC";
+  } else if (sortKey === "oldest") {
+    orderClause = isAnime
+      ? "ORDER BY (CASE WHEN year IS NULL OR year = 0 THEN 99999 ELSE year END) ASC, (CASE season WHEN 'WINTER' THEN 1 WHEN 'SPRING' THEN 2 WHEN 'SUMMER' THEN 3 WHEN 'FALL' THEN 4 ELSE 9 END) ASC, malid ASC"
+      : "ORDER BY malid ASC";
   } else if (sortKey === "title-az" || sortKey === "name-az") {
     orderClause = "ORDER BY title COLLATE NOCASE ASC";
   } else {
@@ -1904,8 +1992,31 @@ function buildUniqueProviderWhere(
   }
 
   if (filters?.genre && filters.genre !== "All" && filters.genre !== "") {
-    conditions.push("LOWER(genres) LIKE ?");
-    params.push(`%${String(filters.genre).toLowerCase()}%`);
+    const selectedGenres = (
+      Array.isArray(filters.genre)
+        ? filters.genre
+        : String(filters.genre)
+            .split(",")
+            .map((g) => g.trim())
+    ).filter((g) => g && g.toLowerCase() !== "all");
+    for (const g of selectedGenres) {
+      conditions.push("LOWER(genres) LIKE ?");
+      params.push(`%${g.toLowerCase()}%`);
+    }
+  }
+
+  if (filters?.excludeGenre && filters.excludeGenre !== "") {
+    const excludedGenres = (
+      Array.isArray(filters.excludeGenre)
+        ? filters.excludeGenre
+        : String(filters.excludeGenre)
+            .split(",")
+            .map((g) => g.trim())
+    ).filter((g) => g && g.toLowerCase() !== "all");
+    for (const g of excludedGenres) {
+      conditions.push("COALESCE(LOWER(genres), '') NOT LIKE ?");
+      params.push(`%${g.toLowerCase()}%`);
+    }
   }
 
   const whereClause = conditions.join(" AND ");
@@ -2106,16 +2217,25 @@ async function getUniqueProviderList(
       } else {
         variables.sort = ["TRENDING_DESC", "POPULARITY_DESC"];
       }
-      if (filters?.genre && filters.genre !== "all") {
-        variables.genre = filters.genre;
+      const selectedGenres = (
+        Array.isArray(filters?.genre)
+          ? filters.genre
+          : filters?.genre
+            ? String(filters.genre)
+                .split(",")
+                .map((g) => g.trim())
+            : []
+      ).filter((g) => g && g.toLowerCase() !== "all");
+      if (selectedGenres.length > 0) {
+        variables.genre_in = selectedGenres;
       }
       const gqlRes = await axios.post(
         "https://graphql.anilist.co",
         {
-          query: `query ($page: Int, $perPage: Int, $type: MediaType, $search: String, $genre: String, $sort: [MediaSort]) {
+          query: `query ($page: Int, $perPage: Int, $type: MediaType, $search: String, $genre_in: [String], $sort: [MediaSort]) {
             Page(page: $page, perPage: $perPage) {
               pageInfo { hasNextPage }
-              media(type: $type, search: $search, genre: $genre, sort: $sort) {
+              media(type: $type, search: $search, genre_in: $genre_in, sort: $sort) {
                 id
                 idMal
                 title { english romaji native }
