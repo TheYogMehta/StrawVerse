@@ -542,7 +542,7 @@ export default function Marketplace({ initialType }) {
     }
   };
 
-  const visibleExtensions = extensions.filter((provider) => {
+  const marketplaceVisible = extensions.filter((provider) => {
     // 1. Strict tab category matching
     const normTab = String(activeType || "").toLowerCase();
     const isMoviesTab = normTab === "movies" || normTab === "movies-tvshows";
@@ -573,68 +573,128 @@ export default function Marketplace({ initialType }) {
     return true;
   });
 
+  // Include locally installed scrapers that are not present in any active marketplace.json
+  const localOnlyExtensions = (installedVersions[activeType] || [])
+    .filter((ext) => {
+      const extName = (ext.name || "").toLowerCase();
+      const extOwner = (ext.repoOwner || "theyogmehta")
+        .toLowerCase()
+        .replace(/^@/, "");
+      const extUniqueId = (ext.uniqueId || "").toLowerCase().replace(/^@/, "");
+
+      const inMarketplace = extensions.some((m) => {
+        const normTab = String(activeType || "").toLowerCase();
+        const isMoviesTab =
+          normTab === "movies" || normTab === "movies-tvshows";
+        const pType = String(m.type || "").toLowerCase();
+        const pCategory = String(m.category || "").toLowerCase();
+        const matchesTab = isMoviesTab
+          ? pType === "movies" || pCategory === "movies-tvshows"
+          : pType === normTab || pCategory === normTab;
+        if (!matchesTab) return false;
+
+        const mOwner = (m.repoOwner || "theyogmehta")
+          .toLowerCase()
+          .replace(/^@/, "");
+        const mName = (m.name || "").toLowerCase();
+        const mUniqueId = (m.uniqueId || `${mOwner}/${mName}`)
+          .toLowerCase()
+          .replace(/^@/, "");
+        return (
+          (extUniqueId &&
+            (extUniqueId === mUniqueId ||
+              extUniqueId === `${mOwner}/${mName}`)) ||
+          (extName === mName && extOwner === mOwner)
+        );
+      });
+
+      if (inMarketplace) return false;
+
+      if (selectedRepoFilter !== "all") {
+        const filterOwner = selectedRepoFilter.toLowerCase().split("/")[0];
+        if (extOwner !== filterOwner) return false;
+      }
+      return true;
+    })
+    .map((ext) => ({
+      name: ext.name,
+      version: ext.version || "1.0.0",
+      repoOwner: ext.repoOwner || "TheYogMehta",
+      uniqueId: ext.uniqueId,
+      type: activeType,
+      category: activeType,
+      isLocalOnly: true,
+    }));
+
+  const visibleExtensions = [...marketplaceVisible, ...localOnlyExtensions];
+
   return (
     <div className="market-wrapper">
       <div className="catalog-sticky-top">
         <header className="market-header">
-        <div className="market-header-row">
-          <h1 className="market-title">Extensions</h1>
+          <div className="market-header-row">
+            <h1 className="market-title">Extensions</h1>
 
-          <div className="market-header-actions">
-            <Dropdown
-              value={activeType}
-              onChange={(val) => setActiveType(val)}
-              options={[
-                { value: "Anime", label: "Anime" },
-                { value: "Manga", label: "Manga" },
-                { value: "Movies", label: "Movies & Series" },
-              ]}
-              className="header-type-dropdown"
-              minWidth={160}
-            />
-
-            <Button
-              type="button"
-              variant="accent"
-              size="sm"
-              onClick={handleAddRepository}
-              title="Add a custom extension repository"
-            >
-              <Plus size={15} />
-              <span>Add Repo</span>
-            </Button>
-
-            <Button
-              type="button"
-              variant="glass"
-              size="sm"
-              onClick={() => setShowRepoModal(true)}
-              title="Manage extension repositories"
-            >
-              <FolderGit2 size={15} />
-              <span>Repos ({repos.length})</span>
-            </Button>
-
-            {repos.length > 1 && (
+            <div className="market-header-actions">
               <Dropdown
-                value={selectedRepoFilter}
-                onChange={(val) => setSelectedRepoFilter(val)}
+                value={activeType}
+                onChange={(val) => setActiveType(val)}
                 options={[
-                  { value: "all", label: `All Repositories (${repos.length})` },
-                  ...repos.map((r) => {
-                    const val = r.id || `${r.owner}/${r.name}`;
-                    const label = r.name ? `${r.owner}/${r.name}` : `@${r.owner}`;
-                    return {
-                      value: val,
-                      label: `${label}${r.isDefault ? " (Official)" : ""}`,
-                    };
-                  }),
+                  { value: "Anime", label: "Anime" },
+                  { value: "Manga", label: "Manga" },
+                  { value: "Movies", label: "Movies & Series" },
                 ]}
-                minWidth={190}
+                className="header-type-dropdown"
+                minWidth={160}
               />
-            )}
+
+              <Button
+                type="button"
+                variant="accent"
+                size="sm"
+                onClick={handleAddRepository}
+                title="Add a custom extension repository"
+              >
+                <Plus size={15} />
+                <span>Add Repo</span>
+              </Button>
+
+              <Button
+                type="button"
+                variant="glass"
+                size="sm"
+                onClick={() => setShowRepoModal(true)}
+                title="Manage extension repositories"
+              >
+                <FolderGit2 size={15} />
+                <span>Repos ({repos.length})</span>
+              </Button>
+
+              {repos.length > 1 && (
+                <Dropdown
+                  value={selectedRepoFilter}
+                  onChange={(val) => setSelectedRepoFilter(val)}
+                  options={[
+                    {
+                      value: "all",
+                      label: `All Repositories (${repos.length})`,
+                    },
+                    ...repos.map((r) => {
+                      const val = r.id || `${r.owner}/${r.name}`;
+                      const label = r.name
+                        ? `${r.owner}/${r.name}`
+                        : `@${r.owner}`;
+                      return {
+                        value: val,
+                        label: `${label}${r.isDefault ? " (Official)" : ""}`,
+                      };
+                    }),
+                  ]}
+                  minWidth={190}
+                />
+              )}
+            </div>
           </div>
-        </div>
         </header>
       </div>
 
@@ -703,7 +763,7 @@ export default function Marketplace({ initialType }) {
                       </div>
                       <span className="market-version">
                         v{provider.version}
-                        {installed && installedVer && (
+                        {installed && !provider.isLocalOnly && installedVer && (
                           <span
                             style={{
                               marginLeft: 6,
@@ -742,7 +802,12 @@ export default function Marketplace({ initialType }) {
 
                   <div className="market-card-actions">
                     {isProcessing ? (
-                      <Button disabled variant="glass" size="sm" className="w-full">
+                      <Button
+                        disabled
+                        variant="glass"
+                        size="sm"
+                        className="w-full"
+                      >
                         <Loader2 size={15} className="spin" />
                         <span>Processing...</span>
                       </Button>
@@ -787,6 +852,7 @@ export default function Marketplace({ initialType }) {
 
                         <div className="market-card-actions-row">
                           {!provider.disabled &&
+                            !provider.isLocalOnly &&
                             (isAppOutdated ? (
                               <Button
                                 type="button"

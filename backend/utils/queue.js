@@ -979,7 +979,11 @@ function extractSourceQualityHeight(s) {
 }
 
 function parseMasterPlaylistHeights(body) {
-  if (!body || typeof body !== "string" || !body.includes("#EXT-X-STREAM-INF:")) {
+  if (
+    !body ||
+    typeof body !== "string" ||
+    !body.includes("#EXT-X-STREAM-INF:")
+  ) {
     return [];
   }
   const heights = new Set();
@@ -1415,21 +1419,26 @@ async function downloadEpisodeByQuality(
         : config?.quality || "1080p";
 
     const currentSettings = (await settingfetch()) || {};
-    const preferredLangs = config?.preferredSubtitleLanguages ||
-      currentSettings?.preferredSubtitleLanguages || ["English"];
+    const hasExplicitSubtitles = Array.isArray(config?.selectedSubtitles);
+    const preferredLangs = hasExplicitSubtitles
+      ? config.selectedSubtitles
+      : config?.preferredSubtitleLanguages ||
+        currentSettings?.preferredSubtitleLanguages || ["English"];
 
-    let filteredSubtitles = (subdub === "hsub" ? [] : subtitles || []).filter(
-      (sub) => {
-        if (!sub || typeof sub !== "object") return false;
-        const subLang = sub.lang || sub.label || sub.language;
-        return (
-          subLang !== "Thumbnails" &&
-          isLanguagePreferred(subLang, preferredLangs)
-        );
-      },
-    );
+    let filteredSubtitles = (
+      subdub === "hsub" || (hasExplicitSubtitles && preferredLangs.length === 0)
+        ? []
+        : subtitles || []
+    ).filter((sub) => {
+      if (!sub || typeof sub !== "object") return false;
+      const subLang = sub.lang || sub.label || sub.language;
+      return (
+        subLang !== "Thumbnails" && isLanguagePreferred(subLang, preferredLangs)
+      );
+    });
     if (
       subdub !== "hsub" &&
+      !hasExplicitSubtitles &&
       preferredLangs.length > 0 &&
       filteredSubtitles.length === 0 &&
       Array.isArray(subtitles) &&
@@ -1480,8 +1489,7 @@ async function downloadEpisodeByQuality(
           currentSettings.mediaServerNaming === true
             ? "plex_jellyfin"
             : movieScheme,
-        quality:
-          currentSettings.mediaServerNaming === true ? dlQuality : null,
+        quality: currentSettings.mediaServerNaming === true ? dlQuality : null,
         year: movieYear,
         isSingleMovie,
         ext: "",
@@ -1523,7 +1531,8 @@ async function downloadEpisodeByQuality(
         ? "0"
         : currentSettings.minDownloadSpeed || "300 KB/s",
       isSingleMovie,
-      subdub,
+      config?.audioLanguages || subdub,
+      config?.selectedSubtitles ?? null,
     );
     hostSkipByEpid.delete(epid);
 
@@ -1607,6 +1616,7 @@ async function downloadVideo(
   minDownloadSpeed = null,
   isSingleMovie = false,
   subdub = null,
+  selectedSubtitles = null,
 ) {
   try {
     const qualStr = quality ? ` ( ${quality} )` : "";
@@ -1639,6 +1649,7 @@ async function downloadVideo(
       fileBase: fileBase,
       minDownloadSpeed: minDownloadSpeed,
       subdub: subdub,
+      selectedSubtitles: selectedSubtitles,
     });
   } catch (err) {
     if (err.message === "Queue Paused" || err.message === "Episode Cancelled") {

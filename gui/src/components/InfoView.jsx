@@ -409,11 +409,10 @@ export default function InfoView({
       if (subdub && episodes?.[subdub]) {
         return checkList(episodes[subdub]);
       }
-      const list = [
-        ...(episodes?.sub || []),
-        ...(episodes?.dub || []),
-        ...(episodes?.hsub || []),
-      ];
+      const list =
+        episodes && typeof episodes === "object"
+          ? Object.values(episodes).flat()
+          : [];
       return checkList(list);
     } else {
       const list = details?.DownloadedChapters || [];
@@ -2797,6 +2796,7 @@ export default function InfoView({
 
       let chosenLang = "sub";
       let chosenQuality = "1080p";
+      let chosenSubtitles = null;
 
       if (isAnime) {
         const targetEpisodes = singleItem
@@ -2836,27 +2836,46 @@ export default function InfoView({
         if (availableLangs.length === 0) availableLangs.push("sub");
 
         let defaultQuality = "1080p";
+        let miruroDownloadPref = null;
         try {
           if (window.sharedStateAPI?.getSettings) {
-            const sRes = await window.sharedStateAPI.getSettings(["quality"]);
+            const sRes = await window.sharedStateAPI.getSettings([
+              "quality",
+              "miruro_download_pref",
+            ]);
             if (sRes?.settings?.quality) defaultQuality = sRes.settings.quality;
+            if (sRes?.settings?.miruro_download_pref) {
+              miruroDownloadPref = sRes.settings.miruro_download_pref;
+            }
           }
         } catch (_) {}
 
-        // Probe first episode for available qualities
+        // Probe first selected episode (e.g. ep 5 if 5-10 are selected) for audio tracks & qualities
         const probeEp = singleItem || targetEpisodes[0];
         let availableQualities = [];
+        let probedAudioTracks = [];
+        let probedSubtitleTracks = [];
+
         if (probeEp?.id) {
+          Swal.fire({
+            title: "Fetching audio information...",
+            text: `Checking episode ${probeEp.number || ""} streams`,
+            allowOutsideClick: false,
+            showConfirmButton: false,
+            background: "var(--bg-secondary)",
+            color: "var(--text-main)",
+            didOpen: () => {
+              Swal.showLoading();
+            },
+          });
+
           try {
             const probeController = new AbortController();
-            const probeTimer = setTimeout(() => probeController.abort(), 4000);
-            const probeData = await apiPost(
-              "/api/watch",
+            const probeTimer = setTimeout(() => probeController.abort(), 8000);
+            const probeAudioData = await apiPost(
+              "/api/download/probe-audio",
               {
                 ep: probeEp.id,
-                epNum: probeEp.number,
-                animeId: id,
-                Downloaded: false,
                 provider: details?.provider,
                 type: type || "Anime",
               },
@@ -2864,40 +2883,79 @@ export default function InfoView({
             );
             clearTimeout(probeTimer);
 
-            const rawSources = [
-              ...(Array.isArray(probeData?.sources) ? probeData.sources : []),
-              ...(Array.isArray(probeData?.sub?.sources)
-                ? probeData.sub.sources
-                : []),
-              ...(Array.isArray(probeData?.dub?.sources)
-                ? probeData.dub.sources
-                : []),
-              ...(Array.isArray(probeData?.hsub?.sources)
-                ? probeData.hsub.sources
-                : []),
-            ];
-
-            const foundQuals = new Set();
-            rawSources.forEach((s) => {
-              const qStr = String(s?.quality || s?.name || "").toLowerCase();
-              const match = qStr.match(/(\d+)p/);
-              if (match) foundQuals.add(`${match[1]}p`);
-              else if (qStr.includes("1080")) foundQuals.add("1080p");
-              else if (qStr.includes("720")) foundQuals.add("720p");
-              else if (qStr.includes("480")) foundQuals.add("480p");
-              else if (qStr.includes("360")) foundQuals.add("360p");
-            });
-
-            if (foundQuals.size > 0) {
-              const standardOrder = ["1080p", "720p", "480p", "360p"];
-              availableQualities = standardOrder.filter((q) =>
-                foundQuals.has(q),
-              );
-              foundQuals.forEach((q) => {
-                if (!availableQualities.includes(q)) availableQualities.push(q);
-              });
+            if (Array.isArray(probeAudioData?.audioTracks)) {
+              probedAudioTracks = probeAudioData.audioTracks;
+            }
+            if (Array.isArray(probeAudioData?.subtitleTracks)) {
+              probedSubtitleTracks = probeAudioData.subtitleTracks;
+            }
+            if (
+              Array.isArray(probeAudioData?.qualities) &&
+              probeAudioData.qualities.length > 0
+            ) {
+              availableQualities = probeAudioData.qualities;
             }
           } catch (_) {}
+
+          if (availableQualities.length === 0) {
+            try {
+              const probeController = new AbortController();
+              const probeTimer = setTimeout(
+                () => probeController.abort(),
+                4000,
+              );
+              const probeData = await apiPost(
+                "/api/watch",
+                {
+                  ep: probeEp.id,
+                  epNum: probeEp.number,
+                  animeId: id,
+                  Downloaded: false,
+                  provider: details?.provider,
+                  type: type || "Anime",
+                },
+                { signal: probeController.signal },
+              );
+              clearTimeout(probeTimer);
+
+              const rawSources = [
+                ...(Array.isArray(probeData?.sources) ? probeData.sources : []),
+                ...(Array.isArray(probeData?.sub?.sources)
+                  ? probeData.sub.sources
+                  : []),
+                ...(Array.isArray(probeData?.dub?.sources)
+                  ? probeData.dub.sources
+                  : []),
+                ...(Array.isArray(probeData?.hsub?.sources)
+                  ? probeData.hsub.sources
+                  : []),
+              ];
+
+              const foundQuals = new Set();
+              rawSources.forEach((s) => {
+                const qStr = String(s?.quality || s?.name || "").toLowerCase();
+                const match = qStr.match(/(\d+)p/);
+                if (match) foundQuals.add(`${match[1]}p`);
+                else if (qStr.includes("1080")) foundQuals.add("1080p");
+                else if (qStr.includes("720")) foundQuals.add("720p");
+                else if (qStr.includes("480")) foundQuals.add("480p");
+                else if (qStr.includes("360")) foundQuals.add("360p");
+              });
+
+              if (foundQuals.size > 0) {
+                const standardOrder = ["1080p", "720p", "480p", "360p"];
+                availableQualities = standardOrder.filter((q) =>
+                  foundQuals.has(q),
+                );
+                foundQuals.forEach((q) => {
+                  if (!availableQualities.includes(q))
+                    availableQualities.push(q);
+                });
+              }
+            } catch (_) {}
+          }
+
+          Swal.close();
         }
 
         if (availableQualities.length === 0) {
@@ -2909,6 +2967,86 @@ export default function InfoView({
         )
           ? defaultQuality
           : availableQualities[0] || "1080p";
+
+        const useAudioTrackPills = probedAudioTracks.length > 0;
+        let langOptions = [];
+        let selectedLangDefaults = ["sub"];
+
+        if (useAudioTrackPills) {
+          langOptions = probedAudioTracks.map((t) => ({
+            value: t.label,
+            label: t.label,
+            lang: (t.lang || "").toLowerCase(),
+          }));
+          const savedAudios = Array.isArray(miruroDownloadPref?.audio)
+            ? miruroDownloadPref.audio.map((a) =>
+                String(a).trim().toLowerCase(),
+              )
+            : [];
+          const matchedSaved =
+            savedAudios.length > 0
+              ? langOptions
+                  .filter((o) =>
+                    savedAudios.some(
+                      (s) =>
+                        o.label.toLowerCase() === s ||
+                        o.label.toLowerCase().includes(s) ||
+                        o.lang === s,
+                    ),
+                  )
+                  .map((o) => o.value)
+              : [];
+          if (matchedSaved.length > 0) {
+            selectedLangDefaults = matchedSaved;
+          } else {
+            const jpMatch = langOptions.find(
+              (o) =>
+                o.label.toLowerCase().includes("japanese") ||
+                ["ja", "jp", "jpn"].includes(o.lang),
+            );
+            selectedLangDefaults = [jpMatch?.value || langOptions[0].value];
+          }
+        } else {
+          const cleanLangs = availableLangs.filter((l) => l !== "play");
+          if (cleanLangs.length === 0) cleanLangs.push("sub");
+          langOptions = cleanLangs.map((l) => ({
+            value: l,
+            label: l.toUpperCase(),
+          }));
+          selectedLangDefaults = [langOptions[0].value];
+        }
+
+        const savedSubs = Array.isArray(miruroDownloadPref?.subtitles)
+          ? miruroDownloadPref.subtitles.map((s) =>
+              String(s).trim().toLowerCase(),
+            )
+          : null;
+        const matchedSavedSubs =
+          savedSubs !== null
+            ? probedSubtitleTracks
+                .filter((sub) =>
+                  savedSubs.some(
+                    (s) =>
+                      sub.label.toLowerCase() === s ||
+                      (sub.lang || "").toLowerCase() === s,
+                  ),
+                )
+                .map((sub) => sub.label)
+            : [];
+        const firstEnglishSub =
+          probedSubtitleTracks.find(
+            (sub) => sub.label.toLowerCase() === "english",
+          ) ||
+          probedSubtitleTracks.find((sub) =>
+            ["en", "eng"].includes((sub.lang || "").toLowerCase()),
+          );
+        const selectedSubDefaults =
+          savedSubs !== null &&
+          (matchedSavedSubs.length > 0 || savedSubs.length === 0)
+            ? matchedSavedSubs
+            : firstEnglishSub
+              ? [firstEnglishSub.label]
+              : [];
 
         const result = await Swal.fire({
           title: "Download Options",
@@ -2974,18 +3112,37 @@ export default function InfoView({
               }
             </div>
             ${
-              availableLangs.length > 1
+              langOptions.length > 1 || useAudioTrackPills
                 ? `
-              <div class="swal-dl-section-label">Language Version</div>
+              <div class="swal-dl-section-label">${useAudioTrackPills ? "Audio Tracks (Multi-Select)" : "Language Version"}</div>
               <div class="swal-pill-group" id="swal-lang-pills">
-                ${availableLangs
+                ${langOptions
                   .map(
-                    (lang, idx) => `
-                  <button type="button" class="swal-pill-btn swal-lang-btn ${idx === 0 ? "active" : ""}" data-value="${lang}">
-                    ${lang.toUpperCase()}
+                    (opt) => `
+                  <button type="button" class="swal-pill-btn swal-lang-btn ${selectedLangDefaults.includes(opt.value) ? "active" : ""}" data-value="${opt.value}">
+                    ${opt.label}
                   </button>
                 `,
                   )
+                  .join("")}
+              </div>
+            `
+                : ""
+            }
+            ${
+              probedSubtitleTracks.length > 0
+                ? `
+              <div class="swal-dl-section-label">Subtitles (Multi-Select)</div>
+              <div class="swal-pill-group" id="swal-sub-pills">
+                ${probedSubtitleTracks
+                  .map((sub) => {
+                    const isSelected = selectedSubDefaults.includes(sub.label);
+                    return `
+                  <button type="button" class="swal-pill-btn swal-sub-btn ${isSelected ? "active" : ""}" data-value="${sub.label}">
+                    ${sub.label}
+                  </button>
+                `;
+                  })
                   .join("")}
               </div>
             `
@@ -3016,8 +3173,24 @@ export default function InfoView({
             const langBtns = popup.querySelectorAll(".swal-lang-btn");
             langBtns.forEach((btn) => {
               btn.addEventListener("click", () => {
-                langBtns.forEach((b) => b.classList.remove("active"));
-                btn.classList.add("active");
+                if (useAudioTrackPills) {
+                  const activeCount = popup.querySelectorAll(
+                    ".swal-lang-btn.active",
+                  ).length;
+                  if (btn.classList.contains("active") && activeCount <= 1) {
+                    return;
+                  }
+                  btn.classList.toggle("active");
+                } else {
+                  langBtns.forEach((b) => b.classList.remove("active"));
+                  btn.classList.add("active");
+                }
+              });
+            });
+            const subBtns = popup.querySelectorAll(".swal-sub-btn");
+            subBtns.forEach((btn) => {
+              btn.addEventListener("click", () => {
+                btn.classList.toggle("active");
               });
             });
             const qualBtns = popup.querySelectorAll(".swal-quality-btn");
@@ -3030,17 +3203,33 @@ export default function InfoView({
           },
           preConfirm: () => {
             const popup = Swal.getHtmlContainer();
-            const activeLangBtn = popup.querySelector(".swal-lang-btn.active");
+            const activeLangBtns = Array.from(
+              popup.querySelectorAll(".swal-lang-btn.active"),
+            );
             const activeQualBtn = popup.querySelector(
               ".swal-quality-btn.active",
             );
-            const selLang = activeLangBtn
-              ? activeLangBtn.getAttribute("data-value")
-              : availableLangs[0] || "sub";
+            const selLang = useAudioTrackPills
+              ? activeLangBtns.length > 0
+                ? activeLangBtns.map((b) => b.getAttribute("data-value"))
+                : selectedLangDefaults
+              : activeLangBtns[0]
+                ? activeLangBtns[0].getAttribute("data-value")
+                : selectedLangDefaults[0] || "sub";
             const selQual = activeQualBtn
               ? activeQualBtn.getAttribute("data-value")
               : selectedQualityDefault;
-            return { subdub: selLang, quality: selQual };
+            const selSubs =
+              probedSubtitleTracks.length > 0
+                ? Array.from(
+                    popup.querySelectorAll(".swal-sub-btn.active"),
+                  ).map((b) => b.getAttribute("data-value"))
+                : null;
+            return {
+              subdub: selLang,
+              quality: selQual,
+              selectedSubtitles: selSubs,
+            };
           },
         });
 
@@ -3049,6 +3238,34 @@ export default function InfoView({
         }
         chosenLang = result.value.subdub;
         chosenQuality = result.value.quality;
+        chosenSubtitles = result.value.selectedSubtitles ?? null;
+
+        if (useAudioTrackPills || probedSubtitleTracks.length > 0) {
+          const nextPref = {
+            audio: useAudioTrackPills
+              ? Array.isArray(chosenLang)
+                ? chosenLang
+                : [chosenLang]
+              : miruroDownloadPref?.audio || ["Japanese"],
+            subtitles: Array.isArray(chosenSubtitles)
+              ? chosenSubtitles
+              : miruroDownloadPref?.subtitles || ["English"],
+          };
+          try {
+            if (window.sharedStateAPI?.updateSetting) {
+              await window.sharedStateAPI.updateSetting(
+                "miruro_download_pref",
+                nextPref,
+              );
+            } else {
+              await fetch("/api/settings/update", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ miruro_download_pref: nextPref }),
+              });
+            }
+          } catch (_) {}
+        }
       }
 
       let bodyData = {};
@@ -3060,7 +3277,13 @@ export default function InfoView({
           number: singleItem.number,
           provider: details?.provider,
           malid: details?.malid || details?.MalID,
-          ...(isAnime ? { subdub: chosenLang, quality: chosenQuality } : {}),
+          ...(isAnime
+            ? {
+                subdub: chosenLang,
+                quality: chosenQuality,
+                selectedSubtitles: chosenSubtitles,
+              }
+            : {}),
           season:
             singleItem.season !== undefined && singleItem.season !== null
               ? singleItem.season
@@ -3115,7 +3338,13 @@ export default function InfoView({
           Title: details?.title,
           provider: details?.provider,
           malid: details?.malid || details?.MalID,
-          ...(isAnime ? { SubDub: chosenLang, quality: chosenQuality } : {}),
+          ...(isAnime
+            ? {
+                SubDub: chosenLang,
+                quality: chosenQuality,
+                selectedSubtitles: chosenSubtitles,
+              }
+            : {}),
         };
       }
 
@@ -4061,6 +4290,7 @@ export default function InfoView({
   const isItemUnavailable = (item) => {
     if (type !== "Anime") return false;
     const langs = getItemLangs(item, details, dubSelect);
+    if (langs.includes("play")) return false;
     if (dubSelect === "sub") return !langs.includes("sub");
     if (dubSelect === "dub") return !langs.includes("dub");
     if (dubSelect === "hsub") return !langs.includes("hsub");
@@ -6590,6 +6820,7 @@ export default function InfoView({
                                     else if (langKey === "hsub") label = "HSUB";
                                     else if (langKey === "sub") label = "SUB";
                                     else if (langKey === "dub") label = "DUB";
+                                    else if (langKey === "play") label = "PLAY";
 
                                     return (
                                       <button

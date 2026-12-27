@@ -61,6 +61,7 @@ async function downloadMediaMulti({
   fetchAllItemsFn,
   unitName = type === "Anime" || type === "Movies" ? "Episodes" : "Chapters",
   quality = null,
+  selectedSubtitles = null,
 }) {
   // "all" = every item the provider lists (catalog "Download All")
   if (items === "all" && typeof fetchAllItemsFn === "function") {
@@ -153,6 +154,7 @@ async function downloadMediaMulti({
             subDub,
             item.season,
             quality,
+            selectedSubtitles,
           )
         : await singleDownloadFn(
             provider,
@@ -167,6 +169,7 @@ async function downloadMediaMulti({
             malid,
             subDub,
             quality,
+            selectedSubtitles,
           );
 
     if (data?.error) {
@@ -265,6 +268,7 @@ async function downloadAnimeMulti(
   SubDub,
   malid = null,
   quality = null,
+  selectedSubtitles = null,
 ) {
   return downloadMediaMulti({
     type: "Anime",
@@ -275,6 +279,7 @@ async function downloadAnimeMulti(
     subDub: SubDub,
     malid,
     quality,
+    selectedSubtitles,
     singleDownloadFn: downloadAnimeSingle,
     fetchAllItemsFn: fetchAllEpisodes,
   });
@@ -294,6 +299,7 @@ async function downloadAnimeSingle(
   malid = null,
   subdub = null,
   quality = null,
+  selectedSubtitles = null,
 ) {
   if (!episodeid) {
     return {
@@ -307,7 +313,10 @@ async function downloadAnimeSingle(
     const Animeprovider =
       preFetchedProvider || (await providerFetch("Anime", provider));
 
-    let resolvedSubDub = subdub || "sub";
+    const audioLanguages = Array.isArray(subdub) ? subdub : null;
+    let resolvedSubDub = audioLanguages
+      ? audioLanguages[0] || "sub"
+      : subdub || "sub";
 
     if (saveinfo) {
       const existing = await queryOne("SELECT id FROM Anime WHERE id = ?", [
@@ -401,6 +410,10 @@ async function downloadAnimeSingle(
         CustomDownloadLocation: config?.CustomDownloadLocationAnime,
         jellyfinCompatibility: config?.jellyfinCompatibility,
         animeNamingScheme: config?.animeNamingScheme || "default",
+        audioLanguages,
+        selectedSubtitles: Array.isArray(selectedSubtitles)
+          ? selectedSubtitles
+          : null,
       },
       epid: episodeid,
       totalSegments: 0,
@@ -436,6 +449,7 @@ async function downloadMovieMulti(
   SubDub,
   malid = null,
   quality = null,
+  selectedSubtitles = null,
 ) {
   return downloadMediaMulti({
     type: "Movies",
@@ -446,6 +460,7 @@ async function downloadMovieMulti(
     subDub: SubDub,
     malid,
     quality,
+    selectedSubtitles,
     singleDownloadFn: downloadMovieSingle,
     fetchAllItemsFn: async (prov, mId) => {
       const data = await movieInfo(prov, null, mId);
@@ -470,6 +485,7 @@ async function downloadMovieSingle(
   subdub = null,
   season = null,
   quality = null,
+  selectedSubtitles = null,
 ) {
   if (!episodeid) {
     return {
@@ -483,7 +499,10 @@ async function downloadMovieSingle(
     const Moviesprovider =
       preFetchedProvider || (await providerFetch("Movies", provider));
 
-    let resolvedSubDub = subdub || "sub";
+    const audioLanguages = Array.isArray(subdub) ? subdub : null;
+    let resolvedSubDub = audioLanguages
+      ? audioLanguages[0] || "sub"
+      : subdub || "sub";
     let resolvedSeason = season;
     if (resolvedSeason === null || resolvedSeason === undefined) {
       const sMatch = String(episodeid).match(/tv:[^:]+:(\d+):\d+/);
@@ -632,6 +651,10 @@ async function downloadMovieSingle(
         animeNamingScheme: config?.animeNamingScheme || "default",
         moviesNamingScheme: config?.moviesNamingScheme || "default",
         isSingleMovie: isSingleMovie,
+        audioLanguages: Array.isArray(subdub) ? subdub : null,
+        selectedSubtitles: Array.isArray(selectedSubtitles)
+          ? selectedSubtitles
+          : null,
       },
       epid: episodeid,
       totalSegments: 0,

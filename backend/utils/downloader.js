@@ -23,7 +23,7 @@ const crypto = require("crypto");
 const { getHeaders } = require("./proxyHeaders");
 const { isLanguagePreferred, settingfetch } = require("./settings");
 const { selectBestQualityVariant } = require("./constants");
-const { pickAudioLine } = require("./hlsAudio");
+const { pickAudioLine, pickAudioLines } = require("./hlsAudio");
 const {
   extractDomain,
   getDomainConcurrency,
@@ -179,9 +179,13 @@ class downloader {
     fileBase = null,
     minDownloadSpeed = null,
     subdub = null,
+    selectedSubtitles = null,
   }) {
     this.directory = directory;
     this.subdub = subdub;
+    this.selectedSubtitles = Array.isArray(selectedSubtitles)
+      ? selectedSubtitles
+      : null;
     this.fileBase = fileBase;
     this.quality = quality;
     this.minDownloadSpeed = minDownloadSpeed;
@@ -465,6 +469,8 @@ class downloader {
     this.AudioSegments = null;
     this.AudioSegmentsFile = null;
     this.audioStreamUrl = null;
+    this.audioTrackTargets = [];
+    this.downloadedAudioInputs = [];
     this.estimatedDurationSec = null;
 
     if (!this.streamUrl || this.streamUrl.length <= 0) {
@@ -545,24 +551,38 @@ class downloader {
           if (audioLines.length > 0) {
             const currentSettings = (await settingfetch()) || {};
             const preferredDub = currentSettings?.PreferredDub || "English";
-            const chosenLine = pickAudioLine(
-              audioLines,
-              this.subdub,
-              preferredDub,
-            );
-            if (chosenLine && audioLines.length > 1) {
-              logger.info(
-                `[Download] Audio track for ${this.subdub || "default"}: ${(chosenLine.match(/NAME="([^"]+)"/i) || [])[1] || "unnamed"}`,
-              );
+            const chosenLines = Array.isArray(this.subdub)
+              ? pickAudioLines(audioLines, this.subdub, preferredDub)
+              : [pickAudioLine(audioLines, this.subdub, preferredDub)].filter(
+                  Boolean,
+                );
+            if (chosenLines.length > 0 && audioLines.length > 1) {
+              const names = chosenLines
+                .map((l) => (l.match(/NAME="([^"]+)"/i) || [])[1] || "unnamed")
+                .join(", ");
+              logger.info(`[Download] Audio track(s): ${names}`);
             }
 
-            if (chosenLine) {
+            for (const line of chosenLines) {
               const uMatch =
-                chosenLine.match(/URI="([^"]+)"/i) ||
-                chosenLine.match(/URI=([^,\s]+)/i);
+                line.match(/URI="([^"]+)"/i) || line.match(/URI=([^,\s]+)/i);
               if (uMatch) {
-                this.audioStreamUrl = resolveUrl(uMatch[1], this.streamUrl);
+                const rawName = (line.match(/NAME="([^"]+)"/i) || [])[1] || "";
+                const rawLang =
+                  (line.match(/LANGUAGE="([^"]+)"/i) || [])[1] || "";
+                const cleanTitle = rawName
+                  .replace(/\s*\([^)]*@[^)]*\)/g, "")
+                  .replace(/\s*\[[^\]]*\]/g, "")
+                  .trim();
+                this.audioTrackTargets.push({
+                  url: resolveUrl(uMatch[1], this.streamUrl),
+                  lang: rawLang || "und",
+                  title: cleanTitle || rawLang || "",
+                });
               }
+            }
+            if (this.audioTrackTargets.length > 0) {
+              this.audioStreamUrl = this.audioTrackTargets[0].url;
             }
           }
         } catch (_) {}
@@ -574,20 +594,25 @@ class downloader {
             );
             const currentSettings = (await settingfetch()) || {};
             const preferredLangs =
-              currentSettings?.preferredSubtitleLanguages || ["English"];
+              this.selectedSubtitles !== null
+                ? this.selectedSubtitles
+                : currentSettings?.preferredSubtitleLanguages || ["English"];
 
-            for (const mLine of mediaLines) {
-              const uriMatch =
-                mLine.match(/URI="([^"]+)"/i) || mLine.match(/URI=([^,\s]+)/i);
-              if (uriMatch) {
-                const subUri = resolveUrl(uriMatch[1], this.streamUrl);
-                const nameMatch =
-                  mLine.match(/NAME="([^"]+)"/i) ||
-                  mLine.match(/LANGUAGE="([^"]+)"/i);
-                const subLang = nameMatch ? nameMatch[1] : "English";
-                if (isLanguagePreferred(subLang, preferredLangs)) {
-                  if (!this.subtitles) this.subtitles = [];
-                  this.subtitles.push({ url: subUri, lang: subLang });
+            if (preferredLangs.length > 0) {
+              for (const mLine of mediaLines) {
+                const uriMatch =
+                  mLine.match(/URI="([^"]+)"/i) ||
+                  mLine.match(/URI=([^,\s]+)/i);
+                if (uriMatch) {
+                  const subUri = resolveUrl(uriMatch[1], this.streamUrl);
+                  const nameMatch =
+                    mLine.match(/NAME="([^"]+)"/i) ||
+                    mLine.match(/LANGUAGE="([^"]+)"/i);
+                  const subLang = nameMatch ? nameMatch[1] : "English";
+                  if (isLanguagePreferred(subLang, preferredLangs)) {
+                    if (!this.subtitles) this.subtitles = [];
+                    this.subtitles.push({ url: subUri, lang: subLang });
+                  }
                 }
               }
             }
@@ -657,32 +682,41 @@ class downloader {
             throw new Error("No Stream Found for selected quality!");
         }
 
-        if (this.audioStreamUrl) {
-          try {
-            const audioPlaylistText = await this.fetchWithClearanceRetry(
-              this.audioStreamUrl,
-              () => this.fetchMediaText(this.audioStreamUrl, 30000),
-            );
-            if (audioPlaylistText && audioPlaylistText.includes("#EXTINF")) {
-              this.AudioSegments = this.parsePlaylistSegments(
-                audioPlaylistText,
-                this.audioStreamUrl,
+        if (this.audioTrackTargets.length > 0) {
+          const base = this.fileBase || `${this.Epnum}Ep`;
+          for (let idx = 0; idx < this.audioTrackTargets.length; idx++) {
+            const target = this.audioTrackTargets[idx];
+            try {
+              const audioPlaylistText = await this.fetchWithClearanceRetry(
+                target.url,
+                () => this.fetchMediaText(target.url, 30000),
               );
-              if (this.AudioSegments && this.AudioSegments.length > 0) {
-                const base = this.fileBase || `${this.Epnum}Ep`;
-                this.AudioSegmentsFile = path.join(
-                  this.directory,
-                  `${base}_audio.ts`,
+              if (audioPlaylistText && audioPlaylistText.includes("#EXTINF")) {
+                const segs = this.parsePlaylistSegments(
+                  audioPlaylistText,
+                  target.url,
                 );
-                logger.info(
-                  `[Download] Found separate audio stream with ${this.AudioSegments.length} segments: ${this.audioStreamUrl}`,
-                );
+                if (segs && segs.length > 0) {
+                  const file = path.join(
+                    this.directory,
+                    `${base}_audio_${idx}.ts`,
+                  );
+                  target.segments = segs;
+                  target.file = file;
+                  if (idx === 0) {
+                    this.AudioSegments = segs;
+                    this.AudioSegmentsFile = file;
+                  }
+                  logger.info(
+                    `[Download] Found separate audio stream (${target.title || target.lang}) with ${segs.length} segments`,
+                  );
+                }
               }
+            } catch (aErr) {
+              logger.warn(
+                `[Download] Failed to fetch separate audio playlist: ${aErr.message}`,
+              );
             }
-          } catch (aErr) {
-            logger.warn(
-              `[Download] Failed to fetch separate audio playlist: ${aErr.message}`,
-            );
           }
         }
       }
@@ -692,9 +726,11 @@ class downloader {
       this.Segments = this.parsePlaylistSegments(Playlist, this.streamUrl);
       if (this.Segments.length <= 0) throw new Error("No Segments Found!");
 
-      this.totalSegments =
-        this.Segments.length +
-        (this.AudioSegments ? this.AudioSegments.length : 0);
+      const totalAudioSegs = this.audioTrackTargets.reduce(
+        (sum, t) => sum + (t.segments ? t.segments.length : 0),
+        0,
+      );
+      this.totalSegments = this.Segments.length + totalAudioSegs;
       this.currentSegments = 0;
 
       if (this.subtitles && this.subtitles.length > 0) {
@@ -1802,22 +1838,27 @@ class downloader {
       );
 
       // 2. Download Audio Track if present
-      if (
-        this.AudioSegments &&
-        this.AudioSegments.length > 0 &&
-        this.AudioSegmentsFile
-      ) {
-        this.logProgress("Downloading audio track...");
-        const tempAudioDir = path.join(
-          this.directory,
-          `.temp_${path.basename(this.AudioSegmentsFile)}`,
-        );
-        await this.downloadHlsTrack(
-          this.AudioSegments,
-          tempAudioDir,
-          this.AudioSegmentsFile,
-          this.audioStreamUrl || this.streamUrl,
-        );
+      for (const target of this.audioTrackTargets) {
+        if (target.segments && target.segments.length > 0 && target.file) {
+          this.logProgress(
+            `Downloading audio track${target.title ? ` (${target.title})` : ""}...`,
+          );
+          const tempAudioDir = path.join(
+            this.directory,
+            `.temp_${path.basename(target.file)}`,
+          );
+          await this.downloadHlsTrack(
+            target.segments,
+            tempAudioDir,
+            target.file,
+            target.url || this.streamUrl,
+          );
+          this.downloadedAudioInputs.push({
+            path: target.file,
+            lang: target.lang,
+            title: target.title,
+          });
+        }
       }
     } catch (err) {
       if (
@@ -1863,14 +1904,22 @@ class downloader {
               return cleaned ? cleaned?.slice(0, 3) : "und";
             })();
 
-          let ext = "srt";
+          const VALID_SUB_EXTS = new Set([
+            "vtt",
+            "srt",
+            "ass",
+            "ssa",
+            "sub",
+            "ttml",
+          ]);
+          let ext = "vtt";
           try {
             const urlPath = new URL(targetUrl).pathname;
             const parsedExt = path
               .extname(path.basename(urlPath))
               .replace(".", "")
               .toLowerCase();
-            if (parsedExt) ext = parsedExt;
+            if (VALID_SUB_EXTS.has(parsedExt)) ext = parsedExt;
           } catch (e) {}
 
           let finalExt = ext === "m3u8" ? "vtt" : ext;
@@ -2225,6 +2274,7 @@ class downloader {
         const result = await remuxMedia({
           videoInput: this.SegmentsFile,
           audioInput: this.AudioSegmentsFile,
+          audioInputs: this.downloadedAudioInputs,
           subtitles: this.MergeSubtitles ? this.downloadedPaths : [],
           outputPath: this.mp4,
           container: this.downloadContainer || "mp4",
@@ -2437,6 +2487,13 @@ class downloader {
       await fs.promises.unlink(this.SegmentsFile).catch(() => {});
       if (this.AudioSegmentsFile) {
         await fs.promises.unlink(this.AudioSegmentsFile).catch(() => {});
+      }
+      if (Array.isArray(this.audioTrackTargets)) {
+        for (const target of this.audioTrackTargets) {
+          if (target?.file) {
+            await fs.promises.unlink(target.file).catch(() => {});
+          }
+        }
       }
     }
 
