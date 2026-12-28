@@ -9,6 +9,7 @@ const domainMaxCap = {};
 const coolDownCache = {};
 const lastTuningLogAt = {};
 const TUNING_LOG_INTERVAL_MS = 30000;
+const DEFAULT_MAX_CONCURRENCY = 16;
 
 function logTuning(domain, level, msg) {
   try {
@@ -152,8 +153,11 @@ async function getInitialDomainConcurrency(domain, defaultInitial = 4) {
 
   delete throughputCache[domain];
 
-  const targetCap = domainMaxCap[domain] || Infinity;
-  const warmup = Math.max(1, Math.min(defaultInitial, targetCap));
+  const targetCap = domainMaxCap[domain] || DEFAULT_MAX_CONCURRENCY;
+  const warmup = Math.max(
+    1,
+    Math.min(defaultInitial, targetCap, DEFAULT_MAX_CONCURRENCY),
+  );
   cache[domain] = warmup;
   return cache[domain];
 }
@@ -286,10 +290,16 @@ function recordDomainBatchSuccess(domain, batchThroughput = null) {
 
       if (speedDiffRatio > 0.05) {
         // Ramp up faster on clearly improving links (+2 on strong gains),
-        // still capped by domainMaxCap below.
-        newConcurrency = current + (speedDiffRatio > 0.25 ? 2 : 1);
+        // still capped by domainMaxCap / DEFAULT_MAX_CONCURRENCY.
+        newConcurrency = Math.min(
+          DEFAULT_MAX_CONCURRENCY,
+          current + (speedDiffRatio > 0.25 ? 2 : 1),
+        );
         if (domainMaxCap[domain] && newConcurrency > domainMaxCap[domain]) {
-          domainMaxCap[domain] = Math.min(16, domainMaxCap[domain] + 1);
+          domainMaxCap[domain] = Math.min(
+            DEFAULT_MAX_CONCURRENCY,
+            domainMaxCap[domain] + 1,
+          );
           newConcurrency = domainMaxCap[domain];
           logTuning(
             domain,
@@ -315,20 +325,23 @@ function recordDomainBatchSuccess(domain, batchThroughput = null) {
           `[DomainConcurrency] '${domain}' slow (${(speedDiffRatio * 100).toFixed(1)}%, ${mbps}), concurrency ${current} -> ${newConcurrency}`,
         );
       } else {
-        newConcurrency = current;
+        newConcurrency = Math.min(DEFAULT_MAX_CONCURRENCY, current);
         if (domainMaxCap[domain] && current >= domainMaxCap[domain]) {
-          domainMaxCap[domain] = Math.min(16, domainMaxCap[domain] + 1);
+          domainMaxCap[domain] = Math.min(
+            DEFAULT_MAX_CONCURRENCY,
+            domainMaxCap[domain] + 1,
+          );
         }
         logTuning(
           domain,
           "info",
-          `[DomainConcurrency] '${domain}' steady (${mbps}), concurrency ${current}`,
+          `[DomainConcurrency] '${domain}' steady (${mbps}), concurrency ${newConcurrency}`,
         );
       }
       throughputCache[domain] = 0.3 * batchThroughput + 0.7 * prevThroughput;
     } else {
       throughputCache[domain] = batchThroughput;
-      newConcurrency = Math.max(1, current);
+      newConcurrency = Math.max(1, Math.min(DEFAULT_MAX_CONCURRENCY, current));
       logTuning(
         domain,
         "info",
@@ -337,9 +350,10 @@ function recordDomainBatchSuccess(domain, batchThroughput = null) {
     }
   }
 
-  if (domainMaxCap[domain]) {
-    newConcurrency = Math.min(newConcurrency, domainMaxCap[domain]);
-  }
+  const ceiling = domainMaxCap[domain]
+    ? Math.min(domainMaxCap[domain], DEFAULT_MAX_CONCURRENCY)
+    : DEFAULT_MAX_CONCURRENCY;
+  newConcurrency = Math.min(newConcurrency, ceiling);
 
   cache[domain] = Math.max(1, newConcurrency);
 

@@ -41,4 +41,20 @@ test("backend routes load cleanly without syntax or module errors", (t) => {
       ),
   );
   assert.strictEqual(hasEnrichmentRoute, true);
+
+  let resolveProviderCount = 0;
+  for (const layer of router.stack) {
+    if (layer.name === "router" && Array.isArray(layer.handle?.stack)) {
+      for (const sub of layer.handle.stack) {
+        if (sub.route?.path === "/api/movies/resolve-provider") {
+          resolveProviderCount++;
+        }
+      }
+    }
+  }
+  assert.strictEqual(
+    resolveProviderCount,
+    1,
+    `Expected /api/movies/resolve-provider to be registered once, found ${resolveProviderCount}`,
+  );
 });

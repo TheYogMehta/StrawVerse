@@ -152,6 +152,63 @@ function formatSubtitleLabel(sub) {
   return sub?.lang || sub?.label || sub?.name || "";
 }
 
+function isValidSubtitlePayload(data, contentType = "") {
+  if (typeof data !== "string") return false;
+  const ct = String(contentType || "").toLowerCase();
+  if (ct.includes("text/html") || ct.includes("application/json")) {
+    return false;
+  }
+  const trimmed = data.replace(/^\uFEFF/, "").trim();
+  if (!trimmed) return false;
+  const head = trimmed.slice(0, 256).toLowerCase();
+  if (
+    head.startsWith("<!doctype html") ||
+    head.startsWith("<html") ||
+    head.startsWith("<head") ||
+    head.startsWith("<body") ||
+    head.startsWith("{")
+  ) {
+    return false;
+  }
+  return (
+    trimmed.startsWith("WEBVTT") ||
+    trimmed.includes("[Script Info]") ||
+    trimmed.includes("-->") ||
+    head.startsWith("<tt") ||
+    head.startsWith("<?xml")
+  );
+}
+
+function detectSubtitleExtension(data) {
+  const trimmed = String(data || "").replace(/^\uFEFF/, "").trim();
+  if (trimmed.includes("[Script Info]")) return ".ass";
+  if (trimmed.startsWith("WEBVTT")) return ".vtt";
+  if (trimmed.includes("-->")) return ".srt";
+  return ".vtt";
+}
+
+function isDefinitivelyUnplayableProbe(checkResult) {
+  if (!checkResult || checkResult.ok || checkResult.isProtected) {
+    return false;
+  }
+  if (checkResult.status === 404 || checkResult.status === 410) {
+    return true;
+  }
+  return /HTML page|JSON error/i.test(checkResult.message || "");
+}
+
+function shouldSuppressMpvClose({
+  activePlayRequestId,
+  spawnedRequestId,
+  sessionRequestId,
+} = {}) {
+  const boundRequestId =
+    sessionRequestId !== undefined && sessionRequestId !== null
+      ? sessionRequestId
+      : spawnedRequestId;
+  return activePlayRequestId !== boundRequestId;
+}
+
 async function prepareSubtitles(validSubs, activeReferer) {
   if (!validSubs || !Array.isArray(validSubs) || validSubs.length === 0) {
     return [];
@@ -194,12 +251,16 @@ async function prepareSubtitles(validSubs, activeReferer) {
           timeout: 4000,
           responseType: "text",
         });
-        if (
-          resp.status === 200 &&
-          typeof resp.data === "string" &&
-          resp.data.trim().length > 0
-        ) {
-          const safeName = `track_${idx}_${cleanLang.replace(/[^a-zA-Z0-9_-]/g, "_")}.vtt`;
+        if (resp.status === 200) {
+          const contentType = resp.headers?.["content-type"] || "";
+          if (!isValidSubtitlePayload(resp.data, contentType)) {
+            logger.warn(
+              `[MPV] Skipping invalid subtitle payload for ${cleanLang} (${rawUrl})`,
+            );
+            return null;
+          }
+          const ext = detectSubtitleExtension(resp.data);
+          const safeName = `track_${idx}_${cleanLang.replace(/[^a-zA-Z0-9_-]/g, "_")}${ext}`;
           const filePath = path.join(tempDir, safeName);
           fs.writeFileSync(filePath, resp.data, "utf8");
           return { lang: cleanLang, path: filePath };
@@ -220,20 +281,22 @@ async function prepareSubtitles(validSubs, activeReferer) {
     }),
   );
 
-  return results.map((r, i) => {
-    if (r.status === "fulfilled") return r.value;
-    const cleanLang = formatSubtitleLabel(validSubs[i], i);
-    const rawUrl = resolvePathOrUrl(validSubs[i].url);
-    const customHeaders = activeReferer
-      ? { Referer: activeReferer }
-      : undefined;
-    return {
-      lang: cleanLang,
-      path: rawUrl.startsWith("http")
-        ? toProxyUrl(rawUrl, customHeaders)
-        : rawUrl,
-    };
-  });
+  return results
+    .map((r, i) => {
+      if (r.status === "fulfilled") return r.value;
+      const cleanLang = formatSubtitleLabel(validSubs[i], i);
+      const rawUrl = resolvePathOrUrl(validSubs[i].url);
+      const customHeaders = activeReferer
+        ? { Referer: activeReferer }
+        : undefined;
+      return {
+        lang: cleanLang,
+        path: rawUrl.startsWith("http")
+          ? toProxyUrl(rawUrl, customHeaders)
+          : rawUrl,
+      };
+    })
+    .filter(Boolean);
 }
 
 const getMpvPath = () => {
@@ -703,8 +766,14 @@ async function playInMpv(window, options) {
   if (!app || process.platform === "android") {
     throw new Error("MPV player is only supported on Desktop");
   }
-  global.activePlayRequestId = (global.activePlayRequestId || 0) + 1;
+  const previousRequestId = global.activePlayRequestId || 0;
+  global.activePlayRequestId = previousRequestId + 1;
   const currentRequestId = global.activePlayRequestId;
+  const restoreRequestIdIfCurrent = () => {
+    if (global.activePlayRequestId === currentRequestId) {
+      global.activePlayRequestId = previousRequestId;
+    }
+  };
 
   let episode = options.episode || 1;
   if (typeof episode === "string") {
@@ -983,6 +1052,7 @@ async function playInMpv(window, options) {
       if (window && window.webContents) {
         window.webContents.send("mpv-error", { message: errMsg });
       }
+      restoreRequestIdIfCurrent();
       return { error: errMsg };
     }
   }
@@ -1077,6 +1147,7 @@ async function playInMpv(window, options) {
         `[MPV Error] Failed to fetch episode sources: ${e.message}`,
         e,
       );
+      restoreRequestIdIfCurrent();
       return { error: `Failed to fetch episode sources: ${e.message}` };
     }
   }
@@ -1107,6 +1178,7 @@ async function playInMpv(window, options) {
   if (activeSources.length === 0) {
     const msg = `No video sources found for ${title} Episode ${episode}.`;
     logger.error(`[MPV Error] ${msg}`);
+    restoreRequestIdIfCurrent();
     return { error: msg };
   }
 
@@ -1171,9 +1243,6 @@ async function playInMpv(window, options) {
           );
         }
       } else {
-        if (!fallbackUnverifiedSource) {
-          fallbackUnverifiedSource = src;
-        }
         // If there's only 1 source, skip reachability probe to eliminate latency
         if (activeSources.length === 1) {
           resolvedSuccess = true;
@@ -1181,6 +1250,7 @@ async function playInMpv(window, options) {
         }
         // For already-resolved URLs, verify reachability
         let isStreamAlive = true;
+        let isDefinitivelyDead = false;
         if (src.url.startsWith("http")) {
           const checkResult = await verifyStreamReachability(
             src.url,
@@ -1189,6 +1259,7 @@ async function playInMpv(window, options) {
           );
           if (!checkResult.ok && !checkResult.isProtected) {
             isStreamAlive = false;
+            isDefinitivelyDead = isDefinitivelyUnplayableProbe(checkResult);
             logger.warn(
               `[MPV Startup] Server #${i + 1} "${src.name || src.quality}" check failed (${checkResult.message}). Trying next server...`,
             );
@@ -1198,7 +1269,12 @@ async function playInMpv(window, options) {
             );
           }
         }
-        if (!isStreamAlive) continue;
+        if (!isStreamAlive) {
+          if (!isDefinitivelyDead && !fallbackUnverifiedSource) {
+            fallbackUnverifiedSource = src;
+          }
+          continue;
+        }
 
         resolvedSuccess = true;
         if (i > 0) {
@@ -1227,6 +1303,7 @@ async function playInMpv(window, options) {
       if (window && window.webContents) {
         window.webContents.send("mpv-error", { message: errMsg });
       }
+      restoreRequestIdIfCurrent();
       return { error: errMsg };
     }
     playTargetUrl = activeSources[0].url;
@@ -1236,6 +1313,7 @@ async function playInMpv(window, options) {
     if (window && window.webContents) {
       window.webContents.send("mpv-error", { message: errMsg });
     }
+    restoreRequestIdIfCurrent();
     return { error: errMsg };
   }
 
@@ -1612,6 +1690,7 @@ async function playInMpv(window, options) {
     );
 
     if (global.activeMpvSession) {
+      global.activeMpvSession.requestId = currentRequestId;
       global.activeMpvSession.mediaId = mediaId;
       global.activeMpvSession.type = mediaType;
       global.activeMpvSession.title = title;
@@ -1624,6 +1703,8 @@ async function playInMpv(window, options) {
       global.activeMpvSession.subdub = subdub;
       global.activeMpvSession.activeSources = activeSources;
       global.activeMpvSession.activeSubtitles = activeSubtitles;
+      global.activeMpvSession.activeReferer = activeReferer;
+      global.activeMpvSession.activeUserAgent = activeUserAgent;
       global.activeMpvSession.currentTime = startSeek;
       global.activeMpvSession.lastSavedTime = startSeek;
       global.activeMpvSession.duration = options.duration || 0;
@@ -1973,6 +2054,7 @@ async function playInMpv(window, options) {
   }
 
   global.activeMpvSession = {
+    requestId: currentRequestId,
     mediaId,
     type: mediaType,
     title,
@@ -1985,6 +2067,8 @@ async function playInMpv(window, options) {
     subdub,
     activeSources,
     activeSubtitles,
+    activeReferer,
+    activeUserAgent,
     currentTime: startSeek,
     lastSavedTime: startSeek,
     duration: options.duration || 0,
@@ -2378,7 +2462,7 @@ async function playInMpv(window, options) {
         sess?.subdub ||
         subdub ||
         "sub";
-      const curDuration = duration || sess?.duration || options.duration || 0;
+      const curDuration = sess?.duration || duration || options.duration || 0;
       const deltaSpent = flushWatchTime(!paused);
 
       updateHistory({
@@ -2653,17 +2737,22 @@ async function playInMpv(window, options) {
             if (pendingAction.startsWith("change-server:")) {
               actionName = "change-server";
               actionUrl = pendingAction.substring("change-server:".length);
+              const liveSources = sess?.activeSources || activeSources;
+              const liveMediaType = sess?.type || mediaType;
+              const liveProvider = sess?.provider || provider;
+              const liveReferer = sess?.activeReferer ?? activeReferer;
+              const liveUserAgent = sess?.activeUserAgent || activeUserAgent;
 
               logger.info(
                 `[MPV IPC] Received change-server request for: "${actionUrl}"`,
               );
 
-              if (actionUrl && activeSources.length > 0) {
+              if (actionUrl && liveSources.length > 0) {
                 const cleanAct = actionUrl
                   .toLowerCase()
                   .replace(/^server\s*/, "")
                   .trim();
-                const targetServer = activeSources.find((s) => {
+                const targetServer = liveSources.find((s) => {
                   const sName = (s.name || "").toLowerCase();
                   const sQual = (s.quality || "").toLowerCase();
                   const cleanName = sName.replace(/^server\s*/, "").trim();
@@ -2680,7 +2769,7 @@ async function playInMpv(window, options) {
 
                 if (!targetServer) {
                   logger.error(
-                    `[MPV IPC Error] Target server "${actionUrl}" not found in activeSources. Available: ${JSON.stringify(activeSources.map((s) => s.name || s.quality))}`,
+                    `[MPV IPC Error] Target server "${actionUrl}" not found in activeSources. Available: ${JSON.stringify(liveSources.map((s) => s.name || s.quality))}`,
                   );
                 } else {
                   logger.info(
@@ -2694,8 +2783,8 @@ async function playInMpv(window, options) {
                           `[MPV IPC] Resolving server "${targetServer.name || targetServer.quality}"...`,
                         );
                         const ActiveProvider = await providerFetch(
-                          mediaType,
-                          provider,
+                          liveMediaType,
+                          liveProvider,
                         );
                         const resolved = await processServer(
                           ActiveProvider,
@@ -2729,8 +2818,8 @@ async function playInMpv(window, options) {
                             ...resolved,
                             isUnresolved: false,
                           };
-                          const idx = activeSources.indexOf(targetServer);
-                          if (idx >= 0) activeSources[idx] = finalServer;
+                          const idx = liveSources.indexOf(targetServer);
+                          if (idx >= 0) liveSources[idx] = finalServer;
                           logger.info(
                             `[MPV IPC] Successfully resolved stream URL for "${targetServer.name || targetServer.quality}": ${resolved.url}`,
                           );
@@ -2760,11 +2849,11 @@ async function playInMpv(window, options) {
                       logger.info(
                         `[MPV IPC] Sending loadfile command to MPV for ${serverName}: ${newProxyUrl} (resuming at ${Math.floor(resumePosition)}s)`,
                       );
-                      const sIdx = activeSources.indexOf(targetServer);
-                      if (sIdx >= 0) activeSources.splice(sIdx, 1);
-                      activeSources.unshift(finalServer);
+                      const sIdx = liveSources.indexOf(targetServer);
+                      if (sIdx >= 0) liveSources.splice(sIdx, 1);
+                      liveSources.unshift(finalServer);
                       if (global.activeMpvSession) {
-                        global.activeMpvSession.activeSources = activeSources;
+                        global.activeMpvSession.activeSources = liveSources;
                       }
 
                       if (client && !client.destroyed) {
@@ -2777,7 +2866,7 @@ async function playInMpv(window, options) {
                         const sReferer =
                           finalServer.headers?.Referer ||
                           finalServer.headers?.referer ||
-                          activeReferer ||
+                          liveReferer ||
                           "";
                         const sHeaderFields = [];
                         if (sReferer) {
@@ -2791,7 +2880,7 @@ async function playInMpv(window, options) {
                         const sUserAgent =
                           finalServer.headers?.["User-Agent"] ||
                           finalServer.headers?.["user-agent"] ||
-                          activeUserAgent;
+                          liveUserAgent;
                         sHeaderFields.push(`User-Agent: ${sUserAgent}`);
                         if (finalServer.headers) {
                           for (const [hk, hv] of Object.entries(
@@ -2898,6 +2987,7 @@ async function playInMpv(window, options) {
             startSeek = sess?.currentTime || 0;
             currentTime = sess?.currentTime || 0;
             lastSavedTime = sess?.lastSavedTime || 0;
+            duration = sess?.duration || 0;
           } else if (
             msg.name === "user-data/strawverse-title" &&
             msg.data !== undefined
@@ -2984,6 +3074,9 @@ async function playInMpv(window, options) {
             }
           } else if (msg.name === "duration" && typeof msg.data === "number") {
             duration = msg.data;
+            if (sess) {
+              sess.duration = msg.data;
+            }
           } else if (msg.name === "seeking" && msg.data === false) {
             rc?.onSeekingFinished(currentTime);
             const elapsedSinceLoad =
@@ -3060,6 +3153,7 @@ async function playInMpv(window, options) {
 
     const termSess = global.activeMpvSession;
     const termRc = termSess?.resumeController;
+    const boundRequestId = termSess?.requestId ?? currentRequestId;
 
     if (global.activeMpvProcess === mpvProcess) {
       global.activeMpvProcess = null;
@@ -3122,14 +3216,22 @@ async function playInMpv(window, options) {
       } catch (e) {}
     }
 
-    for (const dir of activeTempSubDirs) {
-      try {
-        fs.rmSync(dir, { recursive: true, force: true });
-      } catch (e) {}
+    if (!global.activeMpvProcess) {
+      for (const dir of activeTempSubDirs) {
+        try {
+          fs.rmSync(dir, { recursive: true, force: true });
+        } catch (e) {}
+      }
+      activeTempSubDirs.clear();
     }
-    activeTempSubDirs.clear();
 
-    if (global.activePlayRequestId !== currentRequestId) {
+    if (
+      shouldSuppressMpvClose({
+        activePlayRequestId: global.activePlayRequestId,
+        spawnedRequestId: currentRequestId,
+        sessionRequestId: boundRequestId,
+      })
+    ) {
       logger.info(
         `[MPV] Player process superseded by request ${global.activePlayRequestId}, suppressing close IPC.`,
       );
@@ -3155,7 +3257,7 @@ async function playInMpv(window, options) {
       } else {
         targetWin.webContents.send("mpv-closed", {
           currentTime: currentTime,
-          duration: duration || options.duration || 0,
+          duration: termSess?.duration || duration || options.duration || 0,
           action: pendingAction,
         });
       }
@@ -3192,4 +3294,8 @@ module.exports = {
   toProxyUrl,
   resolveMpvResumeState,
   createMpvResumeController,
+  shouldSuppressMpvClose,
+  isDefinitivelyUnplayableProbe,
+  isValidSubtitlePayload,
+  detectSubtitleExtension,
 };

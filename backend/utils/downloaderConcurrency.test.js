@@ -50,3 +50,21 @@ test("DomainConcurrency should ignore stale failure records older than 30 minute
   const conc = await getInitialDomainConcurrency(staleDomain, 8);
   assert.strictEqual(conc, 8, `Expected initial concurrency 8, got ${conc}`);
 });
+
+test("DomainConcurrency caps growth at 16 even without prior errors", async () => {
+  const domain = "test-uncapped-domain.online";
+  resetDomainConcurrency(domain);
+
+  let conc = await getInitialDomainConcurrency(domain, 8);
+  assert.strictEqual(conc, 8);
+
+  // Repeated strong throughput gains on a brand-new domain must not grow unbounded (e.g. 28, 31)
+  let speed = 5 * 1024 * 1024;
+  for (let i = 0; i < 30; i++) {
+    speed *= 1.5;
+    recordDomainBatchSuccess(domain, speed);
+  }
+
+  conc = await getDomainConcurrency(domain);
+  assert.ok(conc <= 16, `Expected concurrency <= 16, got ${conc}`);
+});

@@ -3703,64 +3703,73 @@ router.post(
               }
             }
           } else if (AnimeManga === "Movies") {
-            const Moviesprovider = await providerFetch(
-              "Movies",
-              (LocalMalProvider !== "local" &&
+            const explicitProvider =
+              LocalMalProvider !== "local" &&
               LocalMalProvider !== "provider" &&
               LocalMalProvider !== "mal"
                 ? LocalMalProvider
-                : provider) ?? null,
-            );
-            const MovieInfoData = await movieInfo(
-              Moviesprovider,
-              setting?.CustomDownloadLocationMovies,
-              id,
-            );
-            if (MovieInfoData) {
-              Object.assign(data, MovieInfoData);
+                : null;
+            const targetProviderName = explicitProvider || provider || null;
+            if (!targetProviderName && data && data.id) {
+              logger.info(
+                `Skipping online metadata refresh for cached local movie ${id} (no provider recorded)`,
+              );
+            } else {
+              const Moviesprovider = await providerFetch(
+                "Movies",
+                targetProviderName,
+              );
+              const MovieInfoData = await movieInfo(
+                Moviesprovider,
+                setting?.CustomDownloadLocationMovies,
+                id,
+              );
+              if (MovieInfoData) {
+                Object.assign(data, MovieInfoData);
 
-              try {
-                let seasonCounts = null;
-                if (
-                  Array.isArray(MovieInfoData.episodes) &&
-                  MovieInfoData.episodes.length > 0
-                ) {
-                  seasonCounts = {};
-                  for (const ep of MovieInfoData.episodes) {
-                    const s =
-                      ep.season !== undefined && ep.season !== null
-                        ? Number(ep.season)
-                        : 1;
-                    const epNum = Number(ep.number || ep.episode || 1);
-                    if (!seasonCounts[s] || epNum > seasonCounts[s]) {
-                      seasonCounts[s] = epNum;
+                try {
+                  let seasonCounts = null;
+                  if (
+                    Array.isArray(MovieInfoData.episodes) &&
+                    MovieInfoData.episodes.length > 0
+                  ) {
+                    seasonCounts = {};
+                    for (const ep of MovieInfoData.episodes) {
+                      const s =
+                        ep.season !== undefined && ep.season !== null
+                          ? Number(ep.season)
+                          : 1;
+                      const epNum = Number(ep.number || ep.episode || 1);
+                      if (!seasonCounts[s] || epNum > seasonCounts[s]) {
+                        seasonCounts[s] = epNum;
+                      }
                     }
                   }
-                }
 
-                await global.db
-                  .prepare(
-                    `UPDATE Movies SET description = ?, status = ?, genres = ?, aired = ?, image_url = ?, provider = ?, episodes_json = ?, last_updated = CURRENT_TIMESTAMP WHERE id = ?`,
-                  )
-                  .run(
-                    MovieInfoData.description || "",
-                    MovieInfoData.status || "",
-                    Array.isArray(MovieInfoData.genres)
-                      ? MovieInfoData.genres.join(",")
-                      : MovieInfoData.genres || "",
-                    MovieInfoData.aired || MovieInfoData.released || "",
-                    MovieInfoData.image_url || MovieInfoData.image || "",
-                    Moviesprovider.provider_name,
-                    seasonCounts ? JSON.stringify(seasonCounts) : null,
-                    id,
+                  await global.db
+                    .prepare(
+                      `UPDATE Movies SET description = ?, status = ?, genres = ?, aired = ?, image_url = ?, provider = ?, episodes_json = ?, last_updated = CURRENT_TIMESTAMP WHERE id = ?`,
+                    )
+                    .run(
+                      MovieInfoData.description || "",
+                      MovieInfoData.status || "",
+                      Array.isArray(MovieInfoData.genres)
+                        ? MovieInfoData.genres.join(",")
+                        : MovieInfoData.genres || "",
+                      MovieInfoData.aired || MovieInfoData.released || "",
+                      MovieInfoData.image_url || MovieInfoData.image || "",
+                      Moviesprovider.provider_name,
+                      seasonCounts ? JSON.stringify(seasonCounts) : null,
+                      id,
+                    );
+                } catch (dbErr) {
+                  logger.error(
+                    `Failed to update local metadata for Movies ${id}: ${dbErr.message}`,
                   );
-              } catch (dbErr) {
-                logger.error(
-                  `Failed to update local metadata for Movies ${id}: ${dbErr.message}`,
-                );
+                }
               }
+              data.provider = Moviesprovider.provider_name;
             }
-            data.provider = Moviesprovider.provider_name;
           }
         } catch (err) {
           if (data && data.id) {
@@ -6138,93 +6147,23 @@ router.post("/api/movies/resolve-provider", async (req, res) => {
       ...ranked,
     });
   } catch (err) {
-    logger.error(`Error in /api/movies/resolve-provider: ${err.message}`);
-    return res.status(502).json({
-      success: false,
-      error: err.message || "Failed to search target extension",
-    });
-  }
-});
-
-// Resolve a Movie/Series on a target installed Movies extension
-router.post("/api/movies/resolve-provider", async (req, res) => {
-  try {
-    const {
-      targetProvider,
-      title,
-      year = null,
-      mediaType = null,
-      query = null,
-    } = req.body || {};
-
-    if (
-      typeof targetProvider !== "string" ||
-      !targetProvider.trim() ||
-      targetProvider.length > 512
-    ) {
-      return res.status(400).json({ error: "Invalid targetProvider" });
-    }
-
-    const searchTitle =
-      typeof query === "string" && query.trim()
-        ? query.trim()
-        : typeof title === "string"
-          ? title.trim()
-          : "";
-    if (!searchTitle || searchTitle.length > 200) {
-      return res
-        .status(400)
-        .json({ error: "Missing or invalid title/query (1-200 chars)" });
-    }
-
-    const installed = global.Movies_providers || {};
-    const canonicalName = Object.keys(installed).find(
-      (k) =>
-        k === targetProvider.trim() ||
-        k.toLowerCase() === targetProvider.trim().toLowerCase(),
-    );
-    if (!canonicalName) {
-      return res.status(400).json({
-        error: `Movies extension '${targetProvider}' is not installed`,
+    const errMsg = err?.message || "";
+    if (/no (movies|series|results).*found/i.test(errMsg)) {
+      logger.info(
+        `[/api/movies/resolve-provider] No matches found: ${errMsg}`,
+      );
+      return res.json({
+        success: true,
+        targetProvider: req.body?.targetProvider || null,
+        confidence: "none",
+        match: null,
+        candidates: [],
       });
     }
-
-    const provObj = await providerFetch("Movies", canonicalName);
-    const searchPromise = movieSearch(provObj, searchTitle, {});
-    const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(
-        () => reject(new Error(`Timed out searching ${canonicalName}`)),
-        15000,
-      ),
-    );
-    const raw = await Promise.race([searchPromise, timeoutPromise]);
-    const rawResults = Array.isArray(raw?.results)
-      ? raw.results
-      : Array.isArray(raw)
-        ? raw
-        : [];
-
-    const isManualQuery = typeof query === "string" && query.trim().length > 0;
-    const ranked = rankMovieCandidates(
-      {
-        title: typeof title === "string" && title.trim() ? title.trim() : searchTitle,
-        year,
-        mediaType,
-      },
-      rawResults,
-      isManualQuery,
-    );
-
-    return res.json({
-      success: true,
-      targetProvider: canonicalName,
-      ...ranked,
-    });
-  } catch (err) {
-    logger.error(`Error in /api/movies/resolve-provider: ${err.message}`);
+    logger.error(`Error in /api/movies/resolve-provider: ${errMsg}`);
     return res.status(502).json({
       success: false,
-      error: err.message || "Failed to search target extension",
+      error: errMsg || "Failed to search target extension",
     });
   }
 });
