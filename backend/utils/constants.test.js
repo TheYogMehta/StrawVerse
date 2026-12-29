@@ -423,3 +423,17 @@ test("selectBestQualityVariant selects exact, near-exact, highest-below, or lowe
   assert.strictEqual(parseQualityHeight("HD-1"), 0);
   assert.strictEqual(parseQualityHeight("highest"), 0);
 });
+
+// The mobile apps (no Electron) set STRAWVERSE_APP_VERSION from their own package.json at startup;
+// the repo root's package.json can lag a release, and extension installs check this version.
+test("getCurrentAppVersion uses the app's own version outside Electron", () => {
+  const { getCurrentAppVersion } = require("./constants");
+  const saved = process.env.STRAWVERSE_APP_VERSION;
+  process.env.STRAWVERSE_APP_VERSION = "99.1.0";
+  try {
+    assert.strictEqual(getCurrentAppVersion(), "99.1.0");
+  } finally {
+    if (saved === undefined) delete process.env.STRAWVERSE_APP_VERSION;
+    else process.env.STRAWVERSE_APP_VERSION = saved;
+  }
+});

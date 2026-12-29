@@ -363,12 +363,15 @@ function getCurrentAppVersion() {
     }
   } catch (_) {}
 
+  // The mobile apps set this from their own package.json; the repo root's can lag a release
+  if (process.env.STRAWVERSE_APP_VERSION) return process.env.STRAWVERSE_APP_VERSION;
+
   try {
     const pkg = require("../../package.json");
     if (pkg && pkg.version) return pkg.version;
   } catch (_) {}
 
-  return process.env.STRAWVERSE_APP_VERSION || "10.1.2";
+  return "10.1.2";
 }
 
 const QUALITY_MATCH_TOLERANCE_PX = 20;
