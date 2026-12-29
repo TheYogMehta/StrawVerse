@@ -2135,9 +2135,13 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
                   !file.name.startsWith(".") &&
                   !file.name.includes(".temp")
                 ) {
-                  const sMatch = file.name.match(
-                    /\bS(\d{1,3})E(?:p)?(\d+(?:\.\d+)?)/i,
-                  );
+                  // Only multi-season Movies/Series entries use season-prefixed keys ("s1_e1").
+                  // Anime seasons are separate entries whose episodes lack a season field, so
+                  // S#EP# / S##E## filenames must resolve to plain numeric episode numbers.
+                  const sMatch =
+                    type === "Movies"
+                      ? file.name.match(/\bS(\d{1,3})E(?:p)?(\d+(?:\.\d+)?)/i)
+                      : null;
                   if (sMatch) {
                     const seasonNum = parseInt(sMatch[1], 10);
                     const epNum = parseFloat(sMatch[2]);
