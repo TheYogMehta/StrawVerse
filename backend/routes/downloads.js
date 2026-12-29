@@ -338,7 +338,21 @@ router.post("/downloads", async (req, res) => {
       lastTestedConcurrency: task.lastTestedConcurrency,
     })),
     queue: upcomingQueue.map((item) => ({
-      ...item,
+      epid: item.epid,
+      id: item.id,
+      malid: item.malid,
+      EpNum: item.EpNum,
+      Title: item.Title,
+      Type: item.Type,
+      caption: item.caption,
+      isSingleMovie: item.isSingleMovie,
+      config: item.config
+        ? {
+            quality: item.config.quality,
+            season: item.config.season,
+            isSingleMovie: item.config.isSingleMovie,
+          }
+        : undefined,
       season:
         item.season !== undefined && item.season !== null
           ? item.season
