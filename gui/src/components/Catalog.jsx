@@ -3563,20 +3563,8 @@ export default function Catalog({
                     </div>
                   ))}
             </div>
-            {/* 1. User Tags */}
-            {localTags.length > 0 && (
-              <div className="filter-group">
-                <label className="filter-label">Tag</label>
-                <Dropdown
-                  value={activeFilters.tag || ""}
-                  onChange={(val) => handleFilterChange("tag", val)}
-                  options={[
-                    { value: "", label: "All Tags" },
-                    ...localTags.map((t) => ({ value: t, label: t })),
-                  ]}
-                />
-              </div>
-            )}
+          </div>
+        )}
 
       {/* Local Tag Filter panel */}
       {provider === "local" && !linkingMalItem && (

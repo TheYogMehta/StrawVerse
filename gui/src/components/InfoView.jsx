@@ -6187,6 +6187,7 @@ export default function InfoView({
 
       {/* Episodes / Chapters List (hidden for single standalone movies) */}
       {!isSingleMovie && (
+        <div className="items-section">
           <div className="section-header">
             <h2>
               {type === "Manga"
@@ -6245,13 +6246,8 @@ export default function InfoView({
                       if (isAnimePahe) {
                         fetchItems(newOrder === "asc" ? totalPages : 1);
                       }
-                      details?.provider?.toLowerCase() === "animepahe" ||
-                      details?.provider?.toLowerCase() === "pahe";
-                    if (isAnimePahe) {
-                      fetchItems(newOrder === "asc" ? totalPages : 1);
                     }
-                  }
-                }}
+                  }}
                 options={[
                   { value: "asc", label: "ASC" },
                   { value: "desc", label: "DESC" },
@@ -7202,7 +7198,8 @@ export default function InfoView({
             )
           );
         })()}
-      </div>
+        </div>
+      )}
 
       {/* MAL Link Modal Overlay */}
       {type !== "Movies" && isLinkingMal && (

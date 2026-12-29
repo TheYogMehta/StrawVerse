@@ -81,10 +81,7 @@ export default function App() {
   const [malLoggedIn, setMalLoggedIn] = useState(false);
   const [developerMode, setDeveloperMode] = useState(false);
   const [infoSortOrder, setInfoSortOrder] = useState(null);
-  const [activePlayerParams, setActivePlayerParams] = useState(null);
   const [showWatchTogether, setShowWatchTogether] = useState(false);
-  const [playerKey, setPlayerKey] = useState(0);
-  const [reloadCounter, setReloadCounter] = useState(0);
 
   const whatsNewData = whatsNew?.data || null;
   const whatsNewVersion = whatsNew?.version || "";
