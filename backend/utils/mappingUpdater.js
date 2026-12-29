@@ -1063,8 +1063,12 @@ async function runCheckForMappingUpdates(force = false) {
     const { getAvailableExtensionUpdates } = require("./settings");
     const savedUpdates = await getAvailableExtensionUpdates();
     const isNewerVer = (aStr, bStr) => {
-      const a = String(aStr || "0").split(".").map((n) => parseInt(n, 10) || 0);
-      const b = String(bStr || "0").split(".").map((n) => parseInt(n, 10) || 0);
+      const a = String(aStr || "0")
+        .split(".")
+        .map((n) => parseInt(n, 10) || 0);
+      const b = String(bStr || "0")
+        .split(".")
+        .map((n) => parseInt(n, 10) || 0);
       for (let i = 0; i < Math.max(a.length, b.length); i++) {
         if ((a[i] || 0) > (b[i] || 0)) return true;
         if ((a[i] || 0) < (b[i] || 0)) return false;
@@ -1073,7 +1077,10 @@ async function runCheckForMappingUpdates(force = false) {
     };
     for (const upd of savedUpdates) {
       const key = `${upd.mediaType}:${String(upd.extId || upd.extName || "").toLowerCase()}`;
-      if (installedExtensions[key] && isNewerVer(upd.version, installedExtensions[key])) {
+      if (
+        installedExtensions[key] &&
+        isNewerVer(upd.version, installedExtensions[key])
+      ) {
         installedExtensions[key] = String(upd.version);
       }
     }
@@ -1091,7 +1098,10 @@ async function runCheckForMappingUpdates(force = false) {
     );
 
     if (res.data) {
-      if (Array.isArray(res.data.extensionUpdates) && res.data.extensionUpdates.length > 0) {
+      if (
+        Array.isArray(res.data.extensionUpdates) &&
+        res.data.extensionUpdates.length > 0
+      ) {
         try {
           const { saveAvailableExtensionUpdates } = require("./settings");
           await saveAvailableExtensionUpdates(res.data.extensionUpdates);
@@ -1099,7 +1109,9 @@ async function runCheckForMappingUpdates(force = false) {
             `[mappingUpdater] Stored ${res.data.extensionUpdates.length} available extension update(s) (no auto-install).`,
           );
         } catch (extErr) {
-          logger.warn(`[mappingUpdater] Failed saving extension updates: ${extErr.message}`);
+          logger.warn(
+            `[mappingUpdater] Failed saving extension updates: ${extErr.message}`,
+          );
         }
       }
       if (
@@ -1204,23 +1216,37 @@ async function runCheckForMappingUpdates(force = false) {
 
   if (animeTitlesReq) {
     try {
-      const titlesRes = await fetchSyncViaWs(
-        {
-          tables: { anime_titles: animeTitlesReq },
-          unmapped: {},
-        },
-        osName,
-        30000,
-      );
-      if (
-        titlesRes.data &&
-        !(
-          titlesRes.data.upToDate &&
-          (!titlesRes.data.tables ||
-            Object.keys(titlesRes.data.tables).length === 0)
-        )
-      ) {
-        await applySyncResponse(titlesRes.data);
+      let hasMore = true;
+      let nextOffset = 0;
+      while (hasMore) {
+        const titlesRes = await fetchSyncViaWs(
+          {
+            tables: {
+              anime_titles: {
+                ...animeTitlesReq,
+                offset: nextOffset,
+                supportsPagination: true,
+              },
+            },
+            unmapped: {},
+          },
+          osName,
+          30000,
+        );
+        const tData = titlesRes?.data?.tables?.anime_titles;
+        if (
+          titlesRes?.data &&
+          !(
+            titlesRes.data.upToDate &&
+            (!titlesRes.data.tables ||
+              Object.keys(titlesRes.data.tables).length === 0)
+          )
+        ) {
+          await applySyncResponse(titlesRes.data);
+        }
+        hasMore = Boolean(tData?.hasMore);
+        nextOffset = Number(tData?.nextOffset) || 0;
+        if (!hasMore) break;
       }
     } catch (titlesErr) {
       logger.warn(
