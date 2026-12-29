@@ -867,49 +867,56 @@ export default function InfoView({
       return !!(matchesId || matchesMalid || matchesTitle || matchesEpid);
     };
 
+    let unsubDownloadLogger = null;
     if (window.sharedStateAPI && window.sharedStateAPI.on) {
-      window.sharedStateAPI.on("download-logger", (data) => {
-        const activeList = parseActiveTasksData(data);
-        const queueList = data.queue || [];
+      unsubDownloadLogger = window.sharedStateAPI.on(
+        "download-logger",
+        (data) => {
+          const activeList = parseActiveTasksData(data);
+          const queueList = data.queue || [];
 
-        setDownloadsState((prevState) => {
-          const hasRelevantActive = activeList.some(isTaskForCurrent);
-          const hasRelevantQueue = queueList.some(isTaskForCurrent);
-          const hadRelevantActive =
-            prevState.activeTasks?.some(isTaskForCurrent);
-          const hadRelevantQueue = prevState.queue?.some(isTaskForCurrent);
+          setDownloadsState((prevState) => {
+            const hasRelevantActive = activeList.some(isTaskForCurrent);
+            const hasRelevantQueue = queueList.some(isTaskForCurrent);
+            const hadRelevantActive =
+              prevState.activeTasks?.some(isTaskForCurrent);
+            const hadRelevantQueue = prevState.queue?.some(isTaskForCurrent);
 
-          if (
-            hasRelevantActive ||
-            hasRelevantQueue ||
-            hadRelevantActive ||
-            hadRelevantQueue
-          ) {
-            return {
-              activeTask: activeList[0] || null,
-              activeTasks: activeList,
-              queue: queueList,
-            };
+            if (
+              hasRelevantActive ||
+              hasRelevantQueue ||
+              hadRelevantActive ||
+              hadRelevantQueue
+            ) {
+              return {
+                activeTask: activeList[0] || null,
+                activeTasks: activeList,
+                queue: queueList,
+              };
+            }
+            return prevState;
+          });
+
+          const isDownloadingOrQueued = !!(
+            activeList.length > 0 || queueList.length > 0
+          );
+          if (isDownloadingOrQueued) {
+            if (!pollingIntervalRef.current) {
+              pollingIntervalRef.current = setInterval(() => {
+                fetchDownloadsState();
+              }, 1500);
+            }
+          } else {
+            stopPollingDownloads();
           }
-          return prevState;
-        });
-
-        const isDownloadingOrQueued = !!(
-          activeList.length > 0 || queueList.length > 0
-        );
-        if (isDownloadingOrQueued) {
-          if (!pollingIntervalRef.current) {
-            pollingIntervalRef.current = setInterval(() => {
-              fetchDownloadsState();
-            }, 1500);
-          }
-        } else {
-          stopPollingDownloads();
-        }
-      });
+        },
+      );
     }
 
     return () => {
+      if (typeof unsubDownloadLogger === "function") {
+        unsubDownloadLogger();
+      }
       stopPollingDownloads();
     };
   }, [fetchDownloadsState, parseActiveTasksData, stopPollingDownloads]);

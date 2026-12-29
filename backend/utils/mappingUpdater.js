@@ -1367,8 +1367,8 @@ async function resolveFolderTrackerIds(folderName, mediaType, hasTitlesTable) {
   if (hasTitlesTable) {
     for (const cand of candidates) {
       const norm = cand.toLowerCase().replace(/[^a-z0-9]/g, "");
-      // Avoid random matches on 1-2 char folder names like "C" or "K"
-      if (norm.length < 3) continue;
+      // Avoid random matches on 1-char folder names like "C" or "K" unless a year is present
+      if (!norm || (norm.length < 2 && !folderYear)) continue;
       try {
         if (folderYear) {
           // First try exact normalized_title with matching year
@@ -1394,17 +1394,19 @@ async function resolveFolderTrackerIds(folderName, mediaType, hasTitlesTable) {
 
           // Prefix match for sequels like "Sousou no Frieren (2026)" -> "Sousou no Frieren 2nd Season"
           const prefixRows =
-            (await mappingQueryAll(
-              `SELECT t.malid, t.anilist_id, t.mangabaka_id, t.normalized_title, COALESCE(m.title, t.title) AS title
-               FROM anime_titles t
-               JOIN ${mappingTable} m ON (t.malid IS NOT NULL AND m.malid = t.malid)
-               WHERE t.normalized_title GLOB ?
-                 AND m.year = ?
-                 AND (t.media_type = ? OR t.media_type IS NULL)
-               ORDER BY LENGTH(t.normalized_title) ASC, m.popularity DESC
-               LIMIT 5`,
-              [`${norm}*`, folderYear, mediaType],
-            )) || [];
+            norm.length >= 3
+              ? (await mappingQueryAll(
+                  `SELECT t.malid, t.anilist_id, t.mangabaka_id, t.normalized_title, COALESCE(m.title, t.title) AS title
+                   FROM anime_titles t
+                   JOIN ${mappingTable} m ON (t.malid IS NOT NULL AND m.malid = t.malid)
+                   WHERE t.normalized_title GLOB ?
+                     AND m.year = ?
+                     AND (t.media_type = ? OR t.media_type IS NULL)
+                   ORDER BY LENGTH(t.normalized_title) ASC, m.popularity DESC
+                   LIMIT 5`,
+                  [`${norm}*`, folderYear, mediaType],
+                )) || []
+              : [];
           const confidentRow = prefixRows.find(
             (r) =>
               (r.malid || r.anilist_id || r.mangabaka_id) &&
@@ -1434,7 +1436,7 @@ async function resolveFolderTrackerIds(folderName, mediaType, hasTitlesTable) {
 
   for (const cand of candidates) {
     const norm = cand.toLowerCase().replace(/[^a-z0-9]/g, "");
-    if (norm.length < 3) continue;
+    if (!norm || (norm.length < 2 && !folderYear)) continue;
     try {
       const orderClause = folderYear
         ? `ORDER BY (CASE WHEN year = ? THEN 0 ELSE 1 END), malid IS NOT NULL DESC, popularity DESC`

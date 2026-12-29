@@ -4,7 +4,11 @@ const fs = require("fs");
 const http = require("http");
 const os = require("os");
 const path = require("path");
-const { WhisperSidecarManager, readConfig, readPriority } = require("./manager");
+const {
+  WhisperSidecarManager,
+  readConfig,
+  readPriority,
+} = require("./manager");
 const { parseGpuQuery } = require("./environment");
 const { formatSubtitles } = require("./subtitles");
 
@@ -26,7 +30,7 @@ function setup(t, { installed = true, settings = {} } = {}) {
     fs.writeFileSync(path.join(root, ".installed-v1"), '{"gpu":false}');
   }
   const config = {
-    developerMode: true,
+    enableSubGenerator: true,
     hasSeenLocalSubWarning: true,
     ...settings,
   };
@@ -106,6 +110,7 @@ test("config forces transcription for the English-only model", () => {
     { model: "distil-large-v3", autoTranslateToEn: false },
   );
   assert.strictEqual(readConfig({ subGenModel: "x" }).model, "large-v3-turbo");
+  assert.deepStrictEqual(readPriority({}), ["SourceSubtitles"]);
   assert.deepStrictEqual(
     readPriority({ subtitleProviderPriority: ["LocalInference", "nope"] }),
     ["LocalInference"],
@@ -124,18 +129,26 @@ test("gpu query and subtitle formats", () => {
     formatSubtitles(segments, "srt"),
     "1\n01:01:01,250 --> 01:01:02,000\na -> b\n",
   );
-  assert.ok(formatSubtitles(segments, "vtt").startsWith("WEBVTT\n\n01:01:01.250"));
+  assert.ok(
+    formatSubtitles(segments, "vtt").startsWith("WEBVTT\n\n01:01:01.250"),
+  );
 });
 
-test("Developer Mode off leaves downloads alone", async (t) => {
-  const { manager, media } = setup(t, { settings: { developerMode: false } });
+test("SubGenerator disabled leaves downloads alone", async (t) => {
+  const { manager, media } = setup(t, {
+    settings: { enableSubGenerator: false },
+  });
   await manager.mediaStarted(EP(1));
   await manager.mediaReady(EP(1), media(1));
   assert.strictEqual(manager.items.size, 0);
 });
 
 test("source subtitles win when they come first", async (t) => {
-  const { manager, media } = setup(t);
+  const { manager, media } = setup(t, {
+    settings: {
+      subtitleProviderPriority: ["SourceSubtitles", "LocalInference"],
+    },
+  });
   await manager.mediaStarted(EP(1));
   assert.strictEqual(manager.items.size, 1);
   await manager.mediaReady(EP(1), media(1, true));
@@ -163,7 +176,11 @@ test("falls back when not installed, stopped or unresponsive", async (t) => {
 });
 
 test("jobs run one at a time and write subtitles", async (t) => {
-  const { dir, manager, media, phase } = setup(t);
+  const { dir, manager, media, phase } = setup(t, {
+    settings: {
+      subtitleProviderPriority: ["SourceSubtitles", "LocalInference"],
+    },
+  });
   const streams = [];
   const { jobs } = await connectFakeServer(t, manager, {
     events: (res) => streams.push(res),
@@ -188,7 +205,10 @@ test("jobs run one at a time and write subtitles", async (t) => {
 
 test("jobs wait for the first-run warning", async (t) => {
   const { config, manager, media, phase } = setup(t, {
-    settings: { hasSeenLocalSubWarning: false },
+    settings: {
+      hasSeenLocalSubWarning: false,
+      subtitleProviderPriority: ["SourceSubtitles", "LocalInference"],
+    },
   });
   const { jobs } = await connectFakeServer(t, manager, {
     events: (res) => finish(res),
@@ -203,7 +223,11 @@ test("jobs wait for the first-run warning", async (t) => {
 });
 
 test("cancelling a job stops it remotely and moves on", async (t) => {
-  const { manager, media, phase } = setup(t);
+  const { manager, media, phase } = setup(t, {
+    settings: {
+      subtitleProviderPriority: ["SourceSubtitles", "LocalInference"],
+    },
+  });
   const { cancelled } = await connectFakeServer(t, manager, {
     events: (res, id) => (id === 1 ? res.write(": hi\n\n") : finish(res)),
   });
@@ -218,8 +242,14 @@ test("cancelling a job stops it remotely and moves on", async (t) => {
 });
 
 test("a server crash fails the active job and keeps the rest", async (t) => {
-  const { manager, media, phase } = setup(t);
-  await connectFakeServer(t, manager, { events: (res) => res.write(": hi\n\n") });
+  const { manager, media, phase } = setup(t, {
+    settings: {
+      subtitleProviderPriority: ["SourceSubtitles", "LocalInference"],
+    },
+  });
+  await connectFakeServer(t, manager, {
+    events: (res) => res.write(": hi\n\n"),
+  });
   await manager.mediaReady(EP(1), media(1));
   await manager.mediaReady(EP(2), media(2));
   await waitFor(() => phase(1) === "transcribing");
@@ -233,7 +263,11 @@ test("a server crash fails the active job and keeps the rest", async (t) => {
 });
 
 test("removing a download only drops items still waiting for it", async (t) => {
-  const { manager, phase } = setup(t);
+  const { manager, phase } = setup(t, {
+    settings: {
+      subtitleProviderPriority: ["SourceSubtitles", "LocalInference"],
+    },
+  });
   await manager.mediaStarted(EP(1));
   await manager.mediaStarted(EP(2));
   manager.updateItem(manager.items.get("ep-2"), { phase: "transcribing" });

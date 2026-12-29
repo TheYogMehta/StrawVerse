@@ -82,38 +82,49 @@ export default function DownloadsTracker() {
     fetchDownloads();
 
     // Listen to real-time Capacitor IPC download events
+    let unsubDownloadLogger = null;
     if (window.sharedStateAPI && window.sharedStateAPI.on) {
-      window.sharedStateAPI.on("download-logger", (data) => {
-        const incomingTasks = extractTasks(data);
+      unsubDownloadLogger = window.sharedStateAPI.on(
+        "download-logger",
+        (data) => {
+          const incomingTasks = extractTasks(data);
 
-        setActiveTasks((prevTasks) => {
-          return incomingTasks.map((task) => {
-            const prev = prevTasks.find((t) => t.epid === task.epid);
-            return {
-              ...task,
-              id: task.id ?? prev?.id,
-              malid: task.malid ?? prev?.malid,
-              EpNum: task.EpNum ?? prev?.EpNum,
-              Title: task.Title ?? prev?.Title,
-              Type: task.Type ?? prev?.Type,
-              concurrency: task.concurrency ?? prev?.concurrency,
-              lastTestedConcurrency:
-                task.lastTestedConcurrency ?? prev?.lastTestedConcurrency,
-              downloadSpeed: task.downloadSpeed ?? prev?.downloadSpeed,
-              eta: task.eta ?? prev?.eta,
-            };
+          setActiveTasks((prevTasks) => {
+            return incomingTasks.map((task) => {
+              const prev = prevTasks.find((t) => t.epid === task.epid);
+              return {
+                ...task,
+                id: task.id ?? prev?.id,
+                malid: task.malid ?? prev?.malid,
+                EpNum: task.EpNum ?? prev?.EpNum,
+                Title: task.Title ?? prev?.Title,
+                Type: task.Type ?? prev?.Type,
+                concurrency: task.concurrency ?? prev?.concurrency,
+                lastTestedConcurrency:
+                  task.lastTestedConcurrency ?? prev?.lastTestedConcurrency,
+                downloadSpeed: task.downloadSpeed ?? prev?.downloadSpeed,
+                eta: task.eta ?? prev?.eta,
+              };
+            });
           });
-        });
 
-        if (data.queue) {
-          const activeEpids = new Set(incomingTasks.map((t) => t.epid));
-          setQueue(data.queue.filter((item) => !activeEpids.has(item?.epid)));
-        }
-        if (data.isPaused !== undefined) {
-          setIsPaused(!!data.isPaused);
-        }
-      });
+          if (data.queue) {
+            const activeEpids = new Set(incomingTasks.map((t) => t.epid));
+            setQueue(
+              data.queue.filter((item) => item && !activeEpids.has(item.epid)),
+            );
+          }
+          if (data.isPaused !== undefined) {
+            setIsPaused(!!data.isPaused);
+          }
+        },
+      );
     }
+    return () => {
+      if (typeof unsubDownloadLogger === "function") {
+        unsubDownloadLogger();
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -175,46 +186,50 @@ export default function DownloadsTracker() {
 
   const activeEpids = new Set(activeTasks.map((task) => String(task.epid)));
   const downloadedItems = subgenItems.filter(
-    (item) =>
-      item.downloadState === "completed" && !activeEpids.has(item.epid),
+    (item) => item.downloadState === "completed" && !activeEpids.has(item.epid),
   );
 
   return (
     <div className="downloads-tracker-container">
       <div className="catalog-sticky-top">
         <header className="tracker-header">
-        <div className="tracker-title-group">
-          <h1 className="u-style-26 tracker-main-title">Downloads</h1>
-        </div>
+          <div className="tracker-title-group">
+            <h1 className="u-style-26 tracker-main-title">Downloads</h1>
+          </div>
 
-        <div className="header-actions">
-          <Button
-            type="button"
-            variant={isPaused ? "accent" : "glass"}
-            size="sm"
-            onClick={handleTogglePause}
-          >
-            {isPaused ? <Play size={15} /> : <Pause size={15} />}
-            <span>{isPaused ? "Resume Queue" : "Pause Queue"}</span>
-          </Button>
-
-          <Button type="button" variant="glass" size="sm" onClick={fetchDownloads}>
-            <RefreshCw size={15} />
-            <span>Refresh</span>
-          </Button>
-
-          {(activeTasks.length > 0 || queue.length > 0) && (
+          <div className="header-actions">
             <Button
               type="button"
-              variant="danger"
+              variant={isPaused ? "accent" : "glass"}
               size="sm"
-              onClick={handleClearQueue}
+              onClick={handleTogglePause}
             >
-              <Trash2 size={15} />
-              <span>Clear Queue</span>
+              {isPaused ? <Play size={15} /> : <Pause size={15} />}
+              <span>{isPaused ? "Resume Queue" : "Pause Queue"}</span>
             </Button>
-          )}
-        </div>
+
+            <Button
+              type="button"
+              variant="glass"
+              size="sm"
+              onClick={fetchDownloads}
+            >
+              <RefreshCw size={15} />
+              <span>Refresh</span>
+            </Button>
+
+            {(activeTasks.length > 0 || queue.length > 0) && (
+              <Button
+                type="button"
+                variant="danger"
+                size="sm"
+                onClick={handleClearQueue}
+              >
+                <Trash2 size={15} />
+                <span>Clear Queue</span>
+              </Button>
+            )}
+          </div>
         </header>
       </div>
 
@@ -410,7 +425,7 @@ export default function DownloadsTracker() {
             </div>
           ) : (
             <div className="queue-list">
-              {queue.map((item, idx) => {
+              {queue.filter(Boolean).map((item, idx) => {
                 const qualStr = item.config?.quality
                   ? ` ( ${item.config.quality} )`
                   : "";
@@ -460,7 +475,7 @@ export default function DownloadsTracker() {
                         <span className="queue-meta">
                           {isItemSingleMovie
                             ? "MOVIE"
-                            : item.Type.toUpperCase()}
+                            : String(item.Type || "Media").toUpperCase()}
                         </span>
                         {isItemCooling && (
                           <span
