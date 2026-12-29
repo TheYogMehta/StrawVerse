@@ -136,8 +136,11 @@ function getEpisodeNumberFromFilename(filename) {
   let match = filename.match(/\bS\d{1,3}E(?:p)?(\d+(?:\.\d+)?)/i);
   if (match) return parseFloat(match[1]);
 
-  // 2. Compact / leading prefix: "5Ep.mp4", "1052Ep.mp4", "01.mp4"
-  match = filename.match(/^(\d+(?:\.\d+)?)(?:ep|\b)/i);
+  // 2. Compact / leading prefix: "5Ep.mp4", "1052Ep.mp4", "01.mp4", "01 [1080p].mp4"
+  // Avoid matching a bare leading number in a show title like "86 - 01.mp4" or "91 Days Episode 02.mp4".
+  match = filename.match(
+    /^(\d+(?:\.\d+)?)(?:ep\b|\s*(?:\[[^\]]*\]|\([^)]*\)\s*)*\.[a-z0-9]+$)/i,
+  );
   if (match) return parseFloat(match[1]);
 
   // 3. Keyword followed by episode number: "Episode 01", "Ep 1052"

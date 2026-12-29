@@ -212,16 +212,17 @@ function applyDefaultPaths() {
 }
 
 function readOwnVersion() {
+  // The app's own package.json is the one a release bumps; the backend's helper reads the repo root's, which lags
+  try {
+    const pkg = require("./package.json");
+    if (pkg?.version) return pkg.version;
+  } catch (_) {}
   try {
     const {
       getCurrentAppVersion,
     } = require("../../../backend/utils/constants");
     const v = getCurrentAppVersion();
     if (v && v !== "0.0.0" && v !== "1.0.0") return v;
-  } catch (_) {}
-  try {
-    const pkg = require("./package.json");
-    if (pkg?.version) return pkg.version;
   } catch (_) {}
   try {
     const rootPkg = require("../../../package.json");
@@ -842,14 +843,7 @@ async function boot() {
   });
 
   router.get("/api/version", (req, res) => {
-    let version = process.env.STRAWVERSE_APP_VERSION;
-    try {
-      const {
-        getCurrentAppVersion,
-      } = require("../../../backend/utils/constants");
-      const v = getCurrentAppVersion();
-      if (v && v !== "0.0.0" && v !== "1.0.0") version = v;
-    } catch (_) {}
+    let version = process.env.STRAWVERSE_APP_VERSION || readOwnVersion();
     if (!version || version === "0.0.0" || version === "1.0.0") {
       version = "11.0.4";
     }

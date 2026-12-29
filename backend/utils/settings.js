@@ -106,7 +106,8 @@ async function settingupdate(newSettings = {}) {
       } else if (k === "backgroundMode") {
         config[k] = ["close", "minimize", "both"].includes(v) ? v : "off";
       } else if (k === "watchTogetherServer") {
-        const server = typeof v === "string" ? v.trim().replace(/\/+$/, "") : "";
+        const server =
+          typeof v === "string" ? v.trim().replace(/\/+$/, "") : "";
         config[k] = /^https?:\/\/[^\s]+$/i.test(server) ? server : "";
       } else if (k === "castHwEncoder") {
         const normEnc = String(v || "auto").toLowerCase();
@@ -342,6 +343,11 @@ async function settingfetch() {
       changes = true;
     }
 
+    if (!config?.hasOwnProperty("enableSubGenerator")) {
+      config.enableSubGenerator = false;
+      changes = true;
+    }
+
     if (!config?.hasOwnProperty("enableCast")) {
       config.enableCast = false;
       changes = true;
@@ -493,6 +499,7 @@ async function SettingsLoad() {
             malDiscordProfile: false,
             imageCacheSizeLimit: 5,
             developerMode: false,
+            enableSubGenerator: false,
             enableCast: false,
             enableDownloadAll: false,
             autoSkipIntro: true,
@@ -559,6 +566,10 @@ async function SettingsLoad() {
 
     if (config && !config.hasOwnProperty("developerMode")) {
       config.developerMode = false;
+    }
+
+    if (config && !config.hasOwnProperty("enableSubGenerator")) {
+      config.enableSubGenerator = false;
     }
 
     if (config && !config.hasOwnProperty("enableCast")) {

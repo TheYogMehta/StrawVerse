@@ -12,8 +12,8 @@ function registerSubGenerator({ settingfetch, settingupdate, logger }) {
 
   const handle = (channel, action) => {
     ipcMain.handle(channel, async (_event, arg) => {
-      if (!(await settingfetch())?.developerMode) {
-        throw new Error("SubGenerator needs Developer Mode");
+      if (!(await settingfetch())?.enableSubGenerator) {
+        throw new Error("SubGenerator is disabled");
       }
       return await action(arg);
     });
@@ -31,9 +31,18 @@ function registerSubGenerator({ settingfetch, settingupdate, logger }) {
       manager.install({ repair: options?.repair === true }),
     ),
   );
-  handle("subgen:start", withStatus(() => manager.start()));
-  handle("subgen:stop", withStatus(() => manager.stop()));
-  handle("subgen:setConfig", withStatus((config) => manager.setConfig(config)));
+  handle(
+    "subgen:start",
+    withStatus(() => manager.start()),
+  );
+  handle(
+    "subgen:stop",
+    withStatus(() => manager.stop()),
+  );
+  handle(
+    "subgen:setConfig",
+    withStatus((config) => manager.setConfig(config)),
+  );
   handle("subgen:cancelJob", (jobId) => manager.cancelJob(jobId));
   handle(
     "subgen:acknowledgeWarning",

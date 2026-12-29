@@ -78,7 +78,6 @@ export function useSubgenItems() {
     window.subgenAPI
       .getStatus()
       .then((status) => active && setItems(status.items))
-      // Rejects while Developer Mode is off, when there is nothing to show.
       .catch(() => {});
     return () => {
       active = false;

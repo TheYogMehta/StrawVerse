@@ -38,7 +38,7 @@ function readConfig(settings) {
 
 function readPriority(settings) {
   const saved = settings?.subtitleProviderPriority;
-  if (!Array.isArray(saved)) return PROVIDERS;
+  if (!Array.isArray(saved)) return ["SourceSubtitles"];
   return [...new Set(saved)].filter((name) => PROVIDERS.includes(name));
 }
 
@@ -274,7 +274,9 @@ class WhisperSidecarManager {
       child.once("close", (code) => {
         if (code === 0) resolve();
         else {
-          reject(new Error(`${path.basename(command)} exited with code ${code}`));
+          reject(
+            new Error(`${path.basename(command)} exited with code ${code}`),
+          );
         }
       });
     });
@@ -345,7 +347,8 @@ class WhisperSidecarManager {
       const deadline = Date.now() + START_TIMEOUT_MS;
       while (!server.exited && !server.stopping) {
         if (await this.isHealthy(server)) break;
-        if (Date.now() > deadline) throw new Error("The server did not respond");
+        if (Date.now() > deadline)
+          throw new Error("The server did not respond");
         await new Promise((resolve) => setTimeout(resolve, 300));
       }
       if (server.stopping) return;
@@ -447,15 +450,14 @@ class WhisperSidecarManager {
       running = true;
       try {
         const settings = await this.getSettings();
-        if (!settings?.developerMode) {
+        if (!settings?.enableSubGenerator) {
           await this.stop();
           return;
         }
         const cpu = os.cpus().reduce(
           (sum, { times }) => ({
             idle: sum.idle + times.idle,
-            total:
-              sum.total + Object.values(times).reduce((a, b) => a + b, 0),
+            total: sum.total + Object.values(times).reduce((a, b) => a + b, 0),
           }),
           { idle: 0, total: 0 },
         );
@@ -514,7 +516,7 @@ class WhisperSidecarManager {
   async mediaStarted(task) {
     const settings = await this.getSettings();
     if (
-      !settings?.developerMode ||
+      !settings?.enableSubGenerator ||
       !this.marker ||
       !readPriority(settings).includes("LocalInference")
     ) {
@@ -540,7 +542,7 @@ class WhisperSidecarManager {
   async mediaReady(task, media) {
     const settings = await this.getSettings();
     const existing = this.items.get(String(task.epid));
-    if (!settings?.developerMode) {
+    if (!settings?.enableSubGenerator) {
       if (existing) this.removeItem(existing);
       return;
     }
@@ -576,13 +578,13 @@ class WhisperSidecarManager {
       this.markFallback(
         task,
         settings,
-        `${localFailure} No other provider had subtitles.`,
+        `${localFailure} No source subtitles were found.`,
       );
     } else if (existing) this.removeItem(existing);
   }
 
   async localFailureReason() {
-    if (!this.marker) return "Local subtitles are not installed.";
+    if (!this.marker) return "Local subtitle models are not installed.";
     if (!this.server || this.state !== "ready") {
       return "The local subtitle server is not running.";
     }

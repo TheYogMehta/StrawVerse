@@ -7,6 +7,12 @@ const { logger } = require("./AppLogger");
 const { isAndroid } = require("./constants");
 const { scrapeLiveChartScheduleUrl } = require("./livechartClient");
 
+let APP_VERSION = process.env.npm_package_version || "";
+try {
+  const pkg = require("../../package.json");
+  if (pkg?.version) APP_VERSION = String(pkg.version);
+} catch {}
+
 let WebSocketImpl;
 let isNodeWs = false;
 try {
@@ -50,6 +56,9 @@ function getWsUrl(clientId) {
     clientId,
     platform: isAndroid ? "android" : process.platform,
   });
+  if (APP_VERSION) {
+    params.set("version", APP_VERSION);
+  }
   return `${base}/ws?${params.toString()}`;
 }
 
