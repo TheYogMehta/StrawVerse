@@ -7,7 +7,7 @@ import { isMobileApp } from "../../utils/nativeBridge";
 import { swalSuccess, swalError } from "../../utils/swal";
 
 const ANDROID_ICONS = [
-  { value: "default", label: "Paper (default)" },
+  { value: "default", label: "StrawVerse (default)" },
   { value: "red", label: "Red" },
   { value: "blue", label: "Blue" },
   { value: "purple", label: "Purple" },
