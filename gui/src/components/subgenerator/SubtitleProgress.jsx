@@ -23,6 +23,7 @@ function phaseLabel({ phase, stage, message }) {
 export default function SubtitleProgress({ item }) {
   if (!item) return null;
   const { phase, pct, model, task, jobId } = item.subGen;
+  if (phase === "fallback_used") return null;
   const label = phaseLabel(item.subGen);
   const canCancel = ["queued_provider", "transcribing"].includes(phase) && jobId;
 

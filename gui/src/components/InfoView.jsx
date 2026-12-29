@@ -36,6 +36,31 @@ import {
   isSingleMovieDetails,
 } from "../utils/common";
 import Dropdown from "./common/Dropdown";
+import { Button } from "@/components/ui/button";
+import { Field, FieldControl } from "@/components/ui/field";
+import { ToastSurface } from "@/components/ui/toast";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import {
+  Listbox,
+  ListboxGroup,
+  ListboxGroupLabel,
+  ListboxList,
+  ListboxItem,
+} from "@/components/ui/listbox";
+import { openConfirmDialog } from "./custom/confirmDialogStore";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+} from "@/components/ui/select";
 import "./css/InfoView.css";
 
 const getItemLangs = (item, details, dubSelect) => {
@@ -2792,487 +2817,47 @@ export default function InfoView({
     }
   }, [autoPlay, loading, itemsLoading, historyLoading, isCaughtUp]);
 
-  // Download Trigger
-  const handleDownload = async (singleItem = null) => {
-    const probeId = singleItem ? singleItem.id || singleItem.number : "bulk";
-    setProbingDownloadId(probeId);
+  const [downloadOptionsModal, setDownloadOptionsModal] = useState(null);
+
+  const submitDownloadRequest = async ({
+    singleItem = null,
+    chosenLang = "sub",
+    chosenQuality = "1080p",
+    chosenSubtitles = null,
+    useAudioTrackPills = false,
+    probedSubtitleTracks = [],
+    miruroDownloadPref = null,
+  }) => {
+    const isAnime = type === "Anime" || type === "Movies";
+    const singleMulti = singleItem ? "Single" : "Multi";
+    const endpoint = `/api/download/${type}/${singleMulti}`;
+
     try {
-      const isAnime = type === "Anime" || type === "Movies";
-      const singleMulti = singleItem ? "Single" : "Multi";
-      const endpoint = `/api/download/${type}/${singleMulti}`;
-
-      let chosenLang = "sub";
-      let chosenQuality = "1080p";
-      let chosenSubtitles = null;
-
-      if (isAnime) {
-        const targetEpisodes = singleItem
-          ? [singleItem]
-          : episodesOrChapters.filter((item) => {
-              if (!selectedItems.has(Number(item.number))) return false;
-              if (selectedSeason !== "all" && availableSeasons.length > 0) {
-                return Number(item.season || 1) === Number(selectedSeason);
-              }
-              return true;
-            });
-
-        if (!targetEpisodes || targetEpisodes.length === 0) {
-          swalError("No Items", "No episodes selected to download.");
-          return;
-        }
-
-        let hasSub = false;
-        let hasDub = false;
-        let hasHsub = false;
-
-        targetEpisodes.forEach((ep) => {
-          const langs =
-            ep.langs && Array.isArray(ep.langs) && ep.langs.length > 0
-              ? ep.langs
-              : ["sub"];
-
-          if (langs.includes("sub")) hasSub = true;
-          if (langs.includes("dub")) hasDub = true;
-          if (langs.includes("hsub")) hasHsub = true;
-        });
-
-        const availableLangs = [];
-        if (hasSub) availableLangs.push("sub");
-        if (hasDub) availableLangs.push("dub");
-        if (hasHsub) availableLangs.push("hsub");
-        if (availableLangs.length === 0) availableLangs.push("sub");
-
-        let defaultQuality = "1080p";
-        let miruroDownloadPref = null;
+      if (isAnime && (useAudioTrackPills || probedSubtitleTracks.length > 0)) {
+        const nextPref = {
+          audio: useAudioTrackPills
+            ? Array.isArray(chosenLang)
+              ? chosenLang
+              : [chosenLang]
+            : miruroDownloadPref?.audio || ["Japanese"],
+          subtitles: Array.isArray(chosenSubtitles)
+            ? chosenSubtitles
+            : miruroDownloadPref?.subtitles || ["English"],
+        };
         try {
-          if (window.sharedStateAPI?.getSettings) {
-            const sRes = await window.sharedStateAPI.getSettings([
-              "quality",
+          if (window.sharedStateAPI?.updateSetting) {
+            await window.sharedStateAPI.updateSetting(
               "miruro_download_pref",
-            ]);
-            if (sRes?.settings?.quality) defaultQuality = sRes.settings.quality;
-            if (sRes?.settings?.miruro_download_pref) {
-              miruroDownloadPref = sRes.settings.miruro_download_pref;
-            }
+              nextPref,
+            );
+          } else {
+            await fetch("/api/settings/update", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ miruro_download_pref: nextPref }),
+            });
           }
         } catch (_) {}
-
-        // Probe first selected episode (e.g. ep 5 if 5-10 are selected) for audio tracks & qualities
-        const probeEp = singleItem || targetEpisodes[0];
-        let availableQualities = [];
-        let probedAudioTracks = [];
-        let probedSubtitleTracks = [];
-
-        if (probeEp?.id) {
-          Swal.fire({
-            title: "Fetching audio information...",
-            text: `Checking episode ${probeEp.number || ""} streams`,
-            allowOutsideClick: false,
-            showConfirmButton: false,
-            background: "var(--bg-secondary)",
-            color: "var(--text-main)",
-            didOpen: () => {
-              Swal.showLoading();
-            },
-          });
-
-          try {
-            const probeController = new AbortController();
-            const probeTimer = setTimeout(() => probeController.abort(), 8000);
-            const probeAudioData = await apiPost(
-              "/api/download/probe-audio",
-              {
-                ep: probeEp.id,
-                provider: details?.provider,
-                type: type || "Anime",
-              },
-              { signal: probeController.signal },
-            );
-            clearTimeout(probeTimer);
-
-            if (Array.isArray(probeAudioData?.audioTracks)) {
-              probedAudioTracks = probeAudioData.audioTracks;
-            }
-            if (Array.isArray(probeAudioData?.subtitleTracks)) {
-              probedSubtitleTracks = probeAudioData.subtitleTracks;
-            }
-            if (
-              Array.isArray(probeAudioData?.qualities) &&
-              probeAudioData.qualities.length > 0
-            ) {
-              availableQualities = probeAudioData.qualities;
-            }
-          } catch (_) {}
-
-          if (availableQualities.length === 0) {
-            try {
-              const probeController = new AbortController();
-              const probeTimer = setTimeout(
-                () => probeController.abort(),
-                4000,
-              );
-              const probeData = await apiPost(
-                "/api/watch",
-                {
-                  ep: probeEp.id,
-                  epNum: probeEp.number,
-                  animeId: id,
-                  Downloaded: false,
-                  provider: details?.provider,
-                  type: type || "Anime",
-                },
-                { signal: probeController.signal },
-              );
-              clearTimeout(probeTimer);
-
-              const rawSources = [
-                ...(Array.isArray(probeData?.sources) ? probeData.sources : []),
-                ...(Array.isArray(probeData?.sub?.sources)
-                  ? probeData.sub.sources
-                  : []),
-                ...(Array.isArray(probeData?.dub?.sources)
-                  ? probeData.dub.sources
-                  : []),
-                ...(Array.isArray(probeData?.hsub?.sources)
-                  ? probeData.hsub.sources
-                  : []),
-              ];
-
-              const foundQuals = new Set();
-              rawSources.forEach((s) => {
-                const qStr = String(s?.quality || s?.name || "").toLowerCase();
-                const match = qStr.match(/(\d+)p/);
-                if (match) foundQuals.add(`${match[1]}p`);
-                else if (qStr.includes("1080")) foundQuals.add("1080p");
-                else if (qStr.includes("720")) foundQuals.add("720p");
-                else if (qStr.includes("480")) foundQuals.add("480p");
-                else if (qStr.includes("360")) foundQuals.add("360p");
-              });
-
-              if (foundQuals.size > 0) {
-                const standardOrder = ["1080p", "720p", "480p", "360p"];
-                availableQualities = standardOrder.filter((q) =>
-                  foundQuals.has(q),
-                );
-                foundQuals.forEach((q) => {
-                  if (!availableQualities.includes(q))
-                    availableQualities.push(q);
-                });
-              }
-            } catch (_) {}
-          }
-
-          Swal.close();
-        }
-
-        if (availableQualities.length === 0) {
-          availableQualities = ["1080p", "720p", "480p", "360p"];
-        }
-
-        const selectedQualityDefault = availableQualities.includes(
-          defaultQuality,
-        )
-          ? defaultQuality
-          : availableQualities[0] || "1080p";
-
-        const useAudioTrackPills = probedAudioTracks.length > 0;
-        let langOptions = [];
-        let selectedLangDefaults = ["sub"];
-
-        if (useAudioTrackPills) {
-          langOptions = probedAudioTracks.map((t) => ({
-            value: t.label,
-            label: t.label,
-            lang: (t.lang || "").toLowerCase(),
-          }));
-          const savedAudios = Array.isArray(miruroDownloadPref?.audio)
-            ? miruroDownloadPref.audio.map((a) =>
-                String(a).trim().toLowerCase(),
-              )
-            : [];
-          const matchedSaved =
-            savedAudios.length > 0
-              ? langOptions
-                  .filter((o) =>
-                    savedAudios.some(
-                      (s) =>
-                        o.label.toLowerCase() === s ||
-                        o.label.toLowerCase().includes(s) ||
-                        o.lang === s,
-                    ),
-                  )
-                  .map((o) => o.value)
-              : [];
-          if (matchedSaved.length > 0) {
-            selectedLangDefaults = matchedSaved;
-          } else {
-            const jpMatch = langOptions.find(
-              (o) =>
-                o.label.toLowerCase().includes("japanese") ||
-                ["ja", "jp", "jpn"].includes(o.lang),
-            );
-            selectedLangDefaults = [jpMatch?.value || langOptions[0].value];
-          }
-        } else {
-          const cleanLangs = availableLangs.filter((l) => l !== "play");
-          if (cleanLangs.length === 0) cleanLangs.push("sub");
-          langOptions = cleanLangs.map((l) => ({
-            value: l,
-            label: l.toUpperCase(),
-          }));
-          selectedLangDefaults = [langOptions[0].value];
-        }
-
-        const savedSubs = Array.isArray(miruroDownloadPref?.subtitles)
-          ? miruroDownloadPref.subtitles.map((s) =>
-              String(s).trim().toLowerCase(),
-            )
-          : null;
-        const matchedSavedSubs =
-          savedSubs !== null
-            ? probedSubtitleTracks
-                .filter((sub) =>
-                  savedSubs.some(
-                    (s) =>
-                      sub.label.toLowerCase() === s ||
-                      (sub.lang || "").toLowerCase() === s,
-                  ),
-                )
-                .map((sub) => sub.label)
-            : [];
-        const firstEnglishSub =
-          probedSubtitleTracks.find(
-            (sub) => sub.label.toLowerCase() === "english",
-          ) ||
-          probedSubtitleTracks.find((sub) =>
-            ["en", "eng"].includes((sub.lang || "").toLowerCase()),
-          );
-        const selectedSubDefaults =
-          savedSubs !== null &&
-          (matchedSavedSubs.length > 0 || savedSubs.length === 0)
-            ? matchedSavedSubs
-            : firstEnglishSub
-              ? [firstEnglishSub.label]
-              : [];
-
-        const result = await Swal.fire({
-          title: "Download Options",
-          html: `
-            <style>
-              .swal2-html-container {
-                overflow: visible !important;
-                z-index: 20 !important;
-                position: relative !important;
-                text-align: left !important;
-              }
-              .swal2-popup {
-                overflow: visible !important;
-                border-radius: 12px !important;
-              }
-              .swal-dl-section-label {
-                font-size: 12px;
-                font-weight: 600;
-                color: var(--text-main, #ffffff);
-                margin-bottom: 8px;
-                text-transform: uppercase;
-                letter-spacing: 0.5px;
-              }
-              .swal-pill-group {
-                display: flex;
-                flex-wrap: wrap;
-                gap: 8px;
-                margin-bottom: 16px;
-                justify-content: flex-start;
-              }
-              .swal-pill-btn {
-                flex: 1 1 auto;
-                min-width: 65px;
-                padding: 8px 14px;
-                border-radius: 8px;
-                border: 1px solid var(--border, rgba(255, 255, 255, 0.15));
-                background: var(--bg-tertiary, #222222);
-                color: var(--text-muted, #aaaaaa);
-                font-size: 13px;
-                font-weight: 600;
-                cursor: pointer;
-                text-align: center;
-                transition: all 0.2s ease;
-              }
-              .swal-pill-btn:hover {
-                background: var(--bg-hover, #333333);
-                color: var(--text-main, #ffffff);
-              }
-              .swal-pill-btn.active {
-                background: var(--accent, #e50914) !important;
-                border-color: var(--accent, #e50914) !important;
-                color: #ffffff !important;
-                box-shadow: 0 2px 10px rgba(229, 9, 20, 0.4);
-              }
-            </style>
-            <div style="margin-bottom: 16px; font-size: 14px; color: var(--text-muted); line-height: 1.5; text-align: center;">
-              ${
-                isSingleMovie
-                  ? `Choose download options for <strong>${details?.title || "this movie"}</strong>:`
-                  : singleItem
-                    ? `Choose download options for Episode <strong>${singleItem.number}</strong>:`
-                    : `Choose download options for <strong>${targetEpisodes.length}</strong> selected episodes:`
-              }
-            </div>
-            ${
-              langOptions.length > 1 || useAudioTrackPills
-                ? `
-              <div class="swal-dl-section-label">${useAudioTrackPills ? "Audio Tracks (Multi-Select)" : "Language Version"}</div>
-              <div class="swal-pill-group" id="swal-lang-pills">
-                ${langOptions
-                  .map(
-                    (opt) => `
-                  <button type="button" class="swal-pill-btn swal-lang-btn ${selectedLangDefaults.includes(opt.value) ? "active" : ""}" data-value="${opt.value}">
-                    ${opt.label}
-                  </button>
-                `,
-                  )
-                  .join("")}
-              </div>
-            `
-                : ""
-            }
-            ${
-              probedSubtitleTracks.length > 0
-                ? `
-              <div class="swal-dl-section-label">Subtitles (Multi-Select)</div>
-              <div class="swal-pill-group" id="swal-sub-pills">
-                ${probedSubtitleTracks
-                  .map((sub) => {
-                    const isSelected = selectedSubDefaults.includes(sub.label);
-                    return `
-                  <button type="button" class="swal-pill-btn swal-sub-btn ${isSelected ? "active" : ""}" data-value="${sub.label}">
-                    ${sub.label}
-                  </button>
-                `;
-                  })
-                  .join("")}
-              </div>
-            `
-                : ""
-            }
-            <div class="swal-dl-section-label">Video Quality</div>
-            <div class="swal-pill-group" id="swal-quality-pills">
-              ${availableQualities
-                .map(
-                  (q) => `
-                <button type="button" class="swal-pill-btn swal-quality-btn ${q === selectedQualityDefault ? "active" : ""}" data-value="${q}">
-                  ${q}
-                </button>
-              `,
-                )
-                .join("")}
-            </div>
-          `,
-          showCancelButton: true,
-          confirmButtonText: "Download",
-          cancelButtonText: "Cancel",
-          background: "var(--bg-secondary)",
-          color: "var(--text-main)",
-          confirmButtonColor: "var(--accent)",
-          cancelButtonColor: "var(--bg-tertiary)",
-          didOpen: () => {
-            const popup = Swal.getHtmlContainer();
-            const langBtns = popup.querySelectorAll(".swal-lang-btn");
-            langBtns.forEach((btn) => {
-              btn.addEventListener("click", () => {
-                if (useAudioTrackPills) {
-                  const activeCount = popup.querySelectorAll(
-                    ".swal-lang-btn.active",
-                  ).length;
-                  if (btn.classList.contains("active") && activeCount <= 1) {
-                    return;
-                  }
-                  btn.classList.toggle("active");
-                } else {
-                  langBtns.forEach((b) => b.classList.remove("active"));
-                  btn.classList.add("active");
-                }
-              });
-            });
-            const subBtns = popup.querySelectorAll(".swal-sub-btn");
-            subBtns.forEach((btn) => {
-              btn.addEventListener("click", () => {
-                btn.classList.toggle("active");
-              });
-            });
-            const qualBtns = popup.querySelectorAll(".swal-quality-btn");
-            qualBtns.forEach((btn) => {
-              btn.addEventListener("click", () => {
-                qualBtns.forEach((b) => b.classList.remove("active"));
-                btn.classList.add("active");
-              });
-            });
-          },
-          preConfirm: () => {
-            const popup = Swal.getHtmlContainer();
-            const activeLangBtns = Array.from(
-              popup.querySelectorAll(".swal-lang-btn.active"),
-            );
-            const activeQualBtn = popup.querySelector(
-              ".swal-quality-btn.active",
-            );
-            const selLang = useAudioTrackPills
-              ? activeLangBtns.length > 0
-                ? activeLangBtns.map((b) => b.getAttribute("data-value"))
-                : selectedLangDefaults
-              : activeLangBtns[0]
-                ? activeLangBtns[0].getAttribute("data-value")
-                : selectedLangDefaults[0] || "sub";
-            const selQual = activeQualBtn
-              ? activeQualBtn.getAttribute("data-value")
-              : selectedQualityDefault;
-            const selSubs =
-              probedSubtitleTracks.length > 0
-                ? Array.from(
-                    popup.querySelectorAll(".swal-sub-btn.active"),
-                  ).map((b) => b.getAttribute("data-value"))
-                : null;
-            return {
-              subdub: selLang,
-              quality: selQual,
-              selectedSubtitles: selSubs,
-            };
-          },
-        });
-
-        if (!result.value) {
-          return; // user cancelled
-        }
-        chosenLang = result.value.subdub;
-        chosenQuality = result.value.quality;
-        chosenSubtitles = result.value.selectedSubtitles ?? null;
-
-        if (useAudioTrackPills || probedSubtitleTracks.length > 0) {
-          const nextPref = {
-            audio: useAudioTrackPills
-              ? Array.isArray(chosenLang)
-                ? chosenLang
-                : [chosenLang]
-              : miruroDownloadPref?.audio || ["Japanese"],
-            subtitles: Array.isArray(chosenSubtitles)
-              ? chosenSubtitles
-              : miruroDownloadPref?.subtitles || ["English"],
-          };
-          try {
-            if (window.sharedStateAPI?.updateSetting) {
-              await window.sharedStateAPI.updateSetting(
-                "miruro_download_pref",
-                nextPref,
-              );
-            } else {
-              await fetch("/api/settings/update", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ miruro_download_pref: nextPref }),
-              });
-            }
-          } catch (_) {}
-        }
       }
 
       let bodyData = {};
@@ -3367,7 +2952,13 @@ export default function InfoView({
         (data?.message && /added\s+\d+\s+other/i.test(data.message));
 
       if (data?.error && !isPartialOrFullSuccess) {
-        swalError("Error", data.message || "Failed to add to download queue.");
+        openConfirmDialog({
+          title: "Download Error",
+          text: data.message || "Failed to add to download queue.",
+          confirmText: "OK",
+          cancelText: null,
+          variant: "danger",
+        });
         return;
       }
 
@@ -3378,12 +2969,290 @@ export default function InfoView({
         triggerPulse();
       }
 
-      swalSuccess("Queue Updated", data.message || "Added to download queue!");
+      openConfirmDialog({
+        title: "Queue Updated",
+        text: data.message || "Added to download queue!",
+        confirmText: "OK",
+        cancelText: null,
+        variant: "glass",
+      });
       setSelectedItems(new Set());
       fetchDownloadsState();
     } catch (err) {
       console.error(err);
-      swalError("Error", err?.message || "Failed to add to download queue.");
+      openConfirmDialog({
+        title: "Download Error",
+        text: err?.message || "Failed to add to download queue.",
+        confirmText: "OK",
+        cancelText: null,
+        variant: "danger",
+      });
+    }
+  };
+
+  // Download Trigger
+  const handleDownload = async (singleItem = null) => {
+    const probeId = singleItem ? singleItem.id || singleItem.number : "bulk";
+    setProbingDownloadId(probeId);
+    try {
+      const isAnime = type === "Anime" || type === "Movies";
+
+      if (!isAnime) {
+        await submitDownloadRequest({ singleItem });
+        return;
+      }
+
+      const targetEpisodes = singleItem
+        ? [singleItem]
+        : episodesOrChapters.filter((item) => {
+            if (!selectedItems.has(Number(item.number))) return false;
+            if (selectedSeason !== "all" && availableSeasons.length > 0) {
+              return Number(item.season || 1) === Number(selectedSeason);
+            }
+            return true;
+          });
+
+      if (!targetEpisodes || targetEpisodes.length === 0) {
+        openConfirmDialog({
+          title: "No Items",
+          text: "No episodes selected to download.",
+          confirmText: "OK",
+          cancelText: null,
+          variant: "danger",
+        });
+        return;
+      }
+
+      let hasSub = false;
+      let hasDub = false;
+      let hasHsub = false;
+
+      targetEpisodes.forEach((ep) => {
+        const langs =
+          ep.langs && Array.isArray(ep.langs) && ep.langs.length > 0
+            ? ep.langs
+            : ["sub"];
+
+        if (langs.includes("sub")) hasSub = true;
+        if (langs.includes("dub")) hasDub = true;
+        if (langs.includes("hsub")) hasHsub = true;
+      });
+
+      const availableLangs = [];
+      if (hasSub) availableLangs.push("sub");
+      if (hasDub) availableLangs.push("dub");
+      if (hasHsub) availableLangs.push("hsub");
+      if (availableLangs.length === 0) availableLangs.push("sub");
+
+      let defaultQuality = "1080p";
+      let miruroDownloadPref = null;
+      try {
+        if (window.sharedStateAPI?.getSettings) {
+          const sRes = await window.sharedStateAPI.getSettings([
+            "quality",
+            "miruro_download_pref",
+          ]);
+          if (sRes?.settings?.quality) defaultQuality = sRes.settings.quality;
+          if (sRes?.settings?.miruro_download_pref) {
+            miruroDownloadPref = sRes.settings.miruro_download_pref;
+          }
+        }
+      } catch (_) {}
+
+      const probeEp = singleItem || targetEpisodes[0];
+      let availableQualities = [];
+      let probedAudioTracks = [];
+      let probedSubtitleTracks = [];
+
+      if (probeEp?.id) {
+        try {
+          const probeController = new AbortController();
+          const probeTimer = setTimeout(() => probeController.abort(), 8000);
+          const probeAudioData = await apiPost(
+            "/api/download/probe-audio",
+            {
+              ep: probeEp.id,
+              provider: details?.provider,
+              type: type || "Anime",
+            },
+            { signal: probeController.signal },
+          );
+          clearTimeout(probeTimer);
+
+          if (Array.isArray(probeAudioData?.audioTracks)) {
+            probedAudioTracks = probeAudioData.audioTracks;
+          }
+          if (Array.isArray(probeAudioData?.subtitleTracks)) {
+            probedSubtitleTracks = probeAudioData.subtitleTracks;
+          }
+          if (
+            Array.isArray(probeAudioData?.qualities) &&
+            probeAudioData.qualities.length > 0
+          ) {
+            availableQualities = probeAudioData.qualities;
+          }
+        } catch (_) {}
+
+        if (availableQualities.length === 0) {
+          try {
+            const probeController = new AbortController();
+            const probeTimer = setTimeout(() => probeController.abort(), 4000);
+            const probeData = await apiPost(
+              "/api/watch",
+              {
+                ep: probeEp.id,
+                epNum: probeEp.number,
+                animeId: id,
+                Downloaded: false,
+                provider: details?.provider,
+                type: type || "Anime",
+              },
+              { signal: probeController.signal },
+            );
+            clearTimeout(probeTimer);
+
+            const rawSources = [
+              ...(Array.isArray(probeData?.sources) ? probeData.sources : []),
+              ...(Array.isArray(probeData?.sub?.sources)
+                ? probeData.sub.sources
+                : []),
+              ...(Array.isArray(probeData?.dub?.sources)
+                ? probeData.dub.sources
+                : []),
+              ...(Array.isArray(probeData?.hsub?.sources)
+                ? probeData.hsub.sources
+                : []),
+            ];
+
+            const foundQuals = new Set();
+            rawSources.forEach((s) => {
+              const qStr = String(s?.quality || s?.name || "").toLowerCase();
+              const match = qStr.match(/(\d+)p/);
+              if (match) foundQuals.add(`${match[1]}p`);
+              else if (qStr.includes("1080")) foundQuals.add("1080p");
+              else if (qStr.includes("720")) foundQuals.add("720p");
+              else if (qStr.includes("480")) foundQuals.add("480p");
+              else if (qStr.includes("360")) foundQuals.add("360p");
+            });
+
+            if (foundQuals.size > 0) {
+              const standardOrder = ["1080p", "720p", "480p", "360p"];
+              availableQualities = standardOrder.filter((q) =>
+                foundQuals.has(q),
+              );
+              foundQuals.forEach((q) => {
+                if (!availableQualities.includes(q)) availableQualities.push(q);
+              });
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (availableQualities.length === 0) {
+        availableQualities = ["1080p", "720p", "480p", "360p"];
+      }
+
+      const selectedQualityDefault = availableQualities.includes(defaultQuality)
+        ? defaultQuality
+        : availableQualities[0] || "1080p";
+
+      const useAudioTrackPills = probedAudioTracks.length > 0;
+      let langOptions = [];
+      let selectedLangDefault = "sub";
+
+      if (useAudioTrackPills) {
+        langOptions = probedAudioTracks.map((t) => ({
+          value: t.label,
+          label: t.label,
+          lang: (t.lang || "").toLowerCase(),
+        }));
+        const savedAudios = Array.isArray(miruroDownloadPref?.audio)
+          ? miruroDownloadPref.audio.map((a) => String(a).trim().toLowerCase())
+          : [];
+        const matchedSaved =
+          savedAudios.length > 0
+            ? langOptions.find((o) =>
+                savedAudios.some(
+                  (s) =>
+                    o.label.toLowerCase() === s ||
+                    o.label.toLowerCase().includes(s) ||
+                    o.lang === s,
+                ),
+              )
+            : null;
+        const jpMatch = langOptions.find(
+          (o) =>
+            o.label.toLowerCase().includes("japanese") ||
+            ["ja", "jp", "jpn"].includes(o.lang),
+        );
+        selectedLangDefault =
+          matchedSaved?.value || jpMatch?.value || langOptions[0].value;
+      } else {
+        const cleanLangs = availableLangs.filter((l) => l !== "play");
+        if (cleanLangs.length === 0) cleanLangs.push("sub");
+        langOptions = cleanLangs.map((l) => ({
+          value: l,
+          label: l.toUpperCase(),
+        }));
+        selectedLangDefault = langOptions[0].value;
+      }
+
+      const savedSubs = Array.isArray(miruroDownloadPref?.subtitles)
+        ? miruroDownloadPref.subtitles.map((s) =>
+            String(s).trim().toLowerCase(),
+          )
+        : null;
+      const matchedSavedSub =
+        savedSubs !== null
+          ? probedSubtitleTracks.find((sub) =>
+              savedSubs.some(
+                (s) =>
+                  sub.label.toLowerCase() === s ||
+                  (sub.lang || "").toLowerCase() === s,
+              ),
+            )
+          : null;
+      const firstEnglishSub =
+        probedSubtitleTracks.find(
+          (sub) => sub.label.toLowerCase() === "english",
+        ) ||
+        probedSubtitleTracks.find((sub) =>
+          ["en", "eng"].includes((sub.lang || "").toLowerCase()),
+        );
+      const selectedSubDefault =
+        matchedSavedSub?.label ||
+        firstEnglishSub?.label ||
+        (probedSubtitleTracks[0]?.label ?? "");
+
+      setDownloadOptionsModal({
+        singleItem,
+        description: isSingleMovie
+          ? `Choose download options for ${details?.title || "this movie"}:`
+          : singleItem
+            ? `Choose download options for Episode ${singleItem.number}:`
+            : `Choose download options for ${targetEpisodes.length} selected episodes:`,
+        useAudioTrackPills,
+        langOptions,
+        subtitleOptions: probedSubtitleTracks.map((sub) => ({
+          value: sub.label,
+          label: sub.label,
+        })),
+        qualityOptions: availableQualities.map((q) => ({ value: q, label: q })),
+        selectedLang: selectedLangDefault,
+        selectedSub: selectedSubDefault,
+        selectedQuality: selectedQualityDefault,
+        probedSubtitleTracks,
+        miruroDownloadPref,
+      });
+    } catch (err) {
+      console.error(err);
+      openConfirmDialog({
+        title: "Download Error",
+        text: err?.message || "Failed to load download options.",
+        confirmText: "OK",
+        cancelText: null,
+        variant: "danger",
+      });
     } finally {
       setProbingDownloadId(null);
     }
@@ -4032,7 +3901,13 @@ export default function InfoView({
       if (isAutoScheduled) {
         await apiPost("/api/schedule/remove", { id, malid: currentMalId });
         setIsAutoScheduled(false);
-        swalSuccess("Removed", "Removed from Auto-Check Schedule.");
+        openConfirmDialog({
+          title: "Removed",
+          text: "Removed from Auto-Check Schedule.",
+          confirmText: "OK",
+          cancelText: null,
+          variant: "glass",
+        });
       } else {
         const dlEps = Array.isArray(details?.DownloadedEpisodes)
           ? details.DownloadedEpisodes.map(Number).filter((n) => !isNaN(n))
@@ -4055,14 +3930,23 @@ export default function InfoView({
         });
         if (res?.ok) {
           setIsAutoScheduled(true);
-          swalSuccess(
-            "Auto-Check Enabled",
-            "Episodes will auto-download when available on your selected provider.",
-          );
+          openConfirmDialog({
+            title: "Auto-Check Enabled",
+            text: "Episodes will auto-download when available on your selected provider.",
+            confirmText: "OK",
+            cancelText: null,
+            variant: "glass",
+          });
         }
       }
     } catch (err) {
-      swalError("Schedule Error", err.message || "Could not update schedule.");
+      openConfirmDialog({
+        title: "Schedule Error",
+        text: err.message || "Could not update schedule.",
+        confirmText: "OK",
+        cancelText: null,
+        variant: "danger",
+      });
     }
   };
 
@@ -5021,14 +4905,16 @@ export default function InfoView({
                     <>
                       <div className="quick-actions-wrapper">
                         {canPlayMovie && (
-                          <button
+                          <Button
+                            variant="glass"
+                            size="md"
                             onClick={() =>
                               playItem(
                                 targetMovie,
                                 movieDownloaded ? movieDownloadedLang : null,
                               )
                             }
-                            className="btn-action-base btn-continue"
+                            className="bg-transparent border-0 p-0 shadow-none"
                           >
                             <Play size={16} className="u-style-35" />
                             <span>
@@ -5040,7 +4926,7 @@ export default function InfoView({
                                     ? "Play Movie"
                                     : "Watch Movie"}
                             </span>
-                          </button>
+                          </Button>
                         )}
 
                         {movieDownloaded ? (
@@ -5166,9 +5052,11 @@ export default function InfoView({
               : (showContinueBtn || hasAnyDownloads) && (
                   <div className="quick-actions-wrapper">
                     {showContinueBtn && (
-                      <button
+                      <Button
+                        variant="glass"
+                        size="md"
                         onClick={handleContinueWatchRead}
-                        className="btn-action-base btn-continue"
+                        className="bg-transparent border-0 p-0 shadow-none"
                       >
                         {type === "Manga" ? (
                           <BookOpen size={16} className="u-style-35" />
@@ -5186,7 +5074,7 @@ export default function InfoView({
                                   availableSeasons.length > 0)
                               ? `Continue Watching Season ${nextToPlaySeason} Episode ${nextToPlay}`
                               : `Continue Watching Episode ${nextToPlay}`}
-                      </button>
+                      </Button>
                     )}
 
                     {enableCast && type !== "Manga" && (
@@ -5218,17 +5106,19 @@ export default function InfoView({
                             .toLowerCase()
                             .includes("finished")
                         )) && (
-                        <button
+                        <Button
                           type="button"
+                          variant="glass"
+                          size="md"
                           onClick={handleToggleAutoSchedule}
-                          className={`btn-action-base btn-autocheck ${isAutoScheduled ? "active" : ""}`}
+                          className={`bg-transparent border-0 p-0 shadow-none ${isAutoScheduled ? "ring-1 ring-[var(--lq-accent)]/60" : ""}`}
                           title="Automatically check & download new episodes 1h after airing"
                         >
                           <CalendarClock size={16} />
                           <span>
                             {isAutoScheduled ? "Auto-Check On" : "Auto-Check"}
                           </span>
-                        </button>
+                        </Button>
                       )}
 
                     {hasAnyDownloads && (
@@ -5247,54 +5137,43 @@ export default function InfoView({
             <div className="tracking-group">
               <div className="input-group u-style-37" ref={dropdownRef}>
                 <label className="input-label">Library Tags</label>
-                <div
-                  className={`custom-dropdown-trigger ${isDropdownOpen ? "open" : ""} ${pulseDropdown ? "pulse-highlight" : ""}`}
-                  onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+                <Select
+                  value={currentTags[0] || ""}
+                  onValueChange={(nextVal) => {
+                    if (nextVal === "__create_new__") {
+                      handleCreateCustomTag();
+                      return;
+                    }
+                    if (nextVal !== undefined) {
+                      handleSetSingleTag(nextVal);
+                    }
+                  }}
                 >
-                  <span className="custom-dropdown-trigger-text">
-                    {currentTags[0] || "None (Not in Library)"}
-                  </span>
-                  <ChevronDown className="custom-dropdown-chevron" size={16} />
-                </div>
-
-                {isDropdownOpen && (
-                  <div className="custom-dropdown-menu">
-                    <div
-                      className={`custom-dropdown-item ${!currentTags[0] ? "selected" : ""}`}
-                      onClick={() => {
-                        handleSetSingleTag("");
-                        setIsDropdownOpen(false);
-                      }}
-                    >
-                      None (Not in Library)
-                    </div>
+                  <SelectTrigger
+                    className={`w-full justify-between gap-2 ${pulseDropdown ? "pulse-highlight" : ""}`}
+                  >
+                    <SelectValue>
+                      {currentTags[0] || "None (Not in Library)"}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent className="z-[9999]">
+                    <SelectItem value="">None (Not in Library)</SelectItem>
                     {customTags
                       .filter((tag) => tag !== "Downloads")
                       .map((tag) => (
-                        <div
-                          key={tag}
-                          className={`custom-dropdown-item ${currentTags[0] === tag ? "selected" : ""}`}
-                          onClick={() => {
-                            handleSetSingleTag(tag);
-                            setIsDropdownOpen(false);
-                          }}
-                        >
+                        <SelectItem key={tag} value={tag}>
                           {tag}
-                        </div>
+                        </SelectItem>
                       ))}
-                    <div className="custom-dropdown-divider"></div>
-                    <div
-                      className="custom-dropdown-item create-new"
-                      onClick={() => {
-                        handleCreateCustomTag();
-                        setIsDropdownOpen(false);
-                      }}
-                    >
-                      <Plus size={14} className="u-style-35" />
-                      Create Custom Tag...
-                    </div>
-                  </div>
-                )}
+                    <SelectSeparator />
+                    <SelectItem value="__create_new__">
+                      <span className="flex items-center gap-1.5 text-[var(--lq-accent)] font-semibold">
+                        <Plus size={14} />
+                        Create Custom Tag...
+                      </span>
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               {/* Source Provider selector */}
@@ -5330,60 +5209,77 @@ export default function InfoView({
                             position: "relative",
                           }}
                         >
-                          <div
-                            className={`custom-dropdown-trigger ${isProviderDropdownOpen ? "open" : ""}`}
-                            onClick={() => {
-                              if (!isSwitchingProvider) {
-                                setIsProviderDropdownOpen(
-                                  !isProviderDropdownOpen,
-                                );
-                              }
-                            }}
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: "8px",
-                              flex: 1,
-                              opacity: isSwitchingProvider ? 0.7 : 1,
-                              pointerEvents: isSwitchingProvider
-                                ? "none"
-                                : "auto",
-                            }}
-                          >
-                            {isSwitchingProvider ? (
-                              <Loader2 size={15} className="spin" />
-                            ) : (
-                              getProviderIcon(activeProv) && (
-                                <img
-                                  src={getProviderIcon(activeProv)}
-                                  alt=""
-                                  style={{
-                                    width: "16px",
-                                    height: "16px",
-                                    borderRadius: "3px",
-                                    objectFit: "contain",
-                                  }}
-                                />
-                              )
-                            )}
-                            <span
-                              className="custom-dropdown-trigger-text"
-                              style={{ flex: 1 }}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <Select
+                              value={activeProv || ""}
+                              disabled={isSwitchingProvider}
+                              onValueChange={(nextProv) => {
+                                if (nextProv && nextProv !== activeProv) {
+                                  handleMovieProviderSelect(nextProv);
+                                }
+                              }}
                             >
-                              {isSwitchingProvider
-                                ? "Matching..."
-                                : activeProv === "local source"
-                                  ? "Local Source"
-                                  : formatProviderLabel(
-                                      activeProv,
-                                      installedMovies,
-                                    ) || "Select Extension"}
-                            </span>
-                            <ChevronDown
-                              className="custom-dropdown-chevron"
-                              size={16}
-                              style={{ flexShrink: 0 }}
-                            />
+                              <SelectTrigger className="w-full justify-between gap-2">
+                                <span className="flex min-w-0 flex-1 items-center gap-2 truncate">
+                                  {isSwitchingProvider ? (
+                                    <Loader2 size={15} className="spin shrink-0" />
+                                  ) : (
+                                    getProviderIcon(activeProv) && (
+                                      <img
+                                        src={getProviderIcon(activeProv)}
+                                        alt=""
+                                        style={{
+                                          width: "16px",
+                                          height: "16px",
+                                          borderRadius: "3px",
+                                          objectFit: "contain",
+                                          flexShrink: 0,
+                                        }}
+                                      />
+                                    )
+                                  )}
+                                  <SelectValue>
+                                    {isSwitchingProvider
+                                      ? "Matching..."
+                                      : activeProv === "local source"
+                                        ? "Local Source"
+                                        : formatProviderLabel(
+                                            activeProv,
+                                            installedMovies,
+                                          ) || "Select Extension"}
+                                  </SelectValue>
+                                </span>
+                              </SelectTrigger>
+                              <SelectContent className="z-[9999]">
+                                {installedMovies.map((p) => (
+                                  <SelectItem
+                                    key={p.provider}
+                                    value={p.provider}
+                                  >
+                                    <span className="flex items-center gap-2">
+                                      {getProviderIcon(p.provider) && (
+                                        <img
+                                          src={getProviderIcon(p.provider)}
+                                          alt=""
+                                          style={{
+                                            width: "16px",
+                                            height: "16px",
+                                            borderRadius: "3px",
+                                            objectFit: "contain",
+                                          }}
+                                        />
+                                      )}
+                                      <span>
+                                        {formatProviderLabel(
+                                          p.provider,
+                                          installedMovies,
+                                        )}
+                                      </span>
+                                    </span>
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
                           </div>
 
                           {activeProv &&
@@ -5409,45 +5305,6 @@ export default function InfoView({
                                 <Search size={13} />
                               </button>
                             )}
-
-                          {isProviderDropdownOpen && (
-                            <div className="custom-dropdown-menu">
-                              {installedMovies.map((p) => (
-                                <div
-                                  key={p.provider}
-                                  className={`custom-dropdown-item ${activeProv === p.provider ? "selected" : ""}`}
-                                  onClick={() => {
-                                    setIsProviderDropdownOpen(false);
-                                    handleMovieProviderSelect(p.provider);
-                                  }}
-                                  style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: "8px",
-                                  }}
-                                >
-                                  {getProviderIcon(p.provider) && (
-                                    <img
-                                      src={getProviderIcon(p.provider)}
-                                      alt=""
-                                      style={{
-                                        width: "16px",
-                                        height: "16px",
-                                        borderRadius: "3px",
-                                        objectFit: "contain",
-                                      }}
-                                    />
-                                  )}
-                                  <span>
-                                    {formatProviderLabel(
-                                      p.provider,
-                                      installedMovies,
-                                    )}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
                         </div>
                       );
                     }
@@ -5464,59 +5321,41 @@ export default function InfoView({
 
                   if (validLinked.length > 1) {
                     return (
-                      <>
-                        <div
-                          className={`custom-dropdown-trigger ${isProviderDropdownOpen ? "open" : ""}`}
-                          onClick={() =>
-                            setIsProviderDropdownOpen(!isProviderDropdownOpen)
+                      <Select
+                        value={activeProv || ""}
+                        onValueChange={(nextProv) => {
+                          const target = validLinked.find(
+                            (p) => p.provider === nextProv,
+                          );
+                          if (target) {
+                            handleProviderSwitch(target.id, target.provider);
                           }
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "8px",
-                          }}
-                        >
-                          {getProviderIcon(activeProv) && (
-                            <img
-                              src={getProviderIcon(activeProv)}
-                              alt=""
-                              style={{
-                                width: "16px",
-                                height: "16px",
-                                borderRadius: "3px",
-                                objectFit: "contain",
-                              }}
-                            />
-                          )}
-                          <span
-                            className="custom-dropdown-trigger-text"
-                            style={{ flex: 1 }}
-                          >
-                            {formatProviderLabel(activeProv, validLinked)}
-                          </span>
-                          <ChevronDown
-                            className="custom-dropdown-chevron"
-                            size={16}
-                            style={{ flexShrink: 0 }}
-                          />
-                        </div>
-
-                        {isProviderDropdownOpen && (
-                          <div className="custom-dropdown-menu">
-                            {validLinked.map((p) => (
-                              <div
-                                key={p.provider}
-                                className={`custom-dropdown-item ${activeProv === p.provider ? "selected" : ""}`}
-                                onClick={() => {
-                                  handleProviderSwitch(p.id, p.provider);
-                                  setIsProviderDropdownOpen(false);
-                                }}
+                        }}
+                      >
+                        <SelectTrigger className="w-full justify-between gap-2">
+                          <span className="flex min-w-0 flex-1 items-center gap-2 truncate">
+                            {getProviderIcon(activeProv) && (
+                              <img
+                                src={getProviderIcon(activeProv)}
+                                alt=""
                                 style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: "8px",
+                                  width: "16px",
+                                  height: "16px",
+                                  borderRadius: "3px",
+                                  objectFit: "contain",
+                                  flexShrink: 0,
                                 }}
-                              >
+                              />
+                            )}
+                            <SelectValue>
+                              {formatProviderLabel(activeProv, validLinked)}
+                            </SelectValue>
+                          </span>
+                        </SelectTrigger>
+                        <SelectContent className="z-[9999]">
+                          {validLinked.map((p) => (
+                            <SelectItem key={p.provider} value={p.provider}>
+                              <span className="flex items-center gap-2">
                                 {getProviderIcon(p.provider) && (
                                   <img
                                     src={getProviderIcon(p.provider)}
@@ -5532,11 +5371,11 @@ export default function InfoView({
                                 <span>
                                   {formatProviderLabel(p.provider, validLinked)}
                                 </span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </>
+                              </span>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     );
                   } else if (activeProv) {
                     return (
@@ -6027,10 +5866,12 @@ export default function InfoView({
           };
 
           const renderRelationCard = (rel, idx) => (
-            <div
+            <ToastSurface
               key={`rel-${rel.targetType}-${rel.malid || idx}-${rel.relationType || ""}`}
+              glass={{ radius: 14, blur: 1, refraction: 70, bezel: 16 }}
               onClick={() => handleOpenRelatedItem(rel, rel.targetType)}
-              className={`relation-card ${rel.watched ? "is-watched" : ""}`}
+              className={`relation-card-liqui ${rel.watched ? "is-watched" : ""}`}
+              contentClassName="flex items-center gap-3 p-2.5"
             >
               <img
                 src={rel.image || "/images/image-404.png"}
@@ -6046,12 +5887,12 @@ export default function InfoView({
                   {renderProgressLabel(rel, rel.targetType)}
                 </div>
               </div>
-            </div>
+            </ToastSurface>
           );
 
           return (
             <div className="relations-section">
-              <div className="relations-bar">
+              <div className="relations-bar glass-panel">
                 <button
                   type="button"
                   onClick={() => setRelationsExpanded((v) => !v)}
@@ -6088,7 +5929,7 @@ export default function InfoView({
               {relationsExpanded && (
                 <div className="relations-expanded-body">
                   {showWatchOrder && (
-                    <div>
+                    <div className="relations-group-panel glass-panel">
                       <div className="relations-group-title">
                         Full Watch Order
                       </div>
@@ -6098,19 +5939,26 @@ export default function InfoView({
                             details?.malid &&
                             Number(entry.malid) === Number(details.malid);
                           return (
-                            <div
+                            <ToastSurface
                               key={`wo-${entry.malid}-${idx}`}
+                              glass={{
+                                radius: 14,
+                                blur: 1,
+                                refraction: 70,
+                                bezel: 16,
+                              }}
                               onClick={() => {
                                 if (!isCurrent)
                                   handleOpenRelatedItem(entry, type);
                               }}
-                              className={`relation-card ${
+                              className={`relation-card-liqui ${
                                 isCurrent
                                   ? "is-current"
                                   : entry.watched
                                     ? "is-watched"
                                     : ""
                               }`}
+                              contentClassName="flex items-center gap-3 p-2.5"
                             >
                               <img
                                 src={entry.image || "/images/image-404.png"}
@@ -6128,7 +5976,7 @@ export default function InfoView({
                                   {renderProgressLabel(entry, type)}
                                 </div>
                               </div>
-                            </div>
+                            </ToastSurface>
                           );
                         })}
                       </div>
@@ -6136,7 +5984,7 @@ export default function InfoView({
                   )}
 
                   {showSameRelated && (
-                    <div>
+                    <div className="relations-group-panel glass-panel">
                       <div className="relations-group-title">
                         Related {type}
                       </div>
@@ -6147,7 +5995,7 @@ export default function InfoView({
                   )}
 
                   {showOppositeRelated && (
-                    <div>
+                    <div className="relations-group-panel glass-panel">
                       <div className="relations-group-title">
                         Related {oppositeType}
                       </div>
@@ -6203,28 +6051,31 @@ export default function InfoView({
           )}
         </div>
         {episodesOrChapters.length > 0 && (
-          <div className="bulk-actions">
+          <div className="bulk-actions glass-panel">
             {/* In-Page Search Input */}
-            <div className="search-wrapper">
-              <Search size={14} className="search-icon" />
-              <input
+            <Field className="search-wrapper min-w-[200px]">
+              <FieldControl
                 type="text"
                 placeholder={
                   type === "Manga" ? "Search chapter..." : "Search episode..."
                 }
                 value={episodeSearchQuery}
                 onChange={(e) => setEpisodeSearchQuery(e.target.value)}
-                className="search-input-box"
+                start={<Search size={14} />}
+                end={
+                  episodeSearchQuery ? (
+                    <button
+                      type="button"
+                      onClick={() => setEpisodeSearchQuery("")}
+                      className="btn-search-clear"
+                      style={{ position: "static", transform: "none" }}
+                    >
+                      <X size={12} />
+                    </button>
+                  ) : null
+                }
               />
-              {episodeSearchQuery && (
-                <button
-                  onClick={() => setEpisodeSearchQuery("")}
-                  className="btn-search-clear"
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
+            </Field>
             {/* Sort & Sub/Dub Controls Row */}
             <div className="sort-subdub-row">
               {/* Sort Selector */}
@@ -6426,9 +6277,10 @@ export default function InfoView({
                   </>
                 )}
                 {numToDownload > 0 && (
-                  <button
+                  <Button
+                    variant="accent"
+                    size="sm"
                     onClick={() => handleDownload()}
-                    className="btn-download-all"
                     disabled={probingDownloadId !== null}
                   >
                     <Download size={16} />
@@ -6437,7 +6289,7 @@ export default function InfoView({
                         ? "Checking sources..."
                         : `Download Checked (${numToDownload})`}
                     </span>
-                  </button>
+                  </Button>
                 )}
                 {numToDelete > 0 && (
                   <button
@@ -6642,7 +6494,17 @@ export default function InfoView({
                     <>
                       {isDownloaded(item.number, null, item.season) ? (
                         <div className="badge-and-action">
-                          <button
+                          <Button
+                            variant="accent"
+                            size="sm"
+                            glass={{
+                              radius: 10,
+                              blur: 1,
+                              refraction: 45,
+                              bezel: 10,
+                              contentClassName:
+                                "!px-2.5 !py-1.5 !text-[11px] !font-bold",
+                            }}
                             onClick={(e) => {
                               e.stopPropagation();
                               const downloadedLang =
@@ -6669,12 +6531,11 @@ export default function InfoView({
                                 item.season || 1,
                               );
                             }}
-                            className="badge-subdub sub"
                             title="Play Downloaded Episode"
                           >
                             <Play size={11} fill="currentColor" />
                             <span>PLAY</span>
-                          </button>
+                          </Button>
                           {enableCast && (
                             <button
                               onClick={(e) => {
@@ -6788,7 +6649,17 @@ export default function InfoView({
                             showOnlineActions && (
                               <div className="badge-and-action">
                                 {type === "Movies" ? (
-                                  <button
+                                  <Button
+                                    variant="accent"
+                                    size="sm"
+                                    glass={{
+                                      radius: 10,
+                                      blur: 1,
+                                      refraction: 45,
+                                      bezel: 10,
+                                      contentClassName:
+                                        "!px-2.5 !py-1.5 !text-[11px] !font-bold",
+                                    }}
                                     onClick={(e) => {
                                       e.stopPropagation();
                                       onWatch(
@@ -6805,12 +6676,11 @@ export default function InfoView({
                                         item.season || 1,
                                       );
                                     }}
-                                    className="badge-subdub sub"
                                     title="Play Episode"
                                   >
                                     <Play size={11} fill="currentColor" />
                                     <span>PLAY</span>
-                                  </button>
+                                  </Button>
                                 ) : (
                                   itemLangs.map((langKey) => {
                                     let label = langKey.toUpperCase();
@@ -6830,8 +6700,24 @@ export default function InfoView({
                                     else if (langKey === "play") label = "PLAY";
 
                                     return (
-                                      <button
+                                      <Button
                                         key={langKey}
+                                        variant={
+                                          langKey === "dub" ||
+                                          langKey === "softdub" ||
+                                          langKey === "soft_dub"
+                                            ? "glass"
+                                            : "accent"
+                                        }
+                                        size="sm"
+                                        glass={{
+                                          radius: 10,
+                                          blur: 1,
+                                          refraction: 45,
+                                          bezel: 10,
+                                          contentClassName:
+                                            "!px-2.5 !py-1.5 !text-[11px] !font-bold",
+                                        }}
                                         onClick={(e) => {
                                           e.stopPropagation();
                                           onWatch(
@@ -6848,21 +6734,29 @@ export default function InfoView({
                                             item.season || 1,
                                           );
                                         }}
-                                        className={`badge-subdub ${langKey}`}
                                         title={`Play ${label}`}
                                       >
                                         <Play size={11} fill="currentColor" />
                                         <span>{label}</span>
-                                      </button>
+                                      </Button>
                                     );
                                   })
                                 )}
-                                <button
+                                <Button
+                                  variant="glass"
+                                  size="sm"
+                                  glass={{
+                                    radius: 10,
+                                    blur: 1,
+                                    refraction: 45,
+                                    bezel: 10,
+                                    contentClassName:
+                                      "!px-2.5 !py-1.5 !text-[11px] !font-bold",
+                                  }}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleDownload(item);
                                   }}
-                                  className="badge-subdub download-btn"
                                   title="Download Episode"
                                   disabled={probingDownloadId !== null}
                                 >
@@ -6873,7 +6767,7 @@ export default function InfoView({
                                       ? "CHECKING..."
                                       : "DOWNLOAD"}
                                   </span>
-                                </button>
+                                </Button>
                                 {enableCast && (
                                   <button
                                     onClick={(e) => {
@@ -7018,17 +6912,26 @@ export default function InfoView({
                                   <BookOpen size={11} />
                                   <span>READ</span>
                                 </button>
-                                <button
+                                <Button
+                                  variant="glass"
+                                  size="sm"
+                                  glass={{
+                                    radius: 10,
+                                    blur: 1,
+                                    refraction: 45,
+                                    bezel: 10,
+                                    contentClassName:
+                                      "!px-2.5 !py-1.5 !text-[11px] !font-bold",
+                                  }}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleDownload(item);
                                   }}
-                                  className="badge-subdub download-btn"
                                   title="Download Chapter"
                                 >
                                   <Download size={11} />
                                   <span>DOWNLOAD</span>
-                                </button>
+                                </Button>
                               </div>
                             )
                           );
@@ -8111,6 +8014,131 @@ export default function InfoView({
           </div>
         </div>
       )}
+
+      <Dialog
+        open={Boolean(downloadOptionsModal)}
+        onOpenChange={(open) => {
+          if (!open) setDownloadOptionsModal(null);
+        }}
+      >
+        <DialogContent className="max-w-sm">
+          <DialogTitle>Download Options</DialogTitle>
+          {downloadOptionsModal?.description && (
+            <DialogDescription>
+              {downloadOptionsModal.description}
+            </DialogDescription>
+          )}
+          {downloadOptionsModal && (
+            <div className="mt-4 flex max-h-[60vh] flex-col gap-3 overflow-y-auto pr-0.5">
+              {(downloadOptionsModal.langOptions.length > 1 ||
+                downloadOptionsModal.useAudioTrackPills) && (
+                <Listbox
+                  value={downloadOptionsModal.selectedLang}
+                  onValueChange={(nextVal) => {
+                    if (nextVal !== undefined) {
+                      setDownloadOptionsModal((prev) =>
+                        prev ? { ...prev, selectedLang: nextVal } : prev,
+                      );
+                    }
+                  }}
+                >
+                  <ListboxList>
+                    <ListboxGroup>
+                      <ListboxGroupLabel>
+                        {downloadOptionsModal.useAudioTrackPills
+                          ? "Audio Track"
+                          : "Language Version"}
+                      </ListboxGroupLabel>
+                      {downloadOptionsModal.langOptions.map((opt) => (
+                        <ListboxItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </ListboxItem>
+                      ))}
+                    </ListboxGroup>
+                  </ListboxList>
+                </Listbox>
+              )}
+
+              {downloadOptionsModal.subtitleOptions.length > 0 && (
+                <Listbox
+                  value={downloadOptionsModal.selectedSub}
+                  onValueChange={(nextVal) => {
+                    if (nextVal !== undefined) {
+                      setDownloadOptionsModal((prev) =>
+                        prev ? { ...prev, selectedSub: nextVal } : prev,
+                      );
+                    }
+                  }}
+                >
+                  <ListboxList>
+                    <ListboxGroup>
+                      <ListboxGroupLabel>Subtitles</ListboxGroupLabel>
+                      {downloadOptionsModal.subtitleOptions.map((opt) => (
+                        <ListboxItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </ListboxItem>
+                      ))}
+                    </ListboxGroup>
+                  </ListboxList>
+                </Listbox>
+              )}
+
+              <Listbox
+                value={downloadOptionsModal.selectedQuality}
+                onValueChange={(nextVal) => {
+                  if (nextVal !== undefined) {
+                    setDownloadOptionsModal((prev) =>
+                      prev ? { ...prev, selectedQuality: nextVal } : prev,
+                    );
+                  }
+                }}
+              >
+                <ListboxList>
+                  <ListboxGroup>
+                    <ListboxGroupLabel>Video Quality</ListboxGroupLabel>
+                    {downloadOptionsModal.qualityOptions.map((opt) => (
+                      <ListboxItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </ListboxItem>
+                    ))}
+                  </ListboxGroup>
+                </ListboxList>
+              </Listbox>
+
+              <Listbox
+                value=""
+                onValueChange={() => {
+                  const modal = downloadOptionsModal;
+                  setDownloadOptionsModal(null);
+                  submitDownloadRequest({
+                    singleItem: modal.singleItem,
+                    chosenLang: modal.useAudioTrackPills
+                      ? [modal.selectedLang]
+                      : modal.selectedLang,
+                    chosenQuality: modal.selectedQuality,
+                    chosenSubtitles:
+                      modal.subtitleOptions.length > 0 && modal.selectedSub
+                        ? [modal.selectedSub]
+                        : null,
+                    useAudioTrackPills: modal.useAudioTrackPills,
+                    probedSubtitleTracks: modal.probedSubtitleTracks,
+                    miruroDownloadPref: modal.miruroDownloadPref,
+                  });
+                }}
+              >
+                <ListboxList>
+                  <ListboxItem
+                    value="__confirm_download__"
+                    className="font-semibold text-emerald-400 hover:text-emerald-300"
+                  >
+                    Download
+                  </ListboxItem>
+                </ListboxList>
+              </Listbox>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

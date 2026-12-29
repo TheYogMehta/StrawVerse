@@ -262,6 +262,18 @@ export function applyThemeVars(s = {}) {
       root.style.setProperty("--catalog-columns", s.catalogColumns);
     }
   }
+  if (s.compactLongSeriesNames !== undefined) {
+    if (s.compactLongSeriesNames) {
+      root.setAttribute("data-compact-long-titles", "true");
+    } else {
+      root.removeAttribute("data-compact-long-titles");
+    }
+    window.dispatchEvent(
+      new CustomEvent("strawverse-compact-titles-change", {
+        detail: { enabled: Boolean(s.compactLongSeriesNames) },
+      }),
+    );
+  }
   if (s.themePreset !== undefined) {
     // Lets a preset carry its own touches in CSS (see the Cosmic block in index.css).
     if (s.themePreset && s.themePreset !== "custom") {

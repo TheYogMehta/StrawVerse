@@ -1,3 +1,9 @@
+.schedule-header-actions {
+  grid-column: 2 / -1;
+  justify-content: flex-end;
+  width: 100%;
+}
+
 .schedule-tabs {
   display: inline-flex;
   align-items: center;

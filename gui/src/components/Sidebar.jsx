@@ -82,13 +82,41 @@ export default function Sidebar({
 
   useEffect(() => {
     const el = tabBarShellRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => {
-      const width = entries[0]?.contentRect?.width;
-      if (width > 0) setTabBarWidth(width);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
+    if (!el || typeof window === "undefined") {
+      document.documentElement.style.removeProperty("--mobile-taskbar-height");
+      return;
+    }
+
+    const updateMetrics = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0) setTabBarWidth(rect.width);
+      // Distance from the top of the floating taskbar to the bottom of the viewport
+      // (includes the bar's own height, bottom margin, and Android safe-area inset).
+      if (rect.height > 0) {
+        const occupiedBottom = Math.ceil(
+          Math.max(rect.height, window.innerHeight - rect.top),
+        );
+        document.documentElement.style.setProperty(
+          "--mobile-taskbar-height",
+          `${occupiedBottom}px`,
+        );
+      }
+    };
+
+    updateMetrics();
+    const ro =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(updateMetrics)
+        : null;
+    if (ro) ro.observe(el);
+    window.addEventListener("resize", updateMetrics);
+    window.addEventListener("orientationchange", updateMetrics);
+
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener("resize", updateMetrics);
+      window.removeEventListener("orientationchange", updateMetrics);
+    };
   }, [isMobile]);
 
   const menuItems = [

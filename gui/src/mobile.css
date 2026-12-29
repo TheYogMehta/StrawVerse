@@ -44,7 +44,7 @@
   }
 
   /* Allow scrollable views to flow visibly beneath the floating TabBar while still
-     letting the final item scroll clear of the bar to be tapped. */
+     letting the final item scroll completely clear above the taskbar. */
   html .catalog-wrapper,
   html .settings-wrapper,
   html .downloads-tracker-container,
@@ -52,7 +52,10 @@
   html .logs-wrapper,
   html .subgen-wrapper,
   html .info-wrapper {
-    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important;
+    padding-bottom: calc(
+      var(--mobile-taskbar-height, calc(104px + env(safe-area-inset-bottom, 0px))) +
+        16px
+    ) !important;
   }
 
   /* ---------------------------------------------------------------- */
@@ -148,11 +151,109 @@
   }
 
   /* ---------------------------------------------------------------- */
-  /* Catalog (Home / Discover)                                         */
+  /* Catalog (Home / Discover / Filters / Schedule) & Downloads        */
   /* ---------------------------------------------------------------- */
+  html .catalog-sticky-top:has(.catalog-header),
+  html .catalog-sticky-top:has(.tracker-header),
+  html .catalog-sticky-top:has(.market-header) {
+    display: block !important;
+    position: static !important;
+    top: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 10px 0 14px 0 !important;
+    flex-shrink: 0 !important;
+  }
+
+  html .market-header {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  html .market-header-row {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  html .market-title {
+    font-size: 26px !important;
+    font-weight: 800 !important;
+    letter-spacing: -0.5px !important;
+    margin: 0 !important;
+    width: 100% !important;
+    background: var(--lq-tint) !important;
+    border: 1px solid var(--lq-rim-lo) !important;
+    border-radius: 20px !important;
+    padding: 10px 14px !important;
+    box-shadow: inset 0 1px 0 var(--lq-rim-hi), var(--lq-shadow) !important;
+    box-sizing: border-box !important;
+  }
+
   html .catalog-header {
-    gap: 10px;
-    margin-bottom: 12px;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    height: auto !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    gap: 10px !important;
+    margin: 0 !important;
+    flex-shrink: 0 !important;
+  }
+
+  html .tracker-header {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    height: auto !important;
+    min-height: 0 !important;
+    gap: 10px !important;
+    margin: 0 !important;
+    flex-shrink: 0 !important;
+  }
+
+  html .tracker-title-group {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    width: 100% !important;
+    height: auto !important;
+    background: var(--lq-tint) !important;
+    border: 1px solid var(--lq-rim-lo) !important;
+    border-radius: 20px !important;
+    padding: 10px 14px !important;
+    box-shadow: inset 0 1px 0 var(--lq-rim-hi), var(--lq-shadow) !important;
+    box-sizing: border-box !important;
+  }
+
+  html .tracker-header .header-actions {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    gap: 8px !important;
+    width: 100% !important;
+    height: auto !important;
+    background: var(--lq-tint) !important;
+    border: 1px solid var(--lq-rim-lo) !important;
+    border-radius: 20px !important;
+    padding: 10px 12px !important;
+    box-shadow: inset 0 1px 0 var(--lq-rim-hi), var(--lq-shadow) !important;
+    box-sizing: border-box !important;
   }
 
   html .desktop-only {
@@ -168,6 +269,32 @@
     align-items: center !important;
     justify-content: space-between !important;
     width: 100% !important;
+    height: auto !important;
+    background: var(--lq-tint) !important;
+    border: 1px solid var(--lq-rim-lo) !important;
+    border-radius: 20px !important;
+    padding: 10px 14px !important;
+    box-shadow: inset 0 1px 0 var(--lq-rim-hi), var(--lq-shadow) !important;
+    box-sizing: border-box !important;
+  }
+
+  html .header-search-section {
+    display: flex !important;
+    width: 100% !important;
+    height: auto !important;
+    background: var(--lq-tint) !important;
+    border: 1px solid var(--lq-rim-lo) !important;
+    border-radius: 20px !important;
+    padding: 10px 12px !important;
+    box-shadow: inset 0 1px 0 var(--lq-rim-hi), var(--lq-shadow) !important;
+    box-sizing: border-box !important;
+  }
+
+  html .search-and-filter-wrapper {
+    flex-wrap: wrap !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    gap: 8px !important;
   }
 
   html .mobile-only:has(.header-type-dropdown),
@@ -204,8 +331,10 @@
   }
 
   html .search-form {
-    width: 100%;
-    max-width: 100%;
+    width: 100% !important;
+    max-width: 100% !important;
+    flex: 1 1 100% !important;
+    min-width: 0 !important;
   }
 
   html .content-grid {
@@ -237,7 +366,10 @@
   }
 
   html .items-section {
-    padding-bottom: calc(90px + env(safe-area-inset-bottom, 0px)) !important;
+    padding-bottom: calc(
+      var(--mobile-taskbar-height, calc(104px + env(safe-area-inset-bottom, 0px))) +
+        16px
+    ) !important;
   }
 
   html .details-grid {
@@ -441,28 +573,27 @@
     max-width: 100vw !important;
     width: 100% !important;
     box-sizing: border-box !important;
-    padding: 12px 14px !important;
-  }
-
-  html .market-header-row {
-    flex-direction: column !important;
-    align-items: stretch !important;
-    gap: 12px !important;
-    width: 100% !important;
-    box-sizing: border-box !important;
-  }
-
-  html .market-title {
-    font-size: 20px !important;
-    margin: 0 !important;
+    padding-top: 12px !important;
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+    padding-bottom: calc(
+      var(--mobile-taskbar-height, calc(104px + env(safe-area-inset-bottom, 0px))) +
+        16px
+    ) !important;
   }
 
   html .market-header-actions {
     display: flex !important;
     flex-wrap: wrap !important;
     align-items: center !important;
+    justify-content: flex-end !important;
     gap: 8px !important;
     width: 100% !important;
+    background: var(--lq-tint) !important;
+    border: 1px solid var(--lq-rim-lo) !important;
+    border-radius: 20px !important;
+    padding: 10px 12px !important;
+    box-shadow: inset 0 1px 0 var(--lq-rim-hi), var(--lq-shadow) !important;
     box-sizing: border-box !important;
   }
 
@@ -504,7 +635,13 @@
     overflow-x: hidden !important;
     width: 100% !important;
     max-width: 100% !important;
-    padding: 0 12px 16px 12px !important;
+    padding-top: 0 !important;
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+    padding-bottom: calc(
+      var(--mobile-taskbar-height, calc(104px + env(safe-area-inset-bottom, 0px))) +
+        16px
+    ) !important;
     box-sizing: border-box !important;
   }
 
@@ -720,7 +857,13 @@
   }
 
   html .catalog-sticky-top {
+    display: block !important;
     position: static !important;
+    top: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin-bottom: 14px !important;
+    flex-shrink: 0 !important;
   }
 
   html ::-webkit-scrollbar {
