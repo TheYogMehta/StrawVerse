@@ -1,6 +1,6 @@
 <h6 align="right">Supports Android, Windows, Linux & macOS</h6>
 <h1 align="center">
-  <img src="assets/header_banner.svg" alt="StrawVerse Header - Fast Open Source Anime & Manga Downloader" width="100%">
+  <img src="assets/header_banner.webp" alt="StrawVerse Header - Fast Open Source Anime & Manga Downloader" width="100%">
 </h1>
 
 # StrawVerse
