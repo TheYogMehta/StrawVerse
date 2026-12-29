@@ -1327,7 +1327,7 @@ async function fetchAggregatedMarketplace(activeType = "Anime") {
             repoId: itemRepoId,
             repoBaseUrl: item.url || repo.rawBaseUrl,
             codeUrl: item.url || null,
-            logo: proxiedLogo,
+            icon: proxiedLogo,
             verified: repo.isHub ? true : !!repo.isDefault,
             uniqueId: `${itemRepoId}/${item.name}`,
             isDefaultRepo: !!repo.isDefault,
