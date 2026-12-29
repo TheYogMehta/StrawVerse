@@ -1,8 +1,14 @@
 import Swal from "sweetalert2";
+import { openConfirmDialog } from "@/components/custom/confirmDialogStore";
 
 const THEME = {
-  background: "var(--bg-secondary)",
-  color: "var(--text-main)",
+  background: "var(--lq-tint, var(--bg-secondary))",
+  color: "var(--lq-text, var(--text-main))",
+  customClass: {
+    popup: "m3-glass-swal-popup",
+    confirmButton: "m3-glass-swal-confirm",
+    cancelButton: "m3-glass-swal-cancel",
+  },
 };
 
 export const swalSuccess = (title, text) =>
@@ -11,7 +17,7 @@ export const swalSuccess = (title, text) =>
     title,
     text,
     icon: "success",
-    confirmButtonColor: "var(--accent)",
+    confirmButtonColor: "var(--md-sys-color-primary, var(--accent))",
   });
 
 export const swalError = (title, text) =>
@@ -20,21 +26,18 @@ export const swalError = (title, text) =>
     title,
     text,
     icon: "error",
-    confirmButtonColor: "var(--accent)",
+    confirmButtonColor: "var(--md-sys-color-primary, var(--accent))",
   });
 
 export const swalConfirm = (title, text, confirmText = "Yes") =>
-  Swal.fire({
-    ...THEME,
+  openConfirmDialog({
     title,
     text,
-    icon: "warning",
-    showCancelButton: true,
-    confirmButtonText: confirmText,
-    cancelButtonText: "Cancel",
-    confirmButtonColor: "var(--danger)",
-    cancelButtonColor: "var(--bg-tertiary)",
+    confirmText,
+    cancelText: "Cancel",
+    variant: "danger",
   });
+
 // fallow-ignore-next-line unused-export
 export const swalInfo = (title, text) =>
   Swal.fire({
@@ -42,5 +45,5 @@ export const swalInfo = (title, text) =>
     title,
     text,
     icon: "info",
-    confirmButtonColor: "var(--accent)",
+    confirmButtonColor: "var(--md-sys-color-primary, var(--accent))",
   });

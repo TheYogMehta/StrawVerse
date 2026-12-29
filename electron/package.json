@@ -1,6 +1,6 @@
 {
   "name": "strawverse",
-  "version": "13.0.1",
+  "version": "14.0.0",
   "description": "Download anime in batches & its fast :3",
   "main": "gui.js",
   "scripts": {
@@ -34,6 +34,9 @@
     "files": [
       "**/*",
       "!node_modules/ffmpeg-static/**/*",
+      "!cli.test.js",
+      "!cli-menu.test.js",
+      "!strawverse-cli.cmd",
       {
         "from": "../backend",
         "to": "backend",
@@ -60,7 +63,13 @@
         }
       ],
       "artifactName": "StrawVerse.Setup.${version}.exe",
-      "icon": "assets/luffy.ico"
+      "icon": "assets/luffy.ico",
+      "extraFiles": [
+        {
+          "from": "strawverse-cli.cmd",
+          "to": "strawverse-cli.cmd"
+        }
+      ]
     },
     "publish": {
       "provider": "github",
@@ -112,6 +121,9 @@
       "category": "public.app-category.entertainment",
       "icon": "assets/luffy.icns",
       "identity": null,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "StrawVerse uses the microphone for voice chat in Watch Together rooms."
+      },
       "artifactName": "StrawVerse-${version}-mac-arm64.${ext}"
     },
     "dmg": {
@@ -163,7 +175,8 @@
     "iso-639-1": "^3.1.5",
     "jszip": "^3.10.1",
     "node-cache": "^5.1.2",
-    "winston": "^3.19.0"
+    "winston": "^3.19.0",
+    "ws": "^8.23.3"
   },
   "devDependencies": {
     "electron": "^42.11.16",

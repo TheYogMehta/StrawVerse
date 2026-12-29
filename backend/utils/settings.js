@@ -103,6 +103,12 @@ async function settingupdate(newSettings = {}) {
       if (v === undefined) continue;
       if (k === "downloadContainer") {
         config[k] = v === "mkv" ? "mkv" : "mp4";
+      } else if (k === "backgroundMode") {
+        config[k] = ["close", "minimize", "both"].includes(v) ? v : "off";
+      } else if (k === "watchTogetherServer") {
+        const server =
+          typeof v === "string" ? v.trim().replace(/\/+$/, "") : "";
+        config[k] = /^https?:\/\/[^\s]+$/i.test(server) ? server : "";
       } else if (k === "castHwEncoder") {
         const normEnc = String(v || "auto").toLowerCase();
         config[k] = validEncoders.has(normEnc) ? normEnc : "auto";
@@ -337,8 +343,18 @@ async function settingfetch() {
       changes = true;
     }
 
+    if (!config?.hasOwnProperty("enableSubGenerator")) {
+      config.enableSubGenerator = false;
+      changes = true;
+    }
+
     if (!config?.hasOwnProperty("enableCast")) {
       config.enableCast = false;
+      changes = true;
+    }
+
+    if (!config?.hasOwnProperty("enableDownloadAll")) {
+      config.enableDownloadAll = false;
       changes = true;
     }
 
@@ -483,7 +499,9 @@ async function SettingsLoad() {
             malDiscordProfile: false,
             imageCacheSizeLimit: 5,
             developerMode: false,
+            enableSubGenerator: false,
             enableCast: false,
+            enableDownloadAll: false,
             autoSkipIntro: true,
             autoPlayNextEpisode: true,
             subFontSize: 46,
@@ -550,8 +568,16 @@ async function SettingsLoad() {
       config.developerMode = false;
     }
 
+    if (config && !config.hasOwnProperty("enableSubGenerator")) {
+      config.enableSubGenerator = false;
+    }
+
     if (config && !config.hasOwnProperty("enableCast")) {
       config.enableCast = false;
+    }
+
+    if (config && !config.hasOwnProperty("enableDownloadAll")) {
+      config.enableDownloadAll = false;
     }
 
     if (config && !config.hasOwnProperty("upscalePreset")) {
@@ -746,6 +772,11 @@ async function CheckScrapperFolderExists() {
 // --- Extension Security & Multi-Repo Marketplace Utilities ---
 
 async function httpGetText(url, timeoutMs = 15000) {
+  const extraHeaders = String(url || "").includes(
+    "strawverse.theyogmehta.online/api/extensions/",
+  )
+    ? { "x-strawverse-client": "StrawVerse-App" }
+    : {};
   try {
     const client = global.axios || require("axios");
     const res = await client.get(url, {
@@ -754,6 +785,7 @@ async function httpGetText(url, timeoutMs = 15000) {
       headers: {
         "Cache-Control": "no-cache",
         Pragma: "no-cache",
+        ...extraHeaders,
       },
       transformResponse: [(data) => data],
     });
@@ -762,7 +794,11 @@ async function httpGetText(url, timeoutMs = 15000) {
     try {
       return await got(url, {
         timeout: { request: timeoutMs },
-        headers: { "Cache-Control": "no-cache", Pragma: "no-cache" },
+        headers: {
+          "Cache-Control": "no-cache",
+          Pragma: "no-cache",
+          ...extraHeaders,
+        },
       }).text();
     } catch (_) {
       throw axiosErr;
@@ -896,16 +932,16 @@ function validateExtensionSafety(code, repoOwner = "TheYogMehta") {
 }
 
 const DEFAULT_EXTENSION_REPO = {
-  id: "TheYogMehta/extensions",
-  owner: "TheYogMehta",
-  name: "extensions",
-  displayName: "Official Extensions",
-  url: "https://github.com/TheYogMehta/extensions",
+  id: "strawverse/hub",
+  owner: "StrawVerse",
+  name: "hub",
+  displayName: "StrawVerse Verified Hub",
+  url: "https://strawverse.theyogmehta.online/dev",
   marketplaceUrl:
-    "https://raw.githubusercontent.com/TheYogMehta/extensions/refs/heads/main/marketplace.json",
-  rawBaseUrl:
-    "https://raw.githubusercontent.com/TheYogMehta/extensions/refs/heads/main",
+    "https://strawverse.theyogmehta.online/api/extensions/marketplace",
+  rawBaseUrl: "https://strawverse.theyogmehta.online/api/extensions/code",
   isDefault: true,
+  isHub: true,
 };
 
 function parseExtensionRepoUrl(inputUrl) {
@@ -1224,18 +1260,24 @@ async function restoreDefaultExtensionRepo() {
   return { success: true, repos: updated };
 }
 
+const HUB_EXTENSION_REPO = {
+  id: "strawverse/hub",
+  owner: "StrawVerse",
+  name: "hub",
+  displayName: "StrawVerse Verified",
+  url: "https://strawverse.theyogmehta.online/dev",
+  marketplaceUrl:
+    "https://strawverse.theyogmehta.online/api/extensions/marketplace",
+  rawBaseUrl: "https://strawverse.theyogmehta.online/api/extensions/code",
+  isDefault: true,
+  isHub: true,
+};
+
 async function fetchAggregatedMarketplace(activeType = "Anime") {
-  const repos = getExtensionRepos();
+  const repos = [HUB_EXTENSION_REPO];
   const aggregated = [];
   const norm = String(activeType || "").toLowerCase();
   const isMovies = norm === "movies" || norm === "movies-tvshows";
-
-  if (!repos || repos.length === 0) {
-    return {
-      items: [],
-      repos: [],
-    };
-  }
 
   const results = await Promise.allSettled(
     repos.map(async (repo) => {
@@ -1250,7 +1292,11 @@ async function fetchAggregatedMarketplace(activeType = "Anime") {
               ? data.Movies
               : [];
         } else {
-          list = Array.isArray(data[activeType]) ? data[activeType] : [];
+          list = Array.isArray(data[activeType])
+            ? data[activeType]
+            : Array.isArray(data[norm])
+              ? data[norm]
+              : [];
         }
         const repoId = repo.id || `${repo.owner}/${repo.name}`;
         const repoName =
@@ -1258,17 +1304,36 @@ async function fetchAggregatedMarketplace(activeType = "Anime") {
         const repoOwner =
           repo.owner ||
           (repoId.includes("/") ? repoId.split("/")[0] : "custom");
-        return list.map((item) => ({
-          ...item,
-          type: isMovies ? "Movies" : activeType,
-          category: isMovies ? "movies-tvshows" : activeType,
-          repoOwner,
-          repoName,
-          repoId,
-          repoBaseUrl: repo.rawBaseUrl,
-          uniqueId: `${repoId}/${item.name}`,
-          isDefaultRepo: !!repo.isDefault,
-        }));
+        return list.map((item) => {
+          const itemOwner = item.author || item.repoOwner || repoOwner;
+          const itemRepoId = item.repoId || item.repo || repoId;
+          const itemRepoName = item.repo
+            ? String(item.repo).split("/")[1] || repoName
+            : repoName;
+          const rawLogo = item.logo || item.iconUrl || null;
+          const proxiedLogo =
+            rawLogo &&
+            String(rawLogo).includes(
+              "strawverse.theyogmehta.online/api/extensions/icon/",
+            )
+              ? `/api/image?url=${encodeURIComponent(rawLogo)}`
+              : rawLogo;
+          return {
+            ...item,
+            type: isMovies ? "Movies" : activeType,
+            category: isMovies ? "movies-tvshows" : activeType,
+            repoOwner: itemOwner,
+            repoName: itemRepoName,
+            repoId: itemRepoId,
+            repoBaseUrl: item.url || repo.rawBaseUrl,
+            codeUrl: item.url || null,
+            icon: proxiedLogo,
+            verified: repo.isHub ? true : !!repo.isDefault,
+            uniqueId: `${itemRepoId}/${item.name}`,
+            isDefaultRepo: !!repo.isDefault,
+            isHub: !!repo.isHub,
+          };
+        });
       } catch (err) {
         logger.warn(
           `[Marketplace] Failed to fetch marketplace for @${repo.owner}/${repo.name}: ${err.message}`,
@@ -1278,15 +1343,21 @@ async function fetchAggregatedMarketplace(activeType = "Anime") {
     }),
   );
 
+  const seen = new Set();
   for (const res of results) {
     if (res.status === "fulfilled" && Array.isArray(res.value)) {
-      aggregated.push(...res.value);
+      for (const item of res.value) {
+        const key = String(item.uniqueId || item.name || "").toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        aggregated.push(item);
+      }
     }
   }
 
   return {
     items: aggregated,
-    repos,
+    repos: [HUB_EXTENSION_REPO],
   };
 }
 
@@ -1870,11 +1941,14 @@ async function HandleExtensions(
       }
 
       const typeSub = isMovies ? "movies-tvshows" : canonicalType;
-      const candidateUrls = [
-        `${rawBase.replace(/\/$/, "")}/extensions/${typeSub}/${ExtensionName}.js`,
-        `${rawBase.replace(/\/$/, "")}/${typeSub}/${ExtensionName}.js`,
-      ];
-      if (isMovies) {
+      const isDirectHubCode = rawBase.includes("/api/extensions/code/");
+      const candidateUrls = isDirectHubCode
+        ? [rawBase]
+        : [
+            `${rawBase.replace(/\/$/, "")}/extensions/${typeSub}/${ExtensionName}.js`,
+            `${rawBase.replace(/\/$/, "")}/${typeSub}/${ExtensionName}.js`,
+          ];
+      if (!isDirectHubCode && isMovies) {
         candidateUrls.push(
           `${rawBase.replace(/\/$/, "")}/extensions/Movies/${ExtensionName}.js`,
           `${rawBase.replace(/\/$/, "")}/Movies/${ExtensionName}.js`,
@@ -1901,6 +1975,34 @@ async function HandleExtensions(
         };
       }
 
+      // SHA-256 integrity check for Hub downloads when expected hash is known
+      if (isDirectHubCode) {
+        try {
+          const updates = await getAvailableExtensionUpdates();
+          const matched = updates.find(
+            (u) =>
+              String(u.extName || "").toLowerCase() ===
+                String(ExtensionName || "").toLowerCase() ||
+              String(u.extId || "").toLowerCase() ===
+                String(ExtensionName || "").toLowerCase(),
+          );
+          if (matched?.sha256) {
+            const actualSha = require("crypto")
+              .createHash("sha256")
+              .update(response, "utf8")
+              .digest("hex");
+            if (actualSha !== matched.sha256) {
+              return {
+                type: "error",
+                title: "Integrity Check Failed",
+                message:
+                  "Downloaded extension SHA-256 hash did not match the server's approved hash.",
+              };
+            }
+          }
+        } catch (_) {}
+      }
+
       // Security Safety Check
       const safety = validateExtensionSafety(response, RepoOwner);
       if (!safety.safe) {
@@ -1915,6 +2017,7 @@ async function HandleExtensions(
       }
 
       await fs.promises.writeFile(extensionPath, response);
+      await clearAvailableExtensionUpdate(canonicalType, ExtensionName);
 
       // Auto-clean any legacy root scraper file if present
       if (fs.existsSync(legacyPath)) {
@@ -2344,6 +2447,66 @@ async function renameExistingMangaChapters(targetScheme) {
   }
 }
 
+async function getAvailableExtensionUpdates() {
+  try {
+    const row = await getKeyValue("Settings", "available_extension_updates");
+    const parsed = typeof row === "string" ? JSON.parse(row) : row;
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+async function saveAvailableExtensionUpdates(incoming = []) {
+  const existing = await getAvailableExtensionUpdates();
+  const byKey = new Map();
+  for (const item of existing) {
+    if (!item) continue;
+    const key = `${String(item.mediaType || "anime").toLowerCase()}:${String(item.extId || item.extName || "").toLowerCase()}`;
+    byKey.set(key, item);
+  }
+  for (const upd of incoming || []) {
+    if (!upd) continue;
+    const key = `${String(upd.mediaType || "anime").toLowerCase()}:${String(upd.extId || upd.extName || "").toLowerCase()}`;
+    byKey.set(key, {
+      ...upd,
+      notifiedAt: Date.now(),
+    });
+  }
+  const merged = Array.from(byKey.values());
+  await setKeyValue("Settings", "available_extension_updates", merged);
+  try {
+    global.sendToRenderer?.("extension-updates-changed", {
+      count: merged.length,
+      updates: merged,
+    });
+  } catch (_) {}
+  return merged;
+}
+
+async function clearAvailableExtensionUpdate(mediaType, extName) {
+  try {
+    const existing = await getAvailableExtensionUpdates();
+    const targetName = String(extName || "").toLowerCase();
+    const targetMedia = String(mediaType || "").toLowerCase();
+    const filtered = existing.filter((item) => {
+      const m = String(item.mediaType || "").toLowerCase();
+      const idMatch = String(item.extId || "").toLowerCase() === targetName;
+      const nameMatch = String(item.extName || "").toLowerCase() === targetName;
+      return !(m === targetMedia && (idMatch || nameMatch));
+    });
+    if (filtered.length !== existing.length) {
+      await setKeyValue("Settings", "available_extension_updates", filtered);
+      try {
+        global.sendToRenderer?.("extension-updates-changed", {
+          count: filtered.length,
+          updates: filtered,
+        });
+      } catch (_) {}
+    }
+  } catch (_) {}
+}
+
 module.exports = {
   settingupdate,
   settingfetch,
@@ -2356,6 +2519,9 @@ module.exports = {
   HandleExtensions,
   getScraperRoot,
   patchModulePaths,
+  getAvailableExtensionUpdates,
+  saveAvailableExtensionUpdates,
+  clearAvailableExtensionUpdate,
   disableWhatsNew,
   isLanguagePreferred,
   getEffectiveLogDir,

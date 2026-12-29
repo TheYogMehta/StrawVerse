@@ -22,12 +22,33 @@ const {
 
 test("episode number from both naming schemes", () => {
   assert.strictEqual(getEpisodeNumberFromFilename("5Ep.mp4"), 5);
-  assert.strictEqual(getEpisodeNumberFromFilename("Frieren - S01E05 [1080p].mp4"), 5);
-  // Leading digits in the title must not win over SxxExx
-  assert.strictEqual(getEpisodeNumberFromFilename("86 Eighty-Six - S02E11 [720p].mp4"), 11);
-  assert.strictEqual(getEpisodeNumberFromFilename("Show - S01E12.5 [1080p].mp4"), 12.5);
+  assert.strictEqual(
+    getEpisodeNumberFromFilename("Frieren - S01E05 [1080p].mp4"),
+    5,
+  );
+  // Leading digits in the title must not win over SxxExx or other episode formats
+  assert.strictEqual(
+    getEpisodeNumberFromFilename("86 Eighty-Six - S02E11 [720p].mp4"),
+    11,
+  );
+  assert.strictEqual(getEpisodeNumberFromFilename("86 - 01.mp4"), 1);
+  assert.strictEqual(getEpisodeNumberFromFilename("86 - 11 [1080p].mkv"), 11);
+  assert.strictEqual(getEpisodeNumberFromFilename("86 Episode 04.mp4"), 4);
+  assert.strictEqual(
+    getEpisodeNumberFromFilename("91 Days - 05 [1080p].mkv"),
+    5,
+  );
+  assert.strictEqual(getEpisodeNumberFromFilename("01.mp4"), 1);
+  assert.strictEqual(getEpisodeNumberFromFilename("12.5 [1080p].mkv"), 12.5);
+  assert.strictEqual(
+    getEpisodeNumberFromFilename("Show - S01E12.5 [1080p].mp4"),
+    12.5,
+  );
   assert.strictEqual(getEpisodeNumberFromFilename("Show - S1EP05.mp4"), 5);
-  assert.strictEqual(getEpisodeNumberFromFilename("One Piece - 1052.mp4"), 1052);
+  assert.strictEqual(
+    getEpisodeNumberFromFilename("One Piece - 1052.mp4"),
+    1052,
+  );
   assert.strictEqual(getEpisodeNumberFromFilename("Episode 04.mp4"), 4);
 });
 
@@ -139,6 +160,17 @@ test("single movie naming conversion and formatting", () => {
     "Breaking Bad - Episode 2.mp4",
   );
 
+  // queue.js passes ext: "" to get a bare base name (downloader adds the extension)
+  assert.strictEqual(
+    formatEpisodeFilename({
+      title: "One Piece",
+      epNum: 5,
+      namingScheme: "plex_jellyfin",
+      ext: "",
+    }),
+    "One Piece - S01E05",
+  );
+
   // formatEpisodeFilename delegates appropriately for movies
   assert.strictEqual(
     formatEpisodeFilename({
@@ -165,13 +197,22 @@ test("single movie naming conversion and formatting", () => {
 
 test("movie filenames do not false-positive as episode numbers", () => {
   assert.strictEqual(getEpisodeNumberFromFilename("Inception.mp4"), null);
-  assert.strictEqual(getEpisodeNumberFromFilename("Inception (2010).mp4"), null);
+  assert.strictEqual(
+    getEpisodeNumberFromFilename("Inception (2010).mp4"),
+    null,
+  );
   assert.strictEqual(
     getEpisodeNumberFromFilename("Inception (2010) [1080p].mp4"),
     null,
   );
-  assert.strictEqual(getEpisodeNumberFromFilename("Inception [1080p].mp4"), null);
-  assert.strictEqual(getEpisodeNumberFromFilename("Fight Club (1999).mkv"), null);
+  assert.strictEqual(
+    getEpisodeNumberFromFilename("Inception [1080p].mp4"),
+    null,
+  );
+  assert.strictEqual(
+    getEpisodeNumberFromFilename("Fight Club (1999).mkv"),
+    null,
+  );
 });
 
 test("movie match scoring and confidence ranking", () => {
@@ -186,20 +227,22 @@ test("movie match scoring and confidence ranking", () => {
     { title: "Inception", year: "2010", mediaType: "Movie" },
     [
       { id: "m1", title: "Inception", year: "2010", type: "Movie" },
-      { id: "m2", title: "Inception: The Cobol Job", year: "2010", type: "Movie" },
+      {
+        id: "m2",
+        title: "Inception: The Cobol Job",
+        year: "2010",
+        type: "Movie",
+      },
     ],
   );
   assert.strictEqual(clear.confidence, "high");
   assert.strictEqual(clear.match?.id, "m1");
 
   // Ambiguous remakes with same title & no year -> low confidence
-  const remake = rankMovieCandidates(
-    { title: "Dune", mediaType: "Movie" },
-    [
-      { id: "d1", title: "Dune", year: "1984", type: "Movie" },
-      { id: "d2", title: "Dune", year: "2021", type: "Movie" },
-    ],
-  );
+  const remake = rankMovieCandidates({ title: "Dune", mediaType: "Movie" }, [
+    { id: "d1", title: "Dune", year: "1984", type: "Movie" },
+    { id: "d2", title: "Dune", year: "2021", type: "Movie" },
+  ]);
   assert.strictEqual(remake.confidence, "low");
   assert.strictEqual(remake.match, null);
   assert.strictEqual(remake.candidates.length, 2);
@@ -255,7 +298,11 @@ test("detectIsSingleMovie distinguishes standalone movies from series", () => {
     true,
   );
   assert.strictEqual(
-    detectIsSingleMovie({ type: "TV", id: "tv:1399", episodes: [{ id: "tv:1399:1:1", number: 1, season: 1 }] }),
+    detectIsSingleMovie({
+      type: "TV",
+      id: "tv:1399",
+      episodes: [{ id: "tv:1399:1:1", number: 1, season: 1 }],
+    }),
     false,
   );
   assert.strictEqual(
@@ -326,8 +373,14 @@ test("selectBestQualityVariant selects exact, near-exact, highest-below, or lowe
 
   assert.strictEqual(selectBestQualityVariant(fullLadder, "360p").url, "u360");
   assert.strictEqual(selectBestQualityVariant(fullLadder, "720p").url, "u720");
-  assert.strictEqual(selectBestQualityVariant(fullLadder, "1080p").url, "u1080");
-  assert.strictEqual(selectBestQualityVariant(fullLadder, "highest").url, "u1080");
+  assert.strictEqual(
+    selectBestQualityVariant(fullLadder, "1080p").url,
+    "u1080",
+  );
+  assert.strictEqual(
+    selectBestQualityVariant(fullLadder, "highest").url,
+    "u1080",
+  );
   assert.strictEqual(selectBestQualityVariant(fullLadder, null).url, "u1080");
 
   // Near-exact cropped height (e.g., 716p for 720p) should not jump to 1080p
@@ -336,7 +389,10 @@ test("selectBestQualityVariant selects exact, near-exact, highest-below, or lowe
     { url: "u716", height: 716, bandwidth: 1100000 },
     { url: "u1080", height: 1080, bandwidth: 2500000 },
   ];
-  assert.strictEqual(selectBestQualityVariant(croppedLadder, "720p").url, "u716");
+  assert.strictEqual(
+    selectBestQualityVariant(croppedLadder, "720p").url,
+    "u716",
+  );
 
   // When 360p is unavailable, pick lowest above (480p) instead of jumping to 1080p
   const no360Ladder = [
@@ -358,9 +414,26 @@ test("selectBestQualityVariant selects exact, near-exact, highest-below, or lowe
     { url: "u360", height: 360, bandwidth: 400000 },
     { url: "u720", height: 720, bandwidth: 1200000 },
   ];
-  assert.strictEqual(selectBestQualityVariant(cap720Ladder, "1080p").url, "u720");
+  assert.strictEqual(
+    selectBestQualityVariant(cap720Ladder, "1080p").url,
+    "u720",
+  );
 
   assert.strictEqual(parseQualityHeight("Server 360p"), 360);
   assert.strictEqual(parseQualityHeight("HD-1"), 0);
   assert.strictEqual(parseQualityHeight("highest"), 0);
+});
+
+// The mobile apps (no Electron) set STRAWVERSE_APP_VERSION from their own package.json at startup;
+// the repo root's package.json can lag a release, and extension installs check this version.
+test("getCurrentAppVersion uses the app's own version outside Electron", () => {
+  const { getCurrentAppVersion } = require("./constants");
+  const saved = process.env.STRAWVERSE_APP_VERSION;
+  process.env.STRAWVERSE_APP_VERSION = "99.1.0";
+  try {
+    assert.strictEqual(getCurrentAppVersion(), "99.1.0");
+  } finally {
+    if (saved === undefined) delete process.env.STRAWVERSE_APP_VERSION;
+    else process.env.STRAWVERSE_APP_VERSION = saved;
+  }
 });

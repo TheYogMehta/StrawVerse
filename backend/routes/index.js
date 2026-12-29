@@ -15,6 +15,9 @@ const libraryRouter = require("./library");
 const castRouter = require("./cast");
 const syncRouter = require("./sync");
 const trackersRouter = require("./trackers");
+const scheduleRouter = require("./schedule");
+const { startAutoScheduleWorker } = require("../utils/autoSchedule");
+const { startWsClient } = require("../utils/wsClient");
 
 const router = express.Router();
 
@@ -27,6 +30,9 @@ router.use(libraryRouter);
 router.use(castRouter);
 router.use(syncRouter);
 router.use(trackersRouter);
+router.use(scheduleRouter);
+startAutoScheduleWorker();
+startWsClient();
 
 // Android only APK update router
 if (isAndroid) {
@@ -47,6 +53,7 @@ const SPA_ROUTES = [
   "/log",
   "/info/:AnimeManga/:LocalMalProvider",
   "/downloads",
+  "/schedule",
   "/marketplace",
   "/error",
 ];

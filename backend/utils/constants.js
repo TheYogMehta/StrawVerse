@@ -136,20 +136,32 @@ function getEpisodeNumberFromFilename(filename) {
   let match = filename.match(/\bS\d{1,3}E(?:p)?(\d+(?:\.\d+)?)/i);
   if (match) return parseFloat(match[1]);
 
-  // 2. Compact / leading prefix: "5Ep.mp4", "1052Ep.mp4", "01.mp4"
-  match = filename.match(/^(\d+(?:\.\d+)?)(?:ep|\b)/i);
+  // 2. Compact / leading prefix: "5Ep.mp4", "1052Ep.mp4", "01.mp4", "01 [1080p].mp4"
+  // Avoid matching a bare leading number in a show title like "86 - 01.mp4" or "91 Days Episode 02.mp4".
+  match = filename.match(
+    /^(\d+(?:\.\d+)?)(?:ep\b|\s*(?:\[[^\]]*\]|\([^)]*\)\s*)*\.[a-z0-9]+$)/i,
+  );
   if (match) return parseFloat(match[1]);
 
   // 3. Keyword followed by episode number: "Episode 01", "Ep 1052"
   match = filename.match(/(?:ep|episode)\s*(\d+(?:\.\d+)?)/i);
   if (match) return parseFloat(match[1]);
 
-  // Clean out common 4-digit release years (1900-2099) in brackets/parentheses or separated by spaces/dots/dashes
-  // and resolutions (e.g. 1080p, 720p, 4k) so movie years/resolutions are not mistaken for episode numbers.
+  // 3b. Standard anime/Plex dash-delimited episode number: "Show Season 2 - 01 - Title.mp4", "Show - 05 [1080p].mp4"
+  match = filename.match(
+    /\s-\s(\d+(?:\.\d+)?)(?:\s+-|\s*[\[\(]|\s*\.[a-z0-9]+$)/i,
+  );
+  if (match) return parseFloat(match[1]);
+
+  // Clean out common 4-digit release years (1900-2099) in brackets/parentheses or separated by spaces/dots/dashes,
+  // resolutions (e.g. 1080p, 720p, 4k), and season/part numbers ("Season 2", "2nd Season", "Part 2")
+  // so they are not mistaken for episode numbers.
   const cleanedName = filename
     .replace(/[\(\[\{]?(?:19|20)\d{2}[\)\]\}]?/g, " ")
     .replace(/\b(?:480|720|1080|2160)p?\b/gi, " ")
-    .replace(/\b4k\b/gi, " ");
+    .replace(/\b4k\b/gi, " ")
+    .replace(/\b(?:season|part|cour)\s*\d+\b/gi, " ")
+    .replace(/\b\d+(?:st|nd|rd|th)\s+season\b/gi, " ");
 
   // 4. Trailing episode number before extension: "One Piece - 1052.mp4"
   match = cleanedName.match(/[-_ ](\d+(?:\.\d+)?)\.[a-z0-9]+$/i);
@@ -351,12 +363,15 @@ function getCurrentAppVersion() {
     }
   } catch (_) {}
 
+  // The mobile apps set this from their own package.json; the repo root's can lag a release
+  if (process.env.STRAWVERSE_APP_VERSION) return process.env.STRAWVERSE_APP_VERSION;
+
   try {
     const pkg = require("../../package.json");
     if (pkg && pkg.version) return pkg.version;
   } catch (_) {}
 
-  return process.env.STRAWVERSE_APP_VERSION || "10.1.2";
+  return "10.1.2";
 }
 
 const QUALITY_MATCH_TOLERANCE_PX = 20;
@@ -490,7 +505,7 @@ function formatEpisodeFilename(
         ? optsOrTitle.totalEpisodes
         : null;
     namingScheme = optsOrTitle.namingScheme || "default";
-    ext = optsOrTitle.ext || ".mp4";
+    ext = optsOrTitle.ext !== undefined ? optsOrTitle.ext : ".mp4";
   } else {
     title = optsOrTitle || "";
     epNum = epNumArg !== undefined ? epNumArg : 1;
@@ -500,7 +515,11 @@ function formatEpisodeFilename(
     season = seasonArg !== undefined ? seasonArg : 1;
   }
 
-  if (optsOrTitle?.isMovie || optsOrTitle?.isSingleMovie || namingScheme === "title_only") {
+  if (
+    optsOrTitle?.isMovie ||
+    optsOrTitle?.isSingleMovie ||
+    namingScheme === "title_only"
+  ) {
     return formatMovieFilename(optsOrTitle, namingSchemeArg, extArg);
   }
 
@@ -522,7 +541,7 @@ function formatEpisodeFilename(
     baseName = `${num}Ep`;
   }
 
-  return `${baseName}${ext.startsWith(".") ? ext : `.${ext}`}`;
+  return `${baseName}${ext ? (ext.startsWith(".") ? ext : `.${ext}`) : ""}`;
 }
 
 function formatMovieFilename(
@@ -644,7 +663,9 @@ function extractYearFromDate(val) {
 }
 
 function normalizeMediaKind(type) {
-  const norm = String(type || "").toLowerCase().trim();
+  const norm = String(type || "")
+    .toLowerCase()
+    .trim();
   if (!norm) return null;
   if (norm === "movie" || norm === "movies" || norm === "film") return "movie";
   if (
@@ -676,7 +697,9 @@ function detectIsSingleMovie({
   episodeId = null,
   epNum = null,
 } = {}) {
-  const normSection = String(mediaType || "").toLowerCase().trim();
+  const normSection = String(mediaType || "")
+    .toLowerCase()
+    .trim();
   if (normSection === "anime" || normSection === "manga") {
     return false;
   }
@@ -733,8 +756,12 @@ function detectIsSingleMovie({
     if (episodes.length === 1) {
       const ep = episodes[0] || {};
       if (
-        (ep.season !== null && ep.season !== undefined && Number(ep.season) > 1) ||
-        (ep.number !== null && ep.number !== undefined && Number(ep.number) > 1) ||
+        (ep.season !== null &&
+          ep.season !== undefined &&
+          Number(ep.season) > 1) ||
+        (ep.number !== null &&
+          ep.number !== undefined &&
+          Number(ep.number) > 1) ||
         (ep.id &&
           (/tv:[^:]+:\d+:\d+/i.test(String(ep.id)) ||
             /^tv:/i.test(String(ep.id)) ||
@@ -821,7 +848,11 @@ function scoreMovieMatch(target = {}, candidate = {}) {
   return score;
 }
 
-function rankMovieCandidates(target = {}, rawResults = [], isManualQuery = false) {
+function rankMovieCandidates(
+  target = {},
+  rawResults = [],
+  isManualQuery = false,
+) {
   if (!Array.isArray(rawResults) || rawResults.length === 0) {
     return { confidence: "none", match: null, candidates: [] };
   }

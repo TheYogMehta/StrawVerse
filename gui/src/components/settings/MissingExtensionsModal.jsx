@@ -1,5 +1,14 @@
 import { useState, useEffect } from "react";
 import { Download, Loader2, Package, X } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogActions,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { swalSuccess, swalError } from "../../utils/swal";
 
 export default function MissingExtensionsModal({
@@ -85,127 +94,55 @@ export default function MissingExtensionsModal({
   };
 
   return (
-    <div
-      style={{
-        position: "fixed",
-        inset: 0,
-        zIndex: 9999,
-        background: "rgba(0, 0, 0, 0.78)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 16,
-      }}
-      onClick={() => onClose?.()}
-    >
-      <div
-        style={{
-          width: "100%",
-          maxWidth: 520,
-          maxHeight: "80vh",
-          display: "flex",
-          flexDirection: "column",
-          borderRadius: 14,
-          padding: 20,
-          border: "1px solid var(--border, rgba(255,255,255,0.12))",
-          background: "var(--bg-secondary, #18181b)",
-          boxShadow: "0 18px 48px rgba(0, 0, 0, 0.55)",
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            marginBottom: 12,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Package size={18} />
-            <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>
+    <Dialog open onOpenChange={(open) => !open && onClose?.()}>
+      <DialogContent className="max-w-lg max-h-[82vh] flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Package size={18} className="text-[var(--md-sys-color-primary)]" />
+            <DialogTitle className="m3-title-large">
               Missing Extensions ({extensions.length})
-            </h3>
+            </DialogTitle>
           </div>
           <button
             type="button"
             onClick={onClose}
-            style={{
-              background: "transparent",
-              border: "none",
-              color: "var(--text-muted)",
-              cursor: "pointer",
-              padding: 4,
-            }}
+            className="rounded-full p-1.5 text-[var(--lq-text-dim)] hover:bg-[var(--lq-highlight)] hover:text-[var(--lq-text)]"
+            aria-label="Close"
           >
             <X size={18} />
           </button>
         </div>
 
-        <p
-          style={{
-            margin: "0 0 12px 0",
-            fontSize: 13,
-            color: "var(--text-muted)",
-          }}
-        >
+        <DialogDescription className="m3-body-medium">
           These extensions are installed on your other synced device. Select the
           ones you want to download here:
-        </p>
+        </DialogDescription>
 
-        <div
-          style={{
-            overflowY: "auto",
-            flex: 1,
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-            marginBottom: 16,
-          }}
-        >
+        <div className="flex flex-1 flex-col gap-2 overflow-y-auto pr-1">
           {extensions.map((ext) => {
             const k = makeKey(ext);
             const checked = selected.has(k);
             return (
               <label
                 key={k}
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  padding: "10px 12px",
-                  borderRadius: 8,
-                  background: "var(--bg-tertiary, rgba(255,255,255,0.04))",
-                  border: "1px solid var(--border)",
-                  cursor: "pointer",
-                  gap: 10,
-                }}
+                className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--md-sys-color-outline-variant)] bg-[var(--lq-tint-deep)] px-3 py-2.5 transition-colors hover:bg-[var(--lq-highlight)]"
               >
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <input
-                    type="checkbox"
+                <div className="flex items-center gap-3">
+                  <Checkbox
                     checked={checked}
                     disabled={busy}
-                    onChange={() => toggleItem(ext)}
+                    onCheckedChange={() => toggleItem(ext)}
                   />
                   <div>
-                    <div style={{ fontWeight: 600, fontSize: 14 }}>
+                    <div className="m3-title-small text-[var(--lq-text)]">
                       {ext.ext_name}
                     </div>
-                    <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                    <div className="m3-body-small text-[var(--lq-text-dim)]">
                       @{ext.repo_owner}
                     </div>
                   </div>
                 </div>
-                <span
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 600,
-                    padding: "3px 8px",
-                    borderRadius: 6,
-                    background: "rgba(255,255,255,0.08)",
-                  }}
-                >
+                <span className="m3-label-small rounded-md bg-[var(--md-sys-color-primary-container)] px-2 py-0.5 text-[var(--md-sys-color-on-primary-container)]">
                   {ext.media_type}
                 </span>
               </label>
@@ -213,36 +150,20 @@ export default function MissingExtensionsModal({
           })}
         </div>
 
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "flex-end",
-            gap: 10,
-            flexWrap: "wrap",
-          }}
-        >
-          <button
+        <DialogActions>
+          <Button
             type="button"
+            variant="glass"
             disabled={busy}
             onClick={handleDismiss}
-            className="update-btn-secondary"
-            style={{ minHeight: 38, padding: "8px 14px" }}
           >
             Dismiss
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="accent"
             disabled={busy || selected.size === 0}
             onClick={handleInstall}
-            className="settings-connect-link u-style-81"
-            style={{
-              border: "none",
-              cursor: busy || selected.size === 0 ? "not-allowed" : "pointer",
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "10px 16px",
-            }}
           >
             {busy ? (
               <Loader2 size={16} className="spin" />
@@ -252,9 +173,9 @@ export default function MissingExtensionsModal({
             <span>
               {busy ? "Downloading..." : `Download (${selected.size})`}
             </span>
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </DialogActions>
+      </DialogContent>
+    </Dialog>
   );
 }

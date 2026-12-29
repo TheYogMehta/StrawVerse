@@ -22,6 +22,7 @@ const {
   providerFetch,
   isLanguagePreferred,
   settingfetch,
+  settingupdate,
 } = require("./settings");
 const { getSourceById } = require("./Metadata");
 const { getEffectiveLibraryPaths } = require("./DirectoryMaker");
@@ -35,7 +36,11 @@ const {
   sortSourcesByPreferredQuality,
   detectIsSingleMovie,
 } = require("./constants");
-const { checkWatchPrompt, acceptWatchPrompt } = require("./watchPrompt");
+const {
+  checkWatchPrompt,
+  acceptWatchPrompt,
+  declineWatchPrompt,
+} = require("./watchPrompt");
 
 function formatTrackerNames(trackersToAdd = []) {
   return trackersToAdd
@@ -878,10 +883,14 @@ async function playInMpv(window, options) {
   let subBgColor = "transparent";
 
   let preferredSubLangs = ["English"];
+  let preferredAudioLang = "";
 
   try {
     const appSettings = await settingfetch();
     if (appSettings) {
+      if (appSettings.PreferredAudioLanguage) {
+        preferredAudioLang = appSettings.PreferredAudioLanguage;
+      }
       if (Array.isArray(appSettings.preferredSubtitleLanguages)) {
         preferredSubLangs = appSettings.preferredSubtitleLanguages;
       } else if (appSettings.subtitleLang) {
@@ -1347,22 +1356,9 @@ async function playInMpv(window, options) {
       );
       activeSubtitles = [];
     } else {
-      const filtered = activeSubtitles.filter((sub) => {
-        const sLang = formatSubtitleLabel(sub);
-        return isLanguagePreferred(sLang, preferredSubLangs);
-      });
-
-      if (filtered.length > 0) {
-        logger.info(
-          `[MPV] Filtered ${filtered.length} subtitle tracks (from ${activeSubtitles.length}) matching preferred languages: [${preferredSubLangs.join(", ")}]`,
-        );
-        activeSubtitles = filtered;
-      } else {
-        logger.info(
-          `[MPV] No subtitle tracks matched preferred languages: [${preferredSubLangs.join(", ")}]`,
-        );
-        activeSubtitles = [];
-      }
+      logger.info(
+        `[MPV] Keeping all ${activeSubtitles.length} subtitle tracks (preferred: [${preferredSubLangs.join(", ")}])`,
+      );
     }
   }
 
@@ -1431,7 +1427,8 @@ async function playInMpv(window, options) {
     "--force-window=yes",
     "--idle=yes",
     "--keep-open=yes",
-    "--fullscreen",
+    // In a Watch Together room a window, so the app's panel stays in reach.
+    ...(global.watchTogetherInRoom ? [] : ["--fullscreen"]),
     "--no-ytdl",
     "--hls-bitrate=max",
     "--network-timeout=60",
@@ -1650,6 +1647,7 @@ async function playInMpv(window, options) {
   args.push(`--sid=${targetSid}`);
 
   scriptOpts.push(`modernx-subdub=${subdub || "sub"}`);
+  scriptOpts.push(`modernx-preferred-audio=${preferredAudioLang || ""}`);
 
   scriptOpts.forEach((opt) => {
     const eqIdx = opt.indexOf("=");
@@ -2274,6 +2272,10 @@ async function playInMpv(window, options) {
     client = await connectIpc(ipcPath, 0, currentRequestId);
     global.activeMpvClient = client;
     logger.info(`[MPV IPC] Successfully connected to IPC socket: ${ipcPath}`);
+    // A new mpv has only this file, so its reports are about it from here on.
+    if (window && window.webContents && !window.isDestroyed()) {
+      window.webContents.send("mpv-file-loaded");
+    }
     client.write(
       JSON.stringify({
         command: ["set_property", "user-data/strawverse-loading", ""],
@@ -2510,7 +2512,47 @@ async function playInMpv(window, options) {
           }
           return;
         }
+        if (
+          msg.event === "client-message" &&
+          Array.isArray(msg.args) &&
+          msg.args[0] === "strawverse-talk-event" &&
+          ["down", "up", "press"].includes(msg.args[1])
+        ) {
+          // The Watch Together talk key (T).
+          if (window && window.webContents && !window.isDestroyed()) {
+            window.webContents.send("mpv-talk", msg.args[1]);
+          }
+        }
+        if (
+          msg.event === "client-message" &&
+          Array.isArray(msg.args) &&
+          msg.args[0] === "strawverse-chat-send" &&
+          typeof msg.args[1] === "string" &&
+          msg.args[1].trim()
+        ) {
+          // A Watch Together message typed in the player (not logged).
+          if (window && window.webContents && !window.isDestroyed()) {
+            window.webContents.send("mpv-chat-send", msg.args[1].slice(0, 500));
+          }
+        }
+        if (
+          msg.event === "client-message" &&
+          Array.isArray(msg.args) &&
+          msg.args[0] === "strawverse-audio-selected" &&
+          typeof msg.args[1] === "string" &&
+          msg.args[1].trim()
+        ) {
+          const chosenAudio = msg.args[1].trim().slice(0, 100);
+          try {
+            settingupdate({ PreferredAudioLanguage: chosenAudio }).catch(
+              () => {},
+            );
+          } catch (_) {}
+        }
         if (msg.event === "file-loaded") {
+          if (window && window.webContents && !window.isDestroyed()) {
+            window.webContents.send("mpv-file-loaded");
+          }
           hasTriggeredAutoNext = false;
           if (!paused && activePlayStartMs === null) {
             activePlayStartMs = Date.now();
@@ -2726,6 +2768,26 @@ async function playInMpv(window, options) {
                   .catch((err) => {
                     logger.warn(
                       `[MPV] Quick-add watching failed: ${err.message}`,
+                    );
+                  });
+              } else if (!accepted && promptPayload) {
+                declineWatchPrompt(promptPayload)
+                  .then(() => {
+                    if (client && !client.destroyed) {
+                      client.write(
+                        JSON.stringify({
+                          command: [
+                            "show-text",
+                            "Won't ask again for this title",
+                            2000,
+                          ],
+                        }) + "\n",
+                      );
+                    }
+                  })
+                  .catch((err) => {
+                    logger.warn(
+                      `[MPV] Decline watch prompt failed: ${err.message}`,
                     );
                   });
               }
@@ -3024,7 +3086,8 @@ async function playInMpv(window, options) {
               value: msg.data,
             });
             try {
-              setKeyValue("Settings", "playerSpeed", msg.data);
+              if (msg.data !== global.watchTogetherSpeed)
+                setKeyValue("Settings", "playerSpeed", msg.data);
             } catch (_) {}
           } else if (msg.name === "sub-visibility" && msg.data !== undefined) {
             const isVisible =

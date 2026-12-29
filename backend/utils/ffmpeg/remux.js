@@ -10,7 +10,10 @@ const MKV_NATIVE_SUB_EXTS = new Set([".ass", ".ssa", ".srt", ".vtt"]);
 let activeRemuxCount = 0;
 const remuxWaiters = [];
 
-function getRemuxConcurrencyLimit(settings = null, android = isAndroidRuntime()) {
+function getRemuxConcurrencyLimit(
+  settings = null,
+  android = isAndroidRuntime(),
+) {
   if (android) return 1;
   const parsed = parseInt(settings?.remuxConcurrency, 10);
   if (!Number.isFinite(parsed) || parsed < 1) return 1;
@@ -62,6 +65,7 @@ function sanitizeMetadataValue(value, fallback = "und") {
 function buildRemuxArgs({
   videoInput,
   audioInput = null,
+  audioInputs = [],
   subtitles = [],
   outputPath,
   container = "mp4",
@@ -72,7 +76,13 @@ function buildRemuxArgs({
   progressPipe = true,
 }) {
   const targetContainer = container === "mkv" ? "mkv" : "mp4";
-  const hasSeparateAudio = Boolean(audioInput);
+  const resolvedAudioInputs =
+    Array.isArray(audioInputs) && audioInputs.length > 0
+      ? audioInputs
+      : audioInput
+        ? [{ path: audioInput }]
+        : [];
+  const hasSeparateAudio = resolvedAudioInputs.length > 0;
   const subs = includeSubs && Array.isArray(subtitles) ? subtitles : [];
   const hasSubs = subs.length > 0;
 
@@ -96,13 +106,20 @@ function buildRemuxArgs({
   args.push(...inputFlags, "-i", videoInput);
 
   if (!isDirectVideo && hasSeparateAudio) {
-    args.push(...inputFlags, "-i", audioInput);
+    for (const a of resolvedAudioInputs) {
+      args.push(...inputFlags, "-i", a.path);
+    }
   }
 
-  const subStartIndex = !isDirectVideo && hasSeparateAudio ? 2 : 1;
+  const subStartIndex =
+    !isDirectVideo && hasSeparateAudio ? 1 + resolvedAudioInputs.length : 1;
   if (hasSubs) {
     for (const sub of subs) {
-      if (String(sub.path || "").toLowerCase().endsWith(".m3u8")) {
+      if (
+        String(sub.path || "")
+          .toLowerCase()
+          .endsWith(".m3u8")
+      ) {
         args.push("-allowed_extensions", "ALL");
       }
       args.push("-i", sub.path);
@@ -112,7 +129,10 @@ function buildRemuxArgs({
   if (isDirectVideo) {
     args.push("-map", "0:v?", "-map", "0:a?");
   } else if (hasSeparateAudio) {
-    args.push("-map", "0:v", "-map", "1:a:0");
+    args.push("-map", "0:v");
+    for (let i = 0; i < resolvedAudioInputs.length; i++) {
+      args.push("-map", `${1 + i}:a:0`);
+    }
   } else {
     args.push("-map", "0:v", "-map", "0:a?");
   }
@@ -130,10 +150,30 @@ function buildRemuxArgs({
     args.push("-c:a", "copy");
   }
 
+  if (!isDirectVideo && hasSeparateAudio) {
+    for (let i = 0; i < resolvedAudioInputs.length; i++) {
+      const a = resolvedAudioInputs[i];
+      if (a.lang) {
+        args.push(
+          `-metadata:s:a:${i}`,
+          `language=${sanitizeMetadataValue(a.lang, "und")}`,
+        );
+      }
+      if (a.title) {
+        args.push(
+          `-metadata:s:a:${i}`,
+          `title=${sanitizeMetadataValue(a.title, "")}`,
+        );
+      }
+    }
+  }
+
   if (hasSubs) {
     if (targetContainer === "mkv") {
       const allNative = subs.every((s) =>
-        MKV_NATIVE_SUB_EXTS.has(path.extname(String(s.path || "")).toLowerCase()),
+        MKV_NATIVE_SUB_EXTS.has(
+          path.extname(String(s.path || "")).toLowerCase(),
+        ),
       );
       args.push("-c:s", allNative ? "copy" : "srt");
     } else {
@@ -227,6 +267,7 @@ function buildFallbackConfigs(initialErr, hasSubs) {
 async function remuxMedia({
   videoInput,
   audioInput = null,
+  audioInputs = [],
   subtitles = [],
   outputPath,
   container = "mp4",
@@ -266,6 +307,9 @@ async function remuxMedia({
     const bin = binaryPath || (await getFfmpegPath());
     const effectiveAudio =
       audioInput && fsImpl.existsSync(audioInput) ? audioInput : null;
+    const effectiveAudios = Array.isArray(audioInputs)
+      ? audioInputs.filter((a) => a?.path && fsImpl.existsSync(a.path))
+      : [];
     const validSubs = Array.isArray(subtitles) ? subtitles : [];
     const hasSubs = validSubs.length > 0;
 
@@ -286,6 +330,7 @@ async function remuxMedia({
       const args = buildRemuxArgs({
         videoInput,
         audioInput: effectiveAudio,
+        audioInputs: effectiveAudios,
         subtitles: validSubs,
         outputPath: tempOutput,
         container: targetExt,
@@ -300,7 +345,8 @@ async function remuxMedia({
         binaryPath: bin,
         signal,
         durationSec: knownDuration,
-        onProgress: typeof onProgress === "function" ? (p) => onProgress(p) : null,
+        onProgress:
+          typeof onProgress === "function" ? (p) => onProgress(p) : null,
         spawnImpl: spawnImpl || undefined,
       });
     };

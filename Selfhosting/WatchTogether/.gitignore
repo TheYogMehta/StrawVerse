@@ -1,0 +1,8 @@
+bin/
+node/
+.env
+livekit.yaml
+Caddyfile
+start.sh
+room-service/node_modules/
+caddy-data/

@@ -15,6 +15,16 @@ import Swal from "sweetalert2";
 import { swalSuccess, swalError, swalConfirm } from "../utils/swal";
 import Dropdown from "./common/Dropdown";
 import { useUIStore } from "../state/uiStore";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogActions,
+} from "@/components/ui/dialog";
+import { Field, FieldControl, FieldError } from "@/components/ui/field";
+import { openConfirmDialog } from "./custom/confirmDialogStore";
 import "./css/Marketplace.css";
 
 export default function Marketplace({ initialType }) {
@@ -401,7 +411,7 @@ export default function Marketplace({ initialType }) {
           activeType,
           provider.name,
           provider.repoOwner || "TheYogMehta",
-          provider.repoBaseUrl,
+          provider.codeUrl || provider.repoBaseUrl,
           provider.MinAppVersion,
         );
       } else {
@@ -425,60 +435,73 @@ export default function Marketplace({ initialType }) {
     }
   };
 
-  const handleAddRepository = async () => {
-    const { value: url } = await Swal.fire({
-      background: "var(--bg-secondary)",
-      color: "var(--text-main)",
-      title: "Add Extension Repository",
-      html: `
-        <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 12px; line-height: 1.5;">
-          Enter a GitHub repository link or a direct raw URL to <code>marketplace.json</code>.
-          Extensions will be installed under <code>/${activeType}/&lt;OWNER&gt;/</code>.
-        </p>
-      `,
-      input: "url",
-      inputPlaceholder: "https://github.com/username/my-strawverse-extensions",
-      showCancelButton: true,
-      confirmButtonText: "Add Repository",
-      confirmButtonColor: "var(--accent)",
-      cancelButtonColor: "var(--bg-tertiary)",
-      inputValidator: (value) => {
-        if (!value || !value.trim()) {
-          return "Please enter a valid repository URL!";
-        }
-      },
-    });
+  const [showAddRepoDialog, setShowAddRepoDialog] = useState(false);
+  const [newRepoUrl, setNewRepoUrl] = useState("");
+  const [newRepoError, setNewRepoError] = useState("");
+  const [addingRepo, setAddingRepo] = useState(false);
 
-    if (url) {
-      try {
-        setLoading(true);
-        let res = null;
-        if (window.sharedStateAPI && window.sharedStateAPI.addExtensionRepo) {
-          res = await window.sharedStateAPI.addExtensionRepo(url.trim());
-        } else {
-          const resp = await fetch("/api/marketplace/repos", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: url.trim() }),
-          });
-          res = await resp.json();
-          if (res.error) throw new Error(res.error);
-        }
+  const handleAddRepository = () => {
+    setNewRepoUrl("");
+    setNewRepoError("");
+    setShowAddRepoDialog(true);
+  };
 
-        if (res && res.success) {
-          swalSuccess(
-            "Repository Added!",
-            `Successfully loaded extensions from @${res.repo?.owner || "creator"}.`,
-          );
-          fetchMarketplace();
-        } else {
-          swalError("Failed to Add Repository", res?.error || "Unknown error");
-        }
-      } catch (err) {
-        swalError("Failed to Add Repository", err.message);
-      } finally {
-        setLoading(false);
+  const handleSubmitAddRepository = async (e) => {
+    if (e) e.preventDefault();
+    const trimmed = newRepoUrl.trim();
+    if (!trimmed) {
+      setNewRepoError("Please enter a valid repository URL!");
+      return;
+    }
+
+    setNewRepoError("");
+    setAddingRepo(true);
+    try {
+      setLoading(true);
+      let res = null;
+      if (window.sharedStateAPI && window.sharedStateAPI.addExtensionRepo) {
+        res = await window.sharedStateAPI.addExtensionRepo(trimmed);
+      } else {
+        const resp = await fetch("/api/marketplace/repos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: trimmed }),
+        });
+        res = await resp.json();
+        if (res.error) throw new Error(res.error);
       }
+
+      setShowAddRepoDialog(false);
+      if (res && res.success) {
+        openConfirmDialog({
+          title: "Repository Added!",
+          text: `Successfully loaded extensions from @${res.repo?.owner || "creator"}.`,
+          confirmText: "OK",
+          cancelText: null,
+          variant: "glass",
+        });
+        fetchMarketplace();
+      } else {
+        openConfirmDialog({
+          title: "Failed to Add Repository",
+          text: res?.error || "Unknown error",
+          confirmText: "OK",
+          cancelText: null,
+          variant: "danger",
+        });
+      }
+    } catch (err) {
+      setShowAddRepoDialog(false);
+      openConfirmDialog({
+        title: "Failed to Add Repository",
+        text: err.message,
+        confirmText: "OK",
+        cancelText: null,
+        variant: "danger",
+      });
+    } finally {
+      setAddingRepo(false);
+      setLoading(false);
     }
   };
 
@@ -559,7 +582,7 @@ export default function Marketplace({ initialType }) {
     }
   };
 
-  const visibleExtensions = extensions.filter((provider) => {
+  const marketplaceVisible = extensions.filter((provider) => {
     // 1. Strict tab category matching
     const normTab = String(activeType || "").toLowerCase();
     const isMoviesTab = normTab === "movies" || normTab === "movies-tvshows";
@@ -590,65 +613,84 @@ export default function Marketplace({ initialType }) {
     return true;
   });
 
+  // Include locally installed scrapers that are not present in any active marketplace.json
+  const localOnlyExtensions = (installedVersions[activeType] || [])
+    .filter((ext) => {
+      const extName = (ext.name || "").toLowerCase();
+      const extOwner = (ext.repoOwner || "theyogmehta")
+        .toLowerCase()
+        .replace(/^@/, "");
+      const extUniqueId = (ext.uniqueId || "").toLowerCase().replace(/^@/, "");
+
+      const inMarketplace = extensions.some((m) => {
+        const normTab = String(activeType || "").toLowerCase();
+        const isMoviesTab =
+          normTab === "movies" || normTab === "movies-tvshows";
+        const pType = String(m.type || "").toLowerCase();
+        const pCategory = String(m.category || "").toLowerCase();
+        const matchesTab = isMoviesTab
+          ? pType === "movies" || pCategory === "movies-tvshows"
+          : pType === normTab || pCategory === normTab;
+        if (!matchesTab) return false;
+
+        const mOwner = (m.repoOwner || "theyogmehta")
+          .toLowerCase()
+          .replace(/^@/, "");
+        const mName = (m.name || "").toLowerCase();
+        const mUniqueId = (m.uniqueId || `${mOwner}/${mName}`)
+          .toLowerCase()
+          .replace(/^@/, "");
+        return (
+          (extUniqueId &&
+            (extUniqueId === mUniqueId ||
+              extUniqueId === `${mOwner}/${mName}`)) ||
+          (extName === mName && extOwner === mOwner)
+        );
+      });
+
+      if (inMarketplace) return false;
+
+      if (selectedRepoFilter !== "all") {
+        const filterOwner = selectedRepoFilter.toLowerCase().split("/")[0];
+        if (extOwner !== filterOwner) return false;
+      }
+      return true;
+    })
+    .map((ext) => ({
+      name: ext.name,
+      version: ext.version || "1.0.0",
+      repoOwner: ext.repoOwner || "TheYogMehta",
+      uniqueId: ext.uniqueId,
+      type: activeType,
+      category: activeType,
+      isLocalOnly: true,
+    }));
+
+  const visibleExtensions = [...marketplaceVisible, ...localOnlyExtensions];
+
   return (
     <div className="market-wrapper">
-      <header className="market-header">
-        <div className="market-header-row">
-          <h1 className="market-title">Extensions</h1>
+      <div className="catalog-sticky-top">
+        <header className="market-header">
+          <div className="market-header-row">
+            <h1 className="market-title">Extensions</h1>
 
-          <div className="market-header-actions">
-            <Dropdown
-              value={activeType}
-              onChange={(val) => setActiveType(val)}
-              options={[
-                { value: "Anime", label: "Anime" },
-                { value: "Manga", label: "Manga" },
-                { value: "Movies", label: "Movies & Series" },
-              ]}
-              className="header-type-dropdown"
-              minWidth={160}
-            />
-
-            <button
-              onClick={handleAddRepository}
-              className="btn-header-action btn-add-repo-primary"
-              title="Add a custom extension repository"
-            >
-              <Plus size={16} />
-              <span>Add Repo</span>
-            </button>
-
-            <button
-              onClick={() => setShowRepoModal(true)}
-              className="btn-header-action"
-              title="Manage extension repositories"
-            >
-              <FolderGit2 size={16} />
-              <span>Repos ({repos.length})</span>
-            </button>
-
-            {repos.length > 1 && (
-              <select
-                value={selectedRepoFilter}
-                onChange={(e) => setSelectedRepoFilter(e.target.value)}
-                className="repo-filter-select"
-                title="Filter extensions by repository"
-              >
-                <option value="all">All Repositories ({repos.length})</option>
-                {repos.map((r) => {
-                  const val = r.id || `${r.owner}/${r.name}`;
-                  const label = r.name ? `${r.owner}/${r.name}` : `@${r.owner}`;
-                  return (
-                    <option key={val} value={val}>
-                      {label} {r.isDefault ? "(Official)" : ""}
-                    </option>
-                  );
-                })}
-              </select>
-            )}
+            <div className="market-header-actions">
+              <Dropdown
+                value={activeType}
+                onChange={(val) => setActiveType(val)}
+                options={[
+                  { value: "Anime", label: "Anime" },
+                  { value: "Manga", label: "Manga" },
+                  { value: "Movies", label: "Movies & Series" },
+                ]}
+                className="header-type-dropdown"
+                minWidth={160}
+              />
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      </div>
 
       {loading ? (
         <div className="market-loading-center">
@@ -712,10 +754,23 @@ export default function Marketplace({ initialType }) {
                             ? `${provider.repoOwner}/${provider.repoName}`
                             : `@${provider.repoOwner || "TheYogMehta"}`}
                         </span>
+                        {provider.verified === false && (
+                          <span
+                            className="market-repo-badge"
+                            style={{
+                              background: "rgba(239, 68, 68, 0.16)",
+                              color: "#fca5a5",
+                              border: "1px solid rgba(239, 68, 68, 0.35)",
+                            }}
+                            title="Unreviewed third-party repo — install at your own risk"
+                          >
+                            Unverified
+                          </span>
+                        )}
                       </div>
                       <span className="market-version">
                         v{provider.version}
-                        {installed && installedVer && (
+                        {installed && !provider.isLocalOnly && installedVer && (
                           <span
                             style={{
                               marginLeft: 6,
@@ -754,211 +809,119 @@ export default function Marketplace({ initialType }) {
 
                   <div className="market-card-actions">
                     {isProcessing ? (
-                      <button disabled className="btn-market-loading">
-                        <Loader2 size={16} className="spin" />
+                      <Button
+                        disabled
+                        variant="glass"
+                        size="sm"
+                        className="w-full"
+                      >
+                        <Loader2 size={15} className="spin" />
                         <span>Processing...</span>
-                      </button>
+                      </Button>
                     ) : isAppOutdated && !installed ? (
-                      <button
+                      <Button
+                        type="button"
+                        variant="glass"
+                        size="sm"
+                        className="w-full"
                         onClick={() => handleAction("add", provider)}
-                        className="btn-install"
-                        style={{
-                          opacity: 0.65,
-                          background: "rgba(245, 158, 11, 0.15)",
-                          borderColor: "rgba(245, 158, 11, 0.4)",
-                          color: "#fbbf24",
-                        }}
                         title={`Requires StrawVerse v${provider.MinAppVersion} or higher (current: v${appVersion})`}
                       >
                         <ShieldAlert size={14} />
                         <span>v{provider.MinAppVersion}+ Required</span>
-                      </button>
+                      </Button>
                     ) : installed ? (
                       <>
                         {inUse ? (
-                          <div
-                            className="btn-in-use"
+                          <Button
+                            type="button"
+                            variant="glass"
+                            size="sm"
+                            disabled
+                            className="w-full"
                             title="Currently selected as your active provider"
                           >
                             In Use
-                          </div>
+                          </Button>
                         ) : (
-                          <button
+                          <Button
                             type="button"
-                            className="btn-use-provider"
+                            variant="accent"
+                            size="sm"
+                            className="w-full"
                             onClick={() => handleUseProvider(provider)}
                             disabled={provider.disabled}
                             title={`Set ${provider.name} as active ${activeType.toLowerCase()} provider`}
                           >
                             Use Provider
-                          </button>
+                          </Button>
                         )}
 
                         <div className="market-card-actions-row">
                           {!provider.disabled &&
+                            !provider.isLocalOnly &&
                             (isAppOutdated ? (
-                              <button
+                              <Button
+                                type="button"
+                                variant="glass"
+                                size="sm"
                                 disabled
-                                className="btn-update"
-                                style={{ opacity: 0.5, cursor: "not-allowed" }}
+                                className="flex-1"
                                 title={`Update requires StrawVerse v${provider.MinAppVersion}`}
                               >
                                 v{provider.MinAppVersion}+ Required
-                              </button>
+                              </Button>
                             ) : hasUpdate ? (
-                              <button
+                              <Button
+                                type="button"
+                                variant="accent"
+                                size="sm"
+                                className="flex-1"
                                 onClick={() => handleAction("add", provider)}
-                                className="btn-update"
                                 title={`New version v${provider.version} available!`}
                               >
                                 Update
-                              </button>
+                              </Button>
                             ) : (
-                              <button
+                              <Button
+                                type="button"
+                                variant="glass"
+                                size="sm"
+                                className="flex-1"
                                 onClick={() => handleAction("add", provider)}
-                                className="btn-reinstall"
                                 title="Reinstall current version"
                               >
                                 Reinstall
-                              </button>
+                              </Button>
                             ))}
-                          <button
+                          <Button
+                            type="button"
+                            variant="danger"
+                            size="sm"
+                            className="flex-1"
                             onClick={() => handleAction("remove", provider)}
-                            className="btn-remove"
                           >
                             Remove
-                          </button>
+                          </Button>
                         </div>
                       </>
                     ) : (
-                      <button
+                      <Button
+                        type="button"
+                        variant="accent"
+                        size="sm"
+                        className="w-full"
                         onClick={() => handleAction("add", provider)}
-                        className="btn-install"
                       >
                         <Download size={14} />
                         <span>Install Scraper</span>
-                      </button>
+                      </Button>
                     )}
                   </div>
                 </div>
               );
             })
           )}
-        </div>
-      )}
-
-      {/* Repositories Modal */}
-      {showRepoModal && (
-        <div
-          className="repo-modal-backdrop"
-          onClick={() => setShowRepoModal(false)}
-        >
-          <div
-            className="repo-modal-content"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="repo-modal-header">
-              <h2>Extension Repositories</h2>
-              <button
-                onClick={() => setShowRepoModal(false)}
-                className="btn-remove-repo"
-                title="Close"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="repo-modal-body">
-              {repos.length === 0 ? (
-                <div
-                  style={{
-                    textAlign: "center",
-                    padding: "30px 20px",
-                    color: "var(--text-muted)",
-                  }}
-                >
-                  <p style={{ fontWeight: 600, fontSize: "14px" }}>
-                    No extension repositories active.
-                  </p>
-                  <p style={{ fontSize: "12px", marginTop: "6px" }}>
-                    Add a custom GitHub repository or restore the official
-                    repository below.
-                  </p>
-                </div>
-              ) : (
-                repos.map((repo) => {
-                  const repoKey =
-                    repo.id || repo.url || `${repo.owner}/${repo.name}`;
-                  const repoLabel = repo.name
-                    ? `${repo.owner}/${repo.name}`
-                    : `@${repo.owner}`;
-                  return (
-                    <div key={repoKey} className="repo-item-card">
-                      <div className="repo-item-info">
-                        <div className="repo-item-title-row">
-                          <span className="repo-item-owner">{repoLabel}</span>
-                          {repo.isDefault ? (
-                            <span className="market-repo-badge official">
-                              Official
-                            </span>
-                          ) : (
-                            <span className="market-repo-badge">Custom</span>
-                          )}
-                        </div>
-                        <span className="repo-item-url" title={repo.url}>
-                          {repo.url}
-                        </span>
-                      </div>
-
-                      <button
-                        onClick={() => handleRemoveRepository(repo)}
-                        className="btn-remove-repo"
-                        title={`Remove ${repo.isDefault ? "official" : "custom"} repository`}
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            <div
-              className="repo-modal-footer"
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                flexWrap: "wrap",
-                gap: "10px",
-              }}
-            >
-              {!repos.some((r) => r.isDefault) ? (
-                <button
-                  onClick={handleRestoreDefaultRepository}
-                  className="btn-header-action"
-                  style={{ borderRadius: 8 }}
-                  title="Add back the official StrawVerse extensions repository"
-                >
-                  <RotateCcw size={14} />
-                  <span>Restore Official Repo</span>
-                </button>
-              ) : (
-                <div />
-              )}
-              <button
-                onClick={() => {
-                  setShowRepoModal(false);
-                  handleAddRepository();
-                }}
-                className="btn-header-action btn-add-repo-primary"
-                style={{ borderRadius: 8 }}
-              >
-                <Plus size={14} />
-                <span>Add Another Repository</span>
-              </button>
-            </div>
-          </div>
         </div>
       )}
     </div>

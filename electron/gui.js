@@ -1,3 +1,9 @@
+// "strawverse --cli -- <command>" runs the command line instead of the app (see cli.js).
+if (process.argv.includes("--cli")) {
+  require("./cli.js");
+  return;
+}
+
 // suppress node:sqlite experimental warning (intentional use)
 process.removeAllListeners("warning");
 process.on("warning", (w) => {
@@ -65,6 +71,7 @@ const {
   shell,
   session,
   screen,
+  Tray,
 } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const { exec } = require("child_process");
@@ -142,17 +149,19 @@ if (!app.requestSingleInstanceLock()) {
 app.on("second-instance", (event, commandLine) => {
   logger.info(
     "[Protocol] second-instance triggered. Command line: " +
-      JSON.stringify(commandLine),
+      redactProtocolUrl(JSON.stringify(commandLine)),
   );
-  if (global.win) {
-    if (global.win.isMinimized()) global.win.restore();
-    global.win.focus();
+  // Not while starting up: that would open a second window.
+  if (inBackground || (global.win && !global.win.isDestroyed())) {
+    showMainWindow();
   }
   const url = commandLine.find((arg) => {
     const cleanArg = arg.replace(/^['"]|['"]$/g, "");
     return cleanArg.startsWith("strawverse://");
   });
-  logger.info("[Protocol] Found URL in second-instance args: " + url);
+  logger.info(
+    "[Protocol] Found URL in second-instance args: " + redactProtocolUrl(url),
+  );
   if (url) {
     handleCustomProtocolUrl(url);
   }
@@ -160,7 +169,7 @@ app.on("second-instance", (event, commandLine) => {
 
 app.on("open-url", (event, url) => {
   event.preventDefault();
-  logger.info("[Protocol] open-url triggered: " + url);
+  logger.info("[Protocol] open-url triggered: " + redactProtocolUrl(url));
   handleCustomProtocolUrl(url);
 });
 
@@ -224,11 +233,22 @@ const {
   loadAllScrapers,
   disableWhatsNew,
   settingupdate,
+  settingfetch,
 } = require(path.join(backendDir, "utils", "settings"));
 const { loadQueue, continuousExecution } = require(
   path.join(backendDir, "utils", "queue"),
 );
 const { StopDiscordRPC } = require(path.join(backendDir, "utils", "discord"));
+const { getUserDataPath } = require(
+  path.join(backendDir, "utils", "constants"),
+);
+const appIcon = require("./appIcon");
+const {
+  redactProtocolUrl,
+  mpvCommandsFor,
+  hasProvider,
+  mediaAllowed,
+} = require("./watchTogether");
 const { terminateAll: terminateFfmpeg } = require(
   path.join(backendDir, "utils", "ffmpeg"),
 );
@@ -240,6 +260,7 @@ const { isBypassableUrl } = require(
   path.join(backendDir, "utils", "extensionRegistry"),
 );
 const { registerSharedStateHandlers } = require("./sharedState");
+const { registerSubGenerator } = require("./whisper/ipc");
 const { checkForMappingUpdates } = require(
   path.join(backendDir, "utils", "mappingUpdater"),
 );
@@ -347,6 +368,11 @@ appExpress.use((req, res, next) => {
 appExpress.use(routes);
 
 registerSharedStateHandlers();
+const subGenerator = registerSubGenerator({
+  settingfetch,
+  settingupdate,
+  logger,
+});
 
 function stripElectronBrands(value = "") {
   return value
@@ -501,6 +527,92 @@ function scheduleSaveWindowBounds(win, immediate = false) {
   }, 300);
 }
 
+// Background mode (Settings > General): closing and/or minimizing closes the window but keeps
+// the app running in the tray. Downloads and episode checks run in this process, and the
+// interface's memory is freed until the window is opened again.
+let tray = null;
+let trayMenu = null;
+let inBackground = false;
+let watchTogetherInRoom = false;
+let pendingWatchTogetherLink = null;
+let quitting = false;
+let toldAboutTray = false;
+app.on("before-quit", () => {
+  quitting = true;
+});
+
+async function backgroundModeAllows(trigger) {
+  try {
+    const mode = (await settingfetch())?.backgroundMode;
+    return mode === trigger || mode === "both";
+  } catch (_) {
+    return false;
+  }
+}
+
+function showMainWindow() {
+  if (global.win && !global.win.isDestroyed()) {
+    if (inBackground) {
+      // The window was only hidden (Watch Together room): leave background mode.
+      inBackground = false;
+      if (tray) {
+        tray.destroy();
+        tray = null;
+        trayMenu = null;
+      }
+    }
+    if (global.win.isMinimized()) global.win.restore();
+    global.win.show();
+    global.win.focus();
+    return;
+  }
+  inBackground = false;
+  if (tray) {
+    tray.destroy();
+    tray = null;
+    trayMenu = null;
+  }
+  createWindow();
+}
+
+function goToBackground(win) {
+  if (!win || win.isDestroyed() || quitting) return;
+  inBackground = true;
+  if (!tray) {
+    const img = appIcon.trayImage();
+    tray = new Tray(img);
+    tray.setToolTip("StrawVerse (running in the background)");
+    trayMenu = Menu.buildFromTemplate([
+      { label: "Open StrawVerse", click: showMainWindow },
+      { type: "separator" },
+      { label: "Quit", click: () => app.quit() },
+    ]);
+    tray.setContextMenu(trayMenu);
+    if (process.platform === "linux") {
+      // Re-apply after GLib/D-Bus StatusNotifierItem finishes registering
+      setTimeout(() => {
+        if (tray && !tray.isDestroyed() && trayMenu) {
+          tray.setContextMenu(trayMenu);
+        }
+      }, 200);
+    }
+    tray.on("click", showMainWindow);
+  }
+  // A Watch Together room lives in the window, so it only hides (with the mic off).
+  if (watchTogetherInRoom) {
+    win.hide();
+    win.webContents.send("watch-together-hidden");
+  } else win.destroy();
+  if (!toldAboutTray && Notification.isSupported()) {
+    toldAboutTray = true;
+    new Notification({
+      title: "StrawVerse is still running",
+      body: "Downloads continue in the background. Open it again from the tray icon.",
+      icon: appIcon.pngPath(),
+    }).show();
+  }
+}
+
 const createWindow = () => {
   const savedBounds = cachedWindowBounds
     ? validateWindowBounds(cachedWindowBounds, (rect) =>
@@ -517,12 +629,7 @@ const createWindow = () => {
       webSecurity: false,
       preload: preloadPath,
     },
-    icon: path.join(
-      __dirname,
-      process.platform === "win32"
-        ? "./assets/luffy.ico"
-        : "./assets/luffy.png",
-    ),
+    icon: appIcon.iconPath(),
     minWidth: 1000,
     minHeight: 750,
   };
@@ -550,6 +657,27 @@ const createWindow = () => {
     scheduleSaveWindowBounds(global.win, false),
   );
   global.win.on("close", () => scheduleSaveWindowBounds(global.win, true));
+
+  const win = global.win;
+  let closeConfirmed = false;
+  win.on("session-end", () => {
+    quitting = true; // Windows is shutting down: close for real
+  });
+  win.on("close", (event) => {
+    if (quitting || closeConfirmed) return;
+    event.preventDefault();
+    backgroundModeAllows("close").then((toBackground) => {
+      if (toBackground) return goToBackground(win);
+      closeConfirmed = true;
+      if (!win.isDestroyed()) win.close();
+    });
+  });
+  win.on("minimize", () => {
+    backgroundModeAllows("minimize").then((toBackground) => {
+      // Destroying the window while Windows is still minimizing it crashes the app.
+      if (toBackground) setTimeout(() => goToBackground(win), 300);
+    });
+  });
 
   global.win.webContents.on("did-finish-load", () => {
     global.win.webContents.setVisualZoomLevelLimits(1, 1);
@@ -806,7 +934,7 @@ const createWindow = () => {
   ipcMain.removeHandler("check-whats-new");
   ipcMain.handle("check-whats-new", async () => {
     try {
-      const showWhatsNew = !!getKeyValue("Settings", "showWhatsNew");
+      const showWhatsNew = !!(await getKeyValue("Settings", "showWhatsNew"));
 
       let changelogContent = "";
       if (showWhatsNew) {
@@ -877,6 +1005,8 @@ const createWindow = () => {
   });
 
   global.win.on("closed", async () => {
+    const background = inBackground; // read now: the window may be reopened while this runs
+    if (global.win === win) global.win = null;
     if (global.ScrapperWindow && !global.ScrapperWindow.isDestroyed()) {
       await ExitScrapperWindow();
     }
@@ -888,7 +1018,7 @@ const createWindow = () => {
 
     await StopDiscordRPC();
 
-    if (process.platform !== "darwin") {
+    if (process.platform !== "darwin" && !background) {
       app.quit();
     }
   });
@@ -1004,9 +1134,27 @@ global.updatePowerSaveBlocker = () => {
   }
 };
 
+// Electron grants every permission by default; keep that, except the microphone and camera.
+function limitMediaPermissions(ses) {
+  ses.setPermissionRequestHandler((wc, permission, callback, details) =>
+    callback(
+      permission !== "media" ||
+        mediaAllowed(details.requestingUrl, details.mediaTypes, global.PORT),
+    ),
+  );
+  ses.setPermissionCheckHandler(
+    (wc, permission, requestingOrigin, details) =>
+      permission !== "media" ||
+      mediaAllowed(requestingOrigin, [details.mediaType], global.PORT),
+  );
+}
+
 app.whenReady().then(async () => {
+  appIcon.init(getUserDataPath());
   const PORT = 9545;
   global.PORT = PORT;
+  limitMediaPermissions(session.defaultSession);
+  limitMediaPermissions(session.fromPartition("persist:scrapper"));
   await new Promise((resolve) => {
     const server = appExpress.listen(PORT, "0.0.0.0", () => {
       resolve();
@@ -1049,21 +1197,10 @@ app.whenReady().then(async () => {
     });
   }, 1500);
   globalShortcut.register("CommandOrControl+Shift+I", () => {});
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow();
-    } else {
-      const win = BrowserWindow.getAllWindows()[0];
-      if (win) {
-        if (win.isMinimized()) win.restore();
-        win.show();
-        win.focus();
-      }
-    }
-  });
+  app.on("activate", showMainWindow);
 
   app.on("window-all-closed", () => {
-    if (process.platform !== "darwin") {
+    if (process.platform !== "darwin" && !inBackground) {
       app.quit();
     }
   });
@@ -1106,6 +1243,7 @@ app.on("will-quit", () => {
 
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.once(sig, () => {
+    subGenerator.dispose();
     terminateFfmpeg().catch(() => {});
   });
 }
@@ -1264,7 +1402,22 @@ ipcMain.handle("download-update", async () => {
   }
 });
 
+ipcMain.handle("get-app-icon", () => appIcon.customDataUrl());
+
+ipcMain.handle("set-app-icon", (event, dataUrl) => {
+  try {
+    if (dataUrl) appIcon.saveCustom(dataUrl);
+    else appIcon.removeCustom();
+    appIcon.applyEverywhere({ win: global.win, tray });
+    return { ok: true };
+  } catch (err) {
+    logger.error(`Failed to set the app icon: ${err.message}`);
+    return { ok: false, error: err.message };
+  }
+});
+
 ipcMain.handle("install-update", () => {
+  quitting = true; // the updater closes the windows before it quits
   autoUpdater.quitAndInstall();
 });
 
@@ -1316,6 +1469,39 @@ ipcMain.handle("play-in-mpv", async (event, options) => {
   } catch (err) {
     return { success: false, error: err.message };
   }
+});
+
+ipcMain.handle("watch-together-take-link", () => {
+  const link = pendingWatchTogetherLink;
+  pendingWatchTogetherLink = null;
+  return link;
+});
+
+ipcMain.handle("watch-together-has-provider", (event, type, provider) =>
+  hasProvider(
+    type === "Movies" ? global.Movies_providers : global.Anime_providers,
+    provider,
+  ),
+);
+
+ipcMain.on("watch-together-in-room", (event, inRoom) => {
+  watchTogetherInRoom = inRoom === true;
+  global.watchTogetherInRoom = watchTogetherInRoom;
+  if (!watchTogetherInRoom) global.watchTogetherSpeed = null;
+});
+
+// Not logged: these carry chat text and playback times.
+ipcMain.handle("watch-together-mpv", (event, action) => {
+  const client = global.activeMpvClient;
+  if (!client || client.destroyed) return { success: false };
+  const commands = mpvCommandsFor(action);
+  // The host's speed isn't saved as this person's own default speed.
+  if (commands.length && action.op === "speed")
+    global.watchTogetherSpeed = action.value;
+  for (const command of commands) {
+    client.write(JSON.stringify({ command }) + "\n");
+  }
+  return { success: true };
 });
 
 ipcMain.handle("control-mpv", (event, command, args) => {
@@ -1402,7 +1588,7 @@ function registerLinuxProtocol() {
       ".local/share/icons/hicolor/256x256/apps",
     );
     const localIconPath = path.join(localIconDir, "strawverse.png");
-    const sourceIconPath = path.join(__dirname, "assets", "luffy.png");
+    const sourceIconPath = appIcon.pngPath();
 
     let useIconName = "strawverse";
     if (fs.existsSync(sourceIconPath)) {
@@ -1469,9 +1655,23 @@ const processedProtocolCodes = new Map();
 // handle custom protocol - only works in packaged version
 function handleCustomProtocolUrl(urlStr) {
   const cleanUrlStr = urlStr.replace(/^['"]|['"]$/g, "");
-  logger.info("[Protocol] handleCustomProtocolUrl called with: " + cleanUrlStr);
+  logger.info(
+    "[Protocol] handleCustomProtocolUrl called with: " +
+      redactProtocolUrl(cleanUrlStr),
+  );
   try {
     const url = new URL(cleanUrlStr);
+    if (url.hostname === "watch-together") {
+      // The renderer reads and checks the link; it can be waiting for the window to load.
+      pendingWatchTogetherLink = cleanUrlStr;
+      if (inBackground || (global.win && !global.win.isDestroyed())) {
+        showMainWindow();
+      }
+      if (global.win && !global.win.isDestroyed()) {
+        global.win.webContents.send("watch-together-link");
+      }
+      return;
+    }
     if (url.hostname === "sync") {
       const syncKey = (url.searchParams.get("key") || "").trim();
       if (syncKey) {
@@ -1603,7 +1803,7 @@ function handleCustomProtocolUrl(urlStr) {
   } catch (e) {
     logger.error(
       "[Protocol] Failed to parse custom protocol URL: " +
-        cleanUrlStr +
+        redactProtocolUrl(cleanUrlStr) +
         " Error: " +
         e.message,
     );

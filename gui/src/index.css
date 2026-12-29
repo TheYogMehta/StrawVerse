@@ -28,20 +28,22 @@
   --catalog-columns: auto;
 }
 
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-  font-family:
-    "Plus Jakarta Sans",
-    -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    Roboto,
-    Helvetica,
-    Arial,
-    sans-serif;
-  user-select: none;
+@layer base {
+  * {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    font-family:
+      "Plus Jakarta Sans",
+      -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
+      Roboto,
+      Helvetica,
+      Arial,
+      sans-serif;
+    user-select: none;
+  }
 }
 
 ::selection {
@@ -94,6 +96,11 @@ body {
   width: 100vw;
   overflow: hidden;
   flex: 1;
+  background:
+    radial-gradient(circle at 12% 16%, color-mix(in srgb, var(--md-sys-color-primary, #8b5cf6) 24%, transparent), transparent 46%),
+    radial-gradient(circle at 86% 22%, color-mix(in srgb, var(--md-sys-color-secondary, #3b82f6) 20%, transparent), transparent 46%),
+    radial-gradient(circle at 52% 88%, color-mix(in srgb, var(--md-sys-color-tertiary, #ec4899) 14%, transparent), transparent 50%),
+    var(--md-sys-color-background, var(--bg-primary));
 }
 
 .glow-button {
@@ -1877,3 +1884,152 @@ body:not(.swal2-toast-shown)
   color: white;
   box-shadow: 0 2px 8px rgba(124, 58, 237, 0.3);
 }
+
+/* Page header consistency: every page title and the controls beside it look the same (desktop). */
+@media (min-width: 769px) {
+  h1.catalog-title,
+  h1.tracker-main-title,
+  h1.market-title,
+  h1.logs-title,
+  h1.settings-title {
+    font-size: 26px;
+    font-weight: 800;
+    line-height: 33px;
+    margin: 0;
+  }
+  button.btn-pause-toggle,
+  button.btn-refresh,
+  button.btn-header-action,
+  button.btn-log-action {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+  }
+  button.btn-log-action {
+    width: 38px;
+    padding: 0;
+    justify-content: center;
+  }
+  /* Same title position on every page as on Home: 24px from the top, 16px from the sidebar. */
+  div.downloads-tracker-container {
+    padding: 26px 16px 24px;
+  }
+  div.market-wrapper,
+  div.logs-wrapper {
+    padding-top: 24px;
+  }
+  div.settings-top-section {
+    padding-top: 22px;
+  }
+  /* Schedule tabs stay pills but on one line, as tall as the other header controls. */
+  button.discover-sub-tab {
+    height: 38px;
+    white-space: nowrap;
+    box-sizing: border-box;
+  }
+}
+
+/* Settings: one control column. Every dropdown and button in a settings row has the same width and height (desktop). */
+@media (min-width: 769px) {
+  .settings-row-item:not(.vertical-layout) > .settings-row-control > .input-group,
+  .settings-row-item:not(.vertical-layout) > .settings-row-control .settings-connect-link:only-child,
+  .settings-row-item:not(.vertical-layout) > .settings-row-control .settings-logout-btn:only-child {
+    width: 300px;
+    max-width: none;
+    box-sizing: border-box;
+  }
+  .settings-row-control .settings-connect-link,
+  .settings-row-control .settings-logout-btn,
+  .settings-wrapper button.settings-market-btn,
+  .settings-wrapper button.update-btn-secondary,
+  .settings-wrapper button.update-btn-premium {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+    justify-content: center;
+    display: flex;
+    align-items: center;
+    margin-top: 0;
+  }
+  .settings-row-control .settings-text-input {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+  }
+  .settings-row-control input.settings-color-input,
+  .settings-wrapper button.theme-reset-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: 6px;
+  }
+}
+
+/* Remaining controls: one height and corner radius (desktop). List-row buttons stay compact. */
+@media (min-width: 769px) {
+  button.btn-install,
+  button.btn-in-use,
+  button.btn-reinstall,
+  button.btn-remove,
+  button.btn-clear-logs,
+  button.tag-type-btn,
+  button.btn-create-tag,
+  input.create-tag-input {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+  }
+  button.btn-install,
+  button.btn-in-use,
+  button.btn-reinstall,
+  button.btn-remove,
+  button.btn-clear-logs,
+  button.tag-type-btn,
+  button.btn-create-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  button.schedule-row-action-btn {
+    border-radius: 6px;
+  }
+}
+
+/* Cosmic preset: the gradient-and-glow touches from the Zap look. Only applies
+   while Cosmic is the active preset (applyThemeVars sets data-theme-preset). */
+:root[data-theme-preset="cosmic"] {
+  --cosmic-gradient: linear-gradient(
+    135deg,
+    var(--md-sys-color-primary, #22d3ee),
+    var(--md-sys-color-secondary, #8b5cf6)
+  );
+}
+
+:root[data-theme-preset="cosmic"] .button-accent,
+:root[data-theme-preset="cosmic"] .glow-button {
+  background-image: var(--cosmic-gradient);
+  /* White on bright cyan is too faint; the app already works out a readable colour. */
+  color: var(--accent-contrast, #02040c);
+  box-shadow:
+    0 0 22px color-mix(in srgb, var(--md-sys-color-primary, #22d3ee) 45%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
+}
+
+:root[data-theme-preset="cosmic"] .group:hover .button-accent,
+:root[data-theme-preset="cosmic"] .button-accent:hover,
+:root[data-theme-preset="cosmic"] .glow-button:hover {
+  filter: brightness(1.1);
+}
+
+:root[data-theme-preset="cosmic"] .sidebar button[aria-current="page"] {
+  box-shadow:
+    0 0 16px color-mix(in srgb, var(--md-sys-color-primary, #22d3ee) 30%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--md-sys-color-primary, #22d3ee) 35%, transparent);
+}
+
+:root[data-theme-preset="cosmic"] .continue-progress-bar,
+:root[data-theme-preset="cosmic"] .progress-fill:not(.paused-fill):not(.subgen-progress .progress-fill),
+:root[data-theme-preset="cosmic"] .item-progress-bar-bg > div {
+  background-image: var(--cosmic-gradient);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--md-sys-color-primary, #22d3ee) 55%, transparent);
+}
+

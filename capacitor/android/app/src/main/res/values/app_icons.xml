@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launcher icon presets (Settings > Theme): the icon in another colour, on its own dark background -->
+    <color name="app_icon_bg_red">#390C1C</color>
+    <color name="app_icon_bg_blue">#0C2F39</color>
+    <color name="app_icon_bg_purple">#290C39</color>
+    <color name="app_icon_bg_green">#18390C</color>
+</resources>

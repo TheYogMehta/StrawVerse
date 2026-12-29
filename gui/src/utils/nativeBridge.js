@@ -1,3 +1,4 @@
+import { createAndroidWatchTogether } from "./watchTogether/androidBridge";
 const routeMap = {
   "get-shared-state": { path: "/api/state/history", method: "GET" },
   "set-shared-state": { path: "/api/state/history", method: "POST" },
@@ -276,8 +277,27 @@ function ensureEventSource() {
   };
 }
 
+let androidWatchTogether = null;
+function getAndroidWatchTogether() {
+  const plugin = window.Capacitor?.Plugins?.WatchTogether;
+  if (!plugin) return undefined; // an app build without Watch Together
+  androidWatchTogether ||= createAndroidWatchTogether(plugin, {
+    emit: (channel, data) => {
+      for (const cb of eventListeners.get(channel) || []) cb(data);
+    },
+    localLoad: (options) =>
+      window.dispatchEvent(
+        new CustomEvent("watch-together-local-load", { detail: options }),
+      ),
+  });
+  return androidWatchTogether;
+}
+
 function createPolyfill() {
   return {
+    get watchTogether() {
+      return getAndroidWatchTogether();
+    },
     get: () => invoke("get-shared-state"),
     set: (newState) => invoke("set-shared-state", newState),
     discordrpc: () => Promise.resolve(),

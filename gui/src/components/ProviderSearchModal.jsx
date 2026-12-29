@@ -1,5 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { X, ChevronDown, Loader2 } from "lucide-react";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 function scoreTitleMatch(candidateTitle, targetQuery) {
   const norm = (s) =>
@@ -171,46 +174,47 @@ export default function ProviderSearchModal({
   };
 
   return (
-    <div className="mal-modal-overlay" onClick={onClose}>
-      <div className="mal-modal-card" onClick={(e) => e.stopPropagation()}>
-        <div className="mal-modal-header">
-          <h2 className="mal-modal-title">Search {mediaType} Providers</h2>
-          <button className="mal-modal-close" onClick={onClose}>
+    <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
+      <DialogContent className="max-w-3xl max-h-[85vh] flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-3">
+          <DialogTitle className="m3-title-large">
+            Search {mediaType} Providers
+          </DialogTitle>
+          <button
+            type="button"
+            className="rounded-full p-1.5 text-[var(--lq-text-dim)] hover:bg-[var(--lq-highlight)] hover:text-[var(--lq-text)]"
+            onClick={onClose}
+            aria-label="Close"
+          >
             <X size={18} />
           </button>
         </div>
 
-        <div className="mal-modal-search-bar" style={{ position: "relative" }}>
-          <input
+        <div className="mal-modal-search-bar flex items-center gap-2" style={{ position: "relative" }}>
+          <Input
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") triggerSearch();
             }}
-            className="mal-modal-search-input"
+            className="flex-1"
             placeholder={`Search ${mediaType}...`}
           />
 
           <div style={{ position: "relative" }}>
-            <button
+            <Button
               type="button"
+              variant="glass"
+              size="sm"
               onClick={() => setDropdownOpen((o) => !o)}
-              className="btn-link-mal"
-              style={{
-                height: "38px",
-                padding: "0 12px",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-                whiteSpace: "nowrap",
-              }}
+              className="whitespace-nowrap"
             >
               <span>
                 Providers ({selectedProviders.length}/{allProviders.length})
               </span>
               <ChevronDown size={14} />
-            </button>
+            </Button>
 
             {dropdownOpen && (
               <div
@@ -327,7 +331,7 @@ export default function ProviderSearchModal({
             </div>
           ) : null}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

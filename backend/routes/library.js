@@ -10,10 +10,16 @@ const {
   invalidateCache,
   resolveDownloadFolder,
 } = require("../utils/AnimeManga");
-const { MetadataRemove, MetadataAdd } = require("../utils/Metadata");
+const {
+  MetadataRemove,
+  MetadataAdd,
+  FindMapping,
+} = require("../utils/Metadata");
 const {
   getBaseDownloadDir,
   cleanupEmptyDownloadFolder,
+  fetchAllEpisodes,
+  downloadAnimeMulti,
 } = require("../download");
 const {
   isVideoFile,
@@ -86,6 +92,15 @@ async function resolveFolderAcrossBases(type, id, subdub = null) {
       bases.push(b.trim());
     }
   }
+  try {
+    const { getLibraryFolderSources } = require("../utils/Metadata");
+    const extraSources = await getLibraryFolderSources(type);
+    for (const src of extraSources || []) {
+      if (src?.path && !bases.includes(src.path.trim())) {
+        bases.push(src.path.trim());
+      }
+    }
+  } catch (_) {}
   let fallback = null;
   for (const base of bases) {
     const candidate = await resolveDownloadFolder(type, id, subdub, base);
@@ -136,24 +151,42 @@ router.get("/api/local/tags/view/:type", async (req, res) => {
     const rows = await queryAll(
       `SELECT CustomTag FROM ${type} WHERE CustomTag IS NOT NULL AND CustomTag != ''`,
     );
-    const allTagsSet = new Set([...defaultTags, ...savedOrder]);
+    const allTagsByLower = new Map();
+    const addCanonicalTag = (t) => {
+      const s = String(t || "").trim();
+      if (!s) return;
+      const lower = s.toLowerCase();
+      if (!allTagsByLower.has(lower)) {
+        allTagsByLower.set(lower, s);
+      }
+    };
+    for (const t of defaultTags) addCanonicalTag(t);
+    for (const t of savedOrder) addCanonicalTag(t);
     for (const r of rows) {
       for (const t of parseTags(r.CustomTag)) {
-        allTagsSet.add(t);
+        addCanonicalTag(t);
       }
     }
 
     const orderedList = [];
+    const seenLower = new Set();
 
     for (const tag of savedOrder) {
-      if (allTagsSet.has(tag)) {
-        orderedList.push(tag);
-        allTagsSet.delete(tag);
+      const lower = String(tag || "")
+        .trim()
+        .toLowerCase();
+      if (lower && allTagsByLower.has(lower) && !seenLower.has(lower)) {
+        orderedList.push(allTagsByLower.get(lower));
+        seenLower.add(lower);
+        allTagsByLower.delete(lower);
       }
     }
 
-    for (const tag of allTagsSet) {
-      orderedList.push(tag);
+    for (const [lower, tag] of allTagsByLower.entries()) {
+      if (!seenLower.has(lower)) {
+        orderedList.push(tag);
+        seenLower.add(lower);
+      }
     }
 
     if (includeHidden) {
@@ -653,6 +686,19 @@ router.post("/api/local/tags/add", async (req, res) => {
         });
       }
     } catch (_) {}
+
+    if (type === "Anime" || type === "Manga") {
+      const targetWatchTag = type === "Manga" ? "reading" : "watching";
+      const parsedTags = parseTags(tagValue);
+      if (parsedTags.some((t) => String(t).toLowerCase() === targetWatchTag)) {
+        const { clearWatchPromptDecline } = require("../utils/watchPrompt");
+        clearWatchPromptDecline({
+          type,
+          id,
+          malid: resolvedMalID,
+        }).catch(() => {});
+      }
+    }
 
     return res.json({
       error: false,
@@ -1581,7 +1627,15 @@ router.get("/api/history/progress", async (req, res) => {
       params.push(resolvedTitle);
     }
 
-    const history = await queryAll(sql, params);
+    // Downloads add a history row with no progress; it is not a started episode.
+    const history = (await queryAll(sql, params)).filter(
+      (h) =>
+        !isVideo ||
+        h.is_completed === 1 ||
+        Number(h.duration) > 0 ||
+        Number(h.time_spent) > 0 ||
+        Number(h[currentCol]) > 0,
+    );
 
     if (history.length > 0) {
       hasBefore = true;
@@ -1844,8 +1898,9 @@ router.get("/api/history/list", async (req, res) => {
       req.query.shelf === "true" ||
       req.query.shelf_only === "true" ||
       req.query.include_hidden === "false";
+    // Downloads add a history row with no progress; keep those off the Continue Watching shelf.
     const watchWhereClause = shelfOnly
-      ? "WHERE (w.hidden IS NULL OR w.hidden = 0)"
+      ? "WHERE (w.hidden IS NULL OR w.hidden = 0) AND (w.is_completed = 1 OR w.duration > 0 OR w.time_spent > 0)"
       : "";
     const movieWhereClause = shelfOnly
       ? "WHERE (m.hidden IS NULL OR m.hidden = 0)"
@@ -2080,6 +2135,16 @@ router.post("/api/library/quick-add-watching", async (req, res) => {
   }
 });
 
+router.post("/api/library/decline-watch-prompt", async (req, res) => {
+  try {
+    const { declineWatchPrompt } = require("../utils/watchPrompt");
+    const result = await declineWatchPrompt(req.body || {});
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ==================== Custom Library Folder Sources (Jellyfin-style) ====================
 
 router.get("/api/library/folder-sources", async (req, res) => {
@@ -2192,6 +2257,332 @@ router.delete("/api/library/folder-sources/:id", async (req, res) => {
     res.json({ ok: true, sources: next });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/api/library/rescan", async (req, res) => {
+  const { type, folders, stream } = req.body || {};
+  const { syncLibraryFoldersWithMapping } = require("../utils/mappingUpdater");
+
+  if (stream) {
+    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("X-Accel-Buffering", "no");
+    if (typeof res.flushHeaders === "function") res.flushHeaders();
+
+    let lastSent = 0;
+    try {
+      const result = await syncLibraryFoldersWithMapping({
+        mediaType: type === "Anime" || type === "Manga" ? type : undefined,
+        folders: Array.isArray(folders) ? folders : undefined,
+        forceRelink: true,
+        onProgress: (prog) => {
+          const now = Date.now();
+          if (
+            prog.current === 1 ||
+            prog.current === prog.total ||
+            now - lastSent >= 50
+          ) {
+            lastSent = now;
+            try {
+              res.write(JSON.stringify(prog) + "\n");
+            } catch (_) {}
+          }
+        },
+      });
+      res.write(JSON.stringify({ done: true, ...result }) + "\n");
+      res.end();
+    } catch (err) {
+      try {
+        res.write(
+          JSON.stringify({ done: true, ok: false, error: err.message }) + "\n",
+        );
+      } catch (_) {}
+      res.end();
+    }
+    return;
+  }
+
+  try {
+    const result = await syncLibraryFoldersWithMapping({
+      mediaType: type === "Anime" || type === "Manga" ? type : undefined,
+      folders: Array.isArray(folders) ? folders : undefined,
+      forceRelink: true,
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+router.post("/api/library/unlink-all", async (req, res) => {
+  try {
+    const { type } = req.body || {};
+    const { unlinkAllLocalMappings } = require("../utils/mappingUpdater");
+    const result = await unlinkAllLocalMappings(
+      type === "Anime" || type === "Manga" ? type : null,
+    );
+    res.json(result);
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+router.get("/api/library/unmapped", async (req, res) => {
+  try {
+    const type = normalizeLibraryType(req.query.type || "Anime");
+    if (type !== "Anime" && type !== "Manga") {
+      return res.json({ items: [] });
+    }
+    const items =
+      (await queryAll(
+        `SELECT id, folder_name, title, provider FROM ${type}
+         WHERE (MalID IS NULL OR MalID = '')
+           AND (AnilistID IS NULL OR AnilistID = '')
+           AND (MangaBakaID IS NULL OR MangaBakaID = '')
+         ORDER BY COALESCE(folder_name, title) ASC`,
+      )) || [];
+    res.json({ items });
+  } catch (err) {
+    res.status(500).json({ error: err.message, items: [] });
+  }
+});
+
+router.get("/api/library/unmapped-search", async (req, res) => {
+  try {
+    const type = normalizeLibraryType(req.query.type || "Anime");
+    const query = String(req.query.query || "").trim();
+    if (!query) return res.json({ results: [] });
+    const { searchLocalMetadata } = require("../utils/mappingResolver");
+    const results = await searchLocalMetadata({
+      query,
+      mediaType: type === "Manga" ? "manga" : "anime",
+      tracker: "mal",
+      limit: 15,
+    });
+    res.json({ results: results || [] });
+  } catch (err) {
+    res.status(500).json({ error: err.message, results: [] });
+  }
+});
+
+router.post("/api/library/map-item", async (req, res) => {
+  try {
+    const { type, id, malid, anilistId, mangabakaId, title } = req.body || {};
+    const normType = normalizeLibraryType(type || "Anime");
+    if (!id || (normType !== "Anime" && normType !== "Manga")) {
+      return res.status(400).json({ ok: false, error: "Invalid parameters" });
+    }
+    await run(
+      `UPDATE ${normType}
+       SET MalID = COALESCE(?, MalID),
+           AnilistID = COALESCE(?, AnilistID),
+           MangaBakaID = COALESCE(?, MangaBakaID),
+           title = COALESCE(?, title)
+       WHERE id = ?`,
+      [
+        malid ? String(malid) : null,
+        anilistId ? String(anilistId) : null,
+        mangabakaId ? String(mangabakaId) : null,
+        title || null,
+        id,
+      ],
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// ─── Scan library for missing episodes and optionally queue them ───
+router.post("/api/library/scan-missing", async (req, res) => {
+  const { type: rawType, queue: shouldQueue, id: singleId } = req.body || {};
+  const type = normalizeLibraryType(rawType || "Anime");
+
+  if (type !== "Anime") {
+    return res
+      .status(400)
+      .json({
+        error:
+          "Missing-episode scanning is currently supported for Anime only.",
+      });
+  }
+
+  // Stream progress back as NDJSON so the frontend can show a progress bar
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("X-Accel-Buffering", "no");
+  if (typeof res.flushHeaders === "function") res.flushHeaders();
+
+  try {
+    const config = await settingfetch();
+    const dlDir =
+      config?.CustomDownloadLocationAnime ||
+      (await getBaseDownloadDir("Anime"));
+    const { paths: libPaths } = getEffectiveLibraryPaths("Anime", config);
+    const checkPaths = [...new Set([...libPaths, dlDir].filter(Boolean))];
+
+    // If a single id was given, scan just that entry; otherwise scan all
+    let libraryEntries;
+    if (singleId) {
+      const row = await queryOne(
+        "SELECT id, title, provider, MalID, folder_name FROM Anime WHERE id = ?",
+        [singleId],
+      );
+      libraryEntries = row ? [row] : [];
+    } else {
+      libraryEntries = await queryAll(
+        `SELECT id, title, provider, MalID, folder_name FROM Anime
+         WHERE (folder_name IS NOT NULL AND folder_name != '')
+            OR LOWER(COALESCE(CustomTag, '')) LIKE '%downloads%'`,
+      );
+    }
+
+    if (!libraryEntries || libraryEntries.length === 0) {
+      res.write(
+        JSON.stringify({
+          done: true,
+          scanned: 0,
+          totalMissing: 0,
+          results: [],
+        }) + "\n",
+      );
+      return res.end();
+    }
+
+    const allResults = [];
+    let totalMissing = 0;
+    let scannedCount = 0;
+
+    for (let i = 0; i < libraryEntries.length; i++) {
+      const entry = libraryEntries[i];
+
+      // Report progress
+      try {
+        res.write(
+          JSON.stringify({
+            progress: true,
+            current: i + 1,
+            total: libraryEntries.length,
+            title: entry.title || entry.id,
+          }) + "\n",
+        );
+      } catch (_) {}
+
+      // Skip entries with no provider — we can't fetch episodes without one
+      if (!entry.provider) continue;
+
+      try {
+        const providerObj = await providerFetch("Anime", entry.provider);
+        if (!providerObj?.provider) continue;
+
+        // Find what's already downloaded before hitting the provider
+        const mapping = await FindMapping(
+          "Anime",
+          entry.id,
+          entry.MalID ? String(entry.MalID) : null,
+          checkPaths,
+        );
+        const downloaded = Array.isArray(mapping?.DownloadedEpisodes)
+          ? mapping.DownloadedEpisodes
+          : [];
+        if (downloaded.length === 0) continue;
+        scannedCount++;
+
+        // Fetch all available episodes from the provider
+        const allEpisodes = await fetchAllEpisodes(providerObj, entry.id);
+        if (!allEpisodes || allEpisodes.length === 0) continue;
+
+        // Convert downloaded list to comparable numbers/strings
+        const downloadedSet = new Set(
+          downloaded.map((ep) => {
+            if (typeof ep === "string" && ep.startsWith("s")) return ep;
+            return Number(ep);
+          }),
+        );
+
+        // Find episodes that exist on the provider but aren't downloaded
+        const missing = allEpisodes.filter((ep) => {
+          const num = Number(ep.number);
+          if (isNaN(num)) return false;
+          // Check both plain number and season-prefixed format
+          if (downloadedSet.has(num)) return false;
+          if (ep.season !== undefined && ep.season !== null) {
+            if (downloadedSet.has(`s${Number(ep.season)}_e${num}`))
+              return false;
+          }
+          return true;
+        });
+
+        if (missing.length > 0) {
+          totalMissing += missing.length;
+          allResults.push({
+            id: entry.id,
+            title: entry.title,
+            provider: entry.provider,
+            malid: entry.MalID || null,
+            totalAvailable: allEpisodes.length,
+            totalDownloaded: downloaded.length,
+            missingCount: missing.length,
+            missingEpisodes: missing.map((ep) => ({
+              id: ep.id,
+              number: ep.number,
+              season: ep.season ?? null,
+              title: ep.title ?? null,
+            })),
+          });
+        }
+      } catch (err) {
+        logger.warn(
+          `[scan-missing] Failed to scan "${entry.title || entry.id}": ${err.message}`,
+        );
+      }
+    }
+
+    // If requested, queue all missing episodes for download
+    let queued = 0;
+    if (shouldQueue && allResults.length > 0) {
+      for (const result of allResults) {
+        try {
+          const episodes = result.missingEpisodes.map((ep) => ({
+            id: ep.id,
+            number: ep.number,
+            season: ep.season,
+          }));
+
+          await downloadAnimeMulti(
+            result.provider,
+            result.id,
+            episodes,
+            result.title,
+            "sub",
+            result.malid ? parseInt(result.malid) : null,
+          );
+          queued += episodes.length;
+        } catch (err) {
+          logger.warn(
+            `[scan-missing] Failed to queue "${result.title}": ${err.message}`,
+          );
+        }
+      }
+    }
+
+    res.write(
+      JSON.stringify({
+        done: true,
+        scanned: scannedCount,
+        totalMissing,
+        queued: shouldQueue ? queued : 0,
+        results: allResults,
+      }) + "\n",
+    );
+    res.end();
+  } catch (err) {
+    logger.error(`[scan-missing] ${err.message}`);
+    try {
+      res.write(JSON.stringify({ done: true, error: err.message }) + "\n");
+    } catch (_) {}
+    res.end();
   }
 });
 

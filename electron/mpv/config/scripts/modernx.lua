@@ -76,7 +76,7 @@ local icons = {
   pause = '\239\142\167',
   backward = '\239\142\160',
   forward = '\239\142\159',
-  audio = '\239\142\183',
+  audio = '{\\p1}m 7 2 l 19 0 l 19 14 b 19 16.2 17.2 18 15 18 b 12.8 18 11 16.2 11 14 b 11 11.8 12.8 10 15 10 l 17 10 l 17 4.2 l 9 5.5 l 9 16 b 9 18.2 7.2 20 5 20 b 2.8 20 1 18.2 1 16 b 1 13.8 2.8 12 5 12 l 7 12 l 7 2 m 5 14 b 3.9 14 3 14.9 3 16 b 3 17.1 3.9 18 5 18 b 6.1 18 7 17.1 7 16 b 7 14.9 6.1 14 5 14 m 15 12 b 13.9 12 13 12.9 13 14 b 13 15.1 13.9 16 15 16 b 16.1 16 17 15.1 17 14 b 17 12.9 16.1 12 15 12{\\p0}',
   volume = '\239\142\188',
   volume_mute = '\239\142\187',
   sub = '\239\143\147',
@@ -518,6 +518,12 @@ local sub_menu = {
     view = "tracks"
 }
 
+local audio_menu = {
+    active = false,
+    selected_index = 1
+}
+local audio_auto_applied = false
+
 local function unquote(s)
     if not s or type(s) ~= "string" then return "" end
     local q = s:match('^%s*"(.*)"%s*$') or s:match("^%s*'(.*)'%s*$") or s
@@ -663,6 +669,7 @@ end
 local close_speed_menu
 local close_server_menu
 local close_sub_menu
+local close_audio_menu
 
 close_server_menu = function()
     if not server_menu.active then return end
@@ -724,6 +731,7 @@ local function open_server_menu(menu_type)
     end
     close_speed_menu()
     close_sub_menu()
+    close_audio_menu()
     show_osc()
 
     local sources
@@ -893,6 +901,7 @@ local function open_speed_menu()
     end
     close_server_menu()
     close_sub_menu()
+    close_audio_menu()
     show_osc()
     
     speed_menu.active = true
@@ -966,7 +975,7 @@ local function draw_speed_menu(ass)
         return
     end
     
-    local w = 160
+    local w = 200
     local item_h = 28
     local h = 30 + item_h * #speed_menu.speeds + 10
     local menu_x = osc_param.playresx - w - 15
@@ -1025,7 +1034,7 @@ local function draw_server_menu(ass)
         return
     end
     
-    local w = 160
+    local w = 200
     local item_h = 28
     local h = 30 + item_h * #server_menu.sources + 10
     local menu_x = osc_param.playresx - w - 15
@@ -1183,6 +1192,7 @@ local function open_sub_menu()
     if sub_menu.active then return end
     close_server_menu()
     close_speed_menu()
+    close_audio_menu()
     show_osc()
     
     update_tracklist()
@@ -1335,6 +1345,196 @@ local function draw_sub_menu(ass)
     end
 end
 
+close_audio_menu = function()
+    if not audio_menu.active then return end
+    audio_menu.active = false
+    mp.remove_key_binding("audio-menu-up")
+    mp.remove_key_binding("audio-menu-down")
+    mp.remove_key_binding("audio-menu-enter")
+    mp.remove_key_binding("audio-menu-esc")
+    mp.remove_key_binding("audio-menu-right-click")
+    request_tick()
+end
+
+local function clean_audio_lang_label(track)
+    if not track then return "" end
+    local raw = track.title or track.lang or ""
+    -- Strip codec/bitrate suffixes like " (Opus 2.0 @ 119 kb/s)" while keeping region like "(Latin America)"
+    local cleaned = raw:gsub("%s*%([^)]*@[^)]*%)", ""):gsub("%s*%[[^%]]*%]", "")
+    cleaned = cleaned:match("^%s*(.-)%s*$") or ""
+    if cleaned == "" then
+        cleaned = track.lang or ""
+    end
+    return cleaned
+end
+
+local function is_japanese_track(tr)
+    local title = (tr.title or ""):lower()
+    local lang = (tr.lang or ""):lower()
+    return title:find("japanese", 1, true) ~= nil
+        or lang == "ja" or lang == "jp" or lang == "jpn"
+        or lang:sub(1, 3) == "ja-"
+end
+
+local function match_audio_track(tracks, target)
+    if not tracks or #tracks == 0 or not target or target == "" then return nil end
+    local q = target:lower()
+    if q == "japanese" then
+        for _, tr in ipairs(tracks) do
+            if is_japanese_track(tr) then return tr end
+        end
+    end
+    for _, tr in ipairs(tracks) do
+        local title = (tr.title or ""):lower()
+        local lang = (tr.lang or ""):lower()
+        if title:find(q, 1, true) or lang == q or lang:sub(1, #q + 1) == q .. "-" then
+            return tr
+        end
+    end
+    return nil
+end
+
+local function apply_preferred_audio()
+    if audio_auto_applied or #tracks_osc.audio == 0 then return end
+    audio_auto_applied = true
+    local pref = mp.get_opt("modernx-preferred-audio") or ""
+    local matched = nil
+    if pref ~= "" then
+        matched = match_audio_track(tracks_osc.audio, pref)
+    end
+    if not matched then
+        matched = match_audio_track(tracks_osc.audio, "japanese")
+    end
+    if matched and tonumber(mp.get_property("aid")) ~= tonumber(matched.id) then
+        mp.set_property("aid", matched.id)
+    end
+end
+
+local function select_audio()
+    if not audio_menu.active then return end
+    update_tracklist()
+    local track = tracks_osc.audio[audio_menu.selected_index]
+    if track then
+        mp.set_property("aid", track.id)
+        local label = clean_audio_lang_label(track)
+        if label ~= "" then
+            mp.commandv("script-message", "strawverse-audio-selected", label)
+        end
+    end
+    close_audio_menu()
+end
+
+local function open_audio_menu()
+    if audio_menu.active then return end
+    close_server_menu()
+    close_speed_menu()
+    close_sub_menu()
+    show_osc()
+
+    update_tracklist()
+    audio_menu.active = true
+    audio_menu.selected_index = 1
+
+    local current_aid = mp.get_property("aid")
+    if current_aid ~= "no" and current_aid ~= nil then
+        local current_id = tonumber(current_aid)
+        for idx, track in ipairs(tracks_osc.audio) do
+            if track.id == current_id then
+                audio_menu.selected_index = idx
+                break
+            end
+        end
+    end
+
+    mp.add_forced_key_binding("UP", "audio-menu-up", function()
+        local count = math.max(1, #tracks_osc.audio)
+        audio_menu.selected_index = audio_menu.selected_index - 1
+        if audio_menu.selected_index < 1 then audio_menu.selected_index = count end
+        request_tick()
+    end)
+    mp.add_forced_key_binding("DOWN", "audio-menu-down", function()
+        local count = math.max(1, #tracks_osc.audio)
+        audio_menu.selected_index = audio_menu.selected_index + 1
+        if audio_menu.selected_index > count then audio_menu.selected_index = 1 end
+        request_tick()
+    end)
+    mp.add_forced_key_binding("ENTER", "audio-menu-enter", select_audio)
+    mp.add_forced_key_binding("ESC", "audio-menu-esc", close_audio_menu)
+    mp.add_forced_key_binding("MBTN_RIGHT", "audio-menu-right-click", close_audio_menu)
+    request_tick()
+end
+
+local function draw_audio_menu(ass)
+    if not audio_menu.active then return end
+    update_tracklist()
+
+    local items = {}
+    for n = 1, #tracks_osc.audio do
+        local tr = tracks_osc.audio[n]
+        local label = tr.title
+        if not label or label == "" then
+            label = tr.lang or ("Audio " .. n)
+        end
+        table.insert(items, label)
+    end
+    if #items == 0 then
+        table.insert(items, "No Audio Tracks")
+    end
+
+    local w = 220
+    local item_h = 28
+    local h = 30 + item_h * #items + 10
+    local menu_x = osc_param.playresx - w - 15
+    local menu_y = osc_param.playresy - h - 55
+    if menu_y < 10 then menu_y = 10 end
+
+    ass:new_event()
+    local bg_ass = assdraw.ass_new()
+    bg_ass:append(string.format("{\\pos(%f,%f)\\an7\\q2\\margl0\\margr0\\margv0\\bord1\\3c&H303030&\\1c&H161414&\\1a&H08&}", menu_x, menu_y))
+    bg_ass:draw_start()
+    bg_ass:round_rect_cw(0, 0, w, h, 10)
+    bg_ass:draw_stop()
+    ass:merge(bg_ass)
+
+    ass:new_event()
+    ass:append(string.format("{\\pos(%f,%f)\\an5\\q2\\margl0\\margr0\\margv0\\blur0\\bord0\\1c&HA0A0A0&\\fs12\\fn%s\\b1}", menu_x + w/2, menu_y + 16, user_opts.font or "sans-serif"))
+    ass:append("Audio Language")
+
+    local mx, my = get_virt_mouse_pos()
+    local current_aid = tonumber(mp.get_property("aid"))
+
+    for idx, name in ipairs(items) do
+        local item_y = menu_y + 30 + item_h * (idx - 1)
+        local is_hovered = (mx >= menu_x + 6 and mx <= menu_x + w - 6 and my >= item_y and my <= item_y + item_h)
+        local tr = tracks_osc.audio[idx]
+        local is_active = (tr and current_aid and tr.id == current_aid) or false
+        local is_selected = (idx == audio_menu.selected_index)
+
+        if is_hovered or is_selected then
+            ass:new_event()
+            local sel_ass = assdraw.ass_new()
+            sel_ass:append(string.format("{\\pos(%f,%f)\\an7\\q2\\margl0\\margr0\\margv0\\bord0\\1c&H303030&\\1a&H00&}", menu_x + 6, item_y + 1))
+            sel_ass:draw_start()
+            sel_ass:round_rect_cw(0, 0, w - 12, item_h - 2, 5)
+            sel_ass:draw_stop()
+            ass:merge(sel_ass)
+        end
+
+        if is_active then
+            ass:new_event()
+            ass:append(string.format("{\\pos(%f,%f)\\an5\\q2\\margl0\\margr0\\margv0\\blur0\\bord0\\1c&HFFFFFF&\\fs12\\fnMaterial-Design-Iconic-Font}", menu_x + w - 18, item_y + item_h/2))
+            ass:append("\239\137\171")
+        end
+
+        local text_color = (is_active or is_selected or is_hovered) and "\\1c&HFFFFFF&" or "\\1c&HB0B0B0&"
+        local font_weight = (is_active or is_selected) and "\\b1" or "\\b0"
+
+        ass:new_event()
+        ass:append(string.format("{\\pos(%f,%f)\\an4\\q2\\margl0\\margr0\\margv0\\blur0\\bord0%s%s\\fs12\\fn%s}", menu_x + 16, item_y + item_h/2, text_color, font_weight, user_opts.font or "sans-serif"))
+        ass:append(name)
+    end
+end
+
 function update_tracklist()
     local tracktable = mp.get_property_native('track-list', {})
 
@@ -1349,28 +1549,12 @@ function update_tracklist()
             local type = tracktable[n].type
             local mpv_id = tonumber(tracktable[n].id)
 
-            local keep = true
-            if type == 'sub' then
-                local is_external = tracktable[n].external or false
-                local lang = tracktable[n].lang and tracktable[n].lang:lower() or ""
-                local title = tracktable[n].title and tracktable[n].title:lower() or ""
-                if not is_external and not (title:find("%.vtt") or title:find("%.srt") or title:find("%.ass")) then
-                    if lang ~= "" or title ~= "" then
-                        if not (lang == "eng" or lang == "en" or lang == "en-us" or lang == "en-gb" or title:find("english") or title:find("eng")) then
-                            keep = false
-                        end
-                    end
-                end
-            end
+            -- by osc_id
+            table.insert(tracks_osc[type], tracktable[n])
 
-            if keep then
-                -- by osc_id
-                table.insert(tracks_osc[type], tracktable[n])
-
-                -- by mpv_id
-                tracks_mpv[type][mpv_id] = tracktable[n]
-                tracks_mpv[type][mpv_id].osc_id = #tracks_osc[type]
-            end
+            -- by mpv_id
+            tracks_mpv[type][mpv_id] = tracktable[n]
+            tracks_mpv[type][mpv_id].osc_id = #tracks_osc[type]
         end
     end
 end
@@ -2330,17 +2514,12 @@ layouts = function ()
     lo.geometry = {x = osc_geo.w - 25 , y = refY -84, an = 9, w = 64, h = 20}
     lo.style = osc_styles.Time	
 
-    lo = add_layout('cy_audio')
-	lo.geometry = {x = 37, y = refY - 40, an = 5, w = 24, h = 24}
-    lo.style = osc_styles.Ctrl3
-    lo.visible = false
-	
-	lo = add_layout('tog_fs')
+    lo = add_layout('tog_fs')
     lo.geometry = {x = osc_geo.w - 37, y = refY - 40, an = 5, w = 24, h = 24}
     lo.style = osc_styles.Ctrl3
     lo.visible = false
 
-    local right_step = math.min(50, math.max(34, math.floor((osc_geo.w - refX - 160) / 4)))
+    local right_step = math.min(50, math.max(34, math.floor((osc_geo.w - refX - 160) / 5)))
     local right_btn_x = osc_geo.w - 37
 
     -- cy_sub (always allocated its own distinct slot)
@@ -2349,6 +2528,21 @@ layouts = function ()
     lo.style = osc_styles.Ctrl3
     lo.visible = (osc_param.playresx >= 460)
     right_btn_x = right_btn_x - right_step
+
+    update_tracklist()
+    apply_preferred_audio()
+    if #tracks_osc.audio > 1 then
+        lo = add_layout('cy_audio')
+        lo.geometry = {x = right_btn_x, y = refY - 40, an = 5, w = 40, h = 40}
+        lo.style = osc_styles.Ctrl3
+        lo.visible = (osc_param.playresx >= 460)
+        right_btn_x = right_btn_x - right_step
+    else
+        lo = add_layout('cy_audio')
+        lo.geometry = {x = -1000, y = -1000, an = 5, w = 0, h = 0}
+        lo.style = osc_styles.Ctrl3
+        lo.visible = false
+    end
 
     local quality_srcs = get_quality_sources()
     if quality_srcs ~= nil and #quality_srcs > 0 then
@@ -2657,32 +2851,22 @@ function osc_init()
     
     --cy_audio
     ne = new_element('cy_audio', 'button')
-    ne.enabled = false
+    ne.enabled = (#tracks_osc.audio > 1)
     ne.off = (get_track('audio') == 0)
-    ne.visible = false
+    ne.visible = (#tracks_osc.audio > 1 and osc_param.playresx >= 460)
     ne.content = icons.audio
-    ne.tooltip_style = osc_styles.Tooltip
-    ne.tooltipF = function ()
-		local msg = texts.off
-        if not (get_track('audio') == 0) then
-            msg = (texts.audio .. ' [' .. get_track('audio') .. ' ∕ ' .. #tracks_osc.audio .. '] ')
-            local prop = mp.get_property('current-tracks/audio/title') --('current-tracks/audio/lang')
-            if not prop then
-				prop = texts.na
-			end
-			msg = msg .. '[' .. prop .. ']'
-			prop = mp.get_property('current-tracks/audio/lang') --('current-tracks/audio/title')
-			if prop then
-				msg = msg .. ' ' .. prop
-			end
-			return msg
+    ne.tooltip_style = nil
+    ne.tooltipF = nil
+    ne.eventresponder['mbtn_left_down'] = function () end
+    ne.eventresponder['mbtn_left_up'] = function ()
+        if audio_menu.active then
+            close_audio_menu()
+        else
+            open_audio_menu()
         end
-        return msg
     end
-    ne.eventresponder['mbtn_left_up'] =
-        function () set_track('audio', 1) end
     ne.eventresponder['mbtn_right_up'] =
-        function () set_track('audio', -1) end
+        function () set_track('audio', 1) end
     ne.eventresponder['shift+mbtn_left_down'] =
         function () show_message(get_tracklist('audio')) end
     ne.eventresponder['enter'] =
@@ -2721,7 +2905,7 @@ function osc_init()
 
     --cy_quality
     ne = new_element('cy_quality', 'button')
-    ne.content = "[HD]"
+    ne.content = '{\\p1}m 1 3 l 10 3 l 10 1.5 l 13 1.5 l 13 6.5 l 10 6.5 l 10 5 l 1 5 m 15 3 l 19 3 l 19 5 l 15 5 m 1 9 l 4 9 l 4 11 l 1 11 m 6 7.5 l 9 7.5 l 9 9 l 19 9 l 19 11 l 9 11 l 9 12.5 l 6 12.5 m 1 15 l 10 15 l 10 13.5 l 13 13.5 l 13 18.5 l 10 18.5 l 10 17 l 1 17 m 15 15 l 19 15 l 19 17 l 15 17{\\p0}'
     ne.tooltip_style = nil
     ne.tooltipF = nil
     ne.eventresponder['mbtn_left_down'] = function () end
@@ -3307,7 +3491,7 @@ function render()
     if not (state.showtime == nil) and (get_hidetimeout() >= 0) then
         local timeout = state.showtime + (get_hidetimeout()/1000) - now
         if timeout <= 0 then
-            if (state.active_element == nil) and not (mouse_over_osc) and not server_menu.active and not speed_menu.active and not sub_menu.active then
+            if (state.active_element == nil) and not (mouse_over_osc) and not server_menu.active and not speed_menu.active and not sub_menu.active and not audio_menu.active then
                 hide_osc()
             end
         else
@@ -3344,6 +3528,9 @@ function render()
     end
     if sub_menu.active then
         draw_sub_menu(ass)
+    end
+    if audio_menu.active then
+        draw_audio_menu(ass)
     end
 
     -- Loading spinner overlay
@@ -3392,6 +3579,7 @@ function process_event(source, what)
             if hit_btn == 'cy_speed' then
                 close_server_menu()
                 close_sub_menu()
+                close_audio_menu()
                 if speed_menu.active then
                     close_speed_menu()
                 else
@@ -3399,9 +3587,21 @@ function process_event(source, what)
                 end
                 menu_click_in_progress = true
                 return
+            elseif hit_btn == 'cy_audio' then
+                close_server_menu()
+                close_speed_menu()
+                close_sub_menu()
+                if audio_menu.active then
+                    close_audio_menu()
+                else
+                    open_audio_menu()
+                end
+                menu_click_in_progress = true
+                return
             elseif hit_btn == 'cy_sub' then
                 close_server_menu()
                 close_speed_menu()
+                close_audio_menu()
                 if sub_menu.active then
                     close_sub_menu()
                 else
@@ -3412,6 +3612,7 @@ function process_event(source, what)
             elseif hit_btn == 'cy_server' then
                 close_speed_menu()
                 close_sub_menu()
+                close_audio_menu()
                 if server_menu.active and server_menu.menu_type == "servers" then
                     close_server_menu()
                 else
@@ -3422,10 +3623,35 @@ function process_event(source, what)
             elseif hit_btn == 'cy_quality' then
                 close_speed_menu()
                 close_sub_menu()
+                close_audio_menu()
                 if server_menu.active and server_menu.menu_type == "quality" then
                     close_server_menu()
                 else
                     open_server_menu("quality")
+                end
+                menu_click_in_progress = true
+                return
+            elseif audio_menu.active then
+                local w = 220
+                local item_h = 28
+                local total_items = math.max(1, #tracks_osc.audio)
+                local h = 30 + item_h * total_items + 10
+                local menu_x = osc_param.playresx - w - 15
+                local menu_y = osc_param.playresy - h - 55
+                if menu_y < 10 then menu_y = 10 end
+
+                if mx >= menu_x and mx <= menu_x + w and my >= menu_y and my <= menu_y + h then
+                    if my >= menu_y + 25 then
+                        local idx = math.floor((my - (menu_y + 30)) / item_h) + 1
+                        if idx >= 1 and idx <= #tracks_osc.audio then
+                            audio_menu.selected_index = idx
+                            select_audio()
+                        end
+                    else
+                        close_audio_menu()
+                    end
+                else
+                    close_audio_menu()
                 end
                 menu_click_in_progress = true
                 return
@@ -3456,7 +3682,7 @@ function process_event(source, what)
                 menu_click_in_progress = true
                 return
             elseif server_menu.active then
-                local w = 160
+                local w = 200
                 local item_h = 28
                 local num_sources = (server_menu.sources and #server_menu.sources) or 1
                 local h = 30 + item_h * num_sources + 10
@@ -3501,6 +3727,30 @@ function process_event(source, what)
                     end
                 else
                     close_sub_menu()
+                end
+                menu_click_in_progress = true
+                return
+            elseif audio_menu.active then
+                local w = 220
+                local item_h = 28
+                local total_items = math.max(1, #tracks_osc.audio)
+                local h = 30 + item_h * total_items + 10
+                local menu_x = osc_param.playresx - w - 15
+                local menu_y = osc_param.playresy - h - 55
+                if menu_y < 10 then menu_y = 10 end
+
+                if mx >= menu_x and mx <= menu_x + w and my >= menu_y and my <= menu_y + h then
+                    if my >= menu_y + 25 then
+                        local idx = math.floor((my - (menu_y + 30)) / item_h) + 1
+                        if idx >= 1 and idx <= #tracks_osc.audio then
+                            audio_menu.selected_index = idx
+                            select_audio()
+                        end
+                    else
+                        close_audio_menu()
+                    end
+                else
+                    close_audio_menu()
                 end
                 menu_click_in_progress = true
                 return
@@ -3767,6 +4017,9 @@ mp.observe_property('user-data/strawverse-has-prev', 'string',
 
 mp.register_event('shutdown', shutdown)
 mp.register_event('start-file', request_init)
+mp.register_event('start-file', function()
+    audio_auto_applied = false
+end)
 mp.observe_property('track-list', nil, request_init)
 mp.observe_property('playlist', nil, request_init)
 mp.observe_property("chapter-list", "native", function(_, list)

@@ -97,15 +97,16 @@ async function fetchMalMetadata(malId) {
     return malMetaCache.get(numId);
   }
 
-  // 1. Query centralized server metadata endpoint first (avoids direct MAL API rate limits and IP blocks)
+  // 1. Query centralized server metadata over WebSocket RPC first (avoids direct MAL API rate limits)
   try {
-    const serverRes = await axios.get(
-      `https://strawverse.theyogmehta.online/api/description/anime/${numId}`,
-      { timeout: 8000 },
+    const { sendWsRpc } = require("./wsClient");
+    const rpcRes = await sendWsRpc(
+      "get_description",
+      { mediaType: "anime", malid: numId },
+      8000,
     );
-    if (serverRes.status === 200 && serverRes.data) {
-      const desc =
-        serverRes.data.description || serverRes.data.synopsis || null;
+    if (rpcRes?.ok && rpcRes.data) {
+      const desc = rpcRes.data.description || rpcRes.data.synopsis || null;
 
       let localAnime = null;
       if (global.mappingDb) {
@@ -117,18 +118,18 @@ async function fetchMalMetadata(malId) {
       }
 
       const mergedMeta = {
-        title: serverRes.data.title || localAnime?.title || null,
+        title: rpcRes.data.title || localAnime?.title || null,
         synopsis: desc || null,
         main_picture: {
           large:
-            serverRes.data.image ||
+            rpcRes.data.image ||
             localAnime?.image_url ||
-            serverRes.data.coverImage ||
+            rpcRes.data.coverImage ||
             null,
           medium:
-            serverRes.data.image ||
+            rpcRes.data.image ||
             localAnime?.image_url ||
-            serverRes.data.coverImage ||
+            rpcRes.data.coverImage ||
             null,
         },
         genres: (localAnime?.genres || "")

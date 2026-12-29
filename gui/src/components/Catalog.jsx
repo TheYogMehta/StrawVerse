@@ -29,6 +29,7 @@ import AiringCalendar from "./catalog/AiringCalendar";
 import CatalogGrid from "./catalog/CatalogGrid";
 import TagPickerModal from "./catalog/TagPickerModal";
 import { useUIStore } from "../state/uiStore";
+import Dropdown from "./common/Dropdown";
 import ProviderSearchModal from "./ProviderSearchModal";
 
 const UNIVERSAL_GENRES = [
@@ -105,6 +106,9 @@ const getMalStatusOptions = (type) => {
     },
     { label: "On Hold", value: "on_hold" },
     { label: "Dropped", value: "dropped" },
+    { label: "Not in List", value: "not_in_list" },
+    { label: "New Series Only", value: "new_series_only" },
+    { label: "Unwatched Sequels / Related", value: "unwatched_related" },
   ];
 };
 
@@ -475,7 +479,7 @@ function matchItemFilters(item, filters, mediaType = "", options = {}) {
     if (filters.mapping === "unmapped" && isMapped) return false;
   }
 
-  // 3. MAL Status filter
+  // 3. Watch / Reading Status filter (MAL + AniList + MangaBaka + Local)
   if (
     filters.malStatus &&
     filters.malStatus !== "All" &&
@@ -483,7 +487,13 @@ function matchItemFilters(item, filters, mediaType = "", options = {}) {
   ) {
     const targetStatus = String(filters.malStatus).toLowerCase();
     const itemStatus = String(item.malStatus || "").toLowerCase();
-    if (targetStatus === "watching" || targetStatus === "reading") {
+    if (
+      targetStatus === "not_in_list" ||
+      targetStatus === "new_series_only" ||
+      targetStatus === "unwatched_related"
+    ) {
+      if (itemStatus) return false;
+    } else if (targetStatus === "watching" || targetStatus === "reading") {
       if (itemStatus !== "watching" && itemStatus !== "reading") {
         return false;
       }
@@ -501,23 +511,36 @@ function matchItemFilters(item, filters, mediaType = "", options = {}) {
     }
   }
 
-  // 4. Genre filter
+  // 4. Genre filter (supports single string or multi-select array)
   if (filters.genre && filters.genre !== "All" && filters.genre !== "") {
-    if (isMovies) {
-      const genreList = normalizeGenresClient(item.genres);
-      if (genreList.length > 0) {
-        const targetGenre = String(filters.genre).trim().toLowerCase();
-        const aliases =
-          targetGenre === "sci-fi" || targetGenre === "science fiction"
-            ? ["sci-fi", "science fiction"]
-            : [targetGenre];
-        if (!genreList.some((g) => aliases.some((a) => g.includes(a)))) {
-          return false;
-        }
-      }
-    } else if (item.genres) {
-      const targetGenre = String(filters.genre).toLowerCase();
-      if (!String(item.genres).toLowerCase().includes(targetGenre))
+    const selectedGenres = (
+      Array.isArray(filters.genre)
+        ? filters.genre
+        : String(filters.genre)
+            .split(",")
+            .map((g) => g.trim())
+    ).filter((g) => g && g.toLowerCase() !== "all");
+    if (selectedGenres.length > 0 && item.genres) {
+      const itemGenresLower = String(item.genres).toLowerCase();
+      if (
+        !selectedGenres.every((g) => itemGenresLower.includes(g.toLowerCase()))
+      )
+        return false;
+    }
+  }
+
+  // 4b. Exclude Genres (blacklist)
+  if (filters.excludeGenre && filters.excludeGenre !== "") {
+    const excludedGenres = (
+      Array.isArray(filters.excludeGenre)
+        ? filters.excludeGenre
+        : String(filters.excludeGenre)
+            .split(",")
+            .map((g) => g.trim())
+    ).filter((g) => g && g.toLowerCase() !== "all");
+    if (excludedGenres.length > 0 && item.genres) {
+      const itemGenresLower = String(item.genres).toLowerCase();
+      if (excludedGenres.some((g) => itemGenresLower.includes(g.toLowerCase())))
         return false;
     }
   }
@@ -704,6 +727,15 @@ export default function Catalog({
     return persistedCatalog?.source || "mal";
   });
   const [totalCount, setTotalCount] = useState(null);
+  const [enableDownloadAll, setEnableDownloadAll] = useState(false);
+  useEffect(() => {
+    window.sharedStateAPI
+      ?.getSettings?.(["enableDownloadAll"])
+      .then((res) =>
+        setEnableDownloadAll(Boolean(res?.settings?.enableDownloadAll)),
+      )
+      .catch(() => {});
+  }, []);
   const tagChipsRef = useRef(null);
 
   const filteredProviders = useMemo(() => {
@@ -813,6 +845,18 @@ export default function Catalog({
         }),
       }).catch(() => {});
     } else if (provider === "mal") {
+      try {
+        localStorage.setItem(
+          `catalog_filters_${type}`,
+          JSON.stringify({
+            source:
+              sourceOverride !== undefined
+                ? sourceOverride
+                : catalogSource || "mal",
+            filters: nextFilters || {},
+          }),
+        );
+      } catch (_) {}
       fetch(`/api/catalog-filters/${type}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -825,6 +869,71 @@ export default function Catalog({
         }),
       }).catch(() => {});
     }
+  };
+
+  const invalidateCatalogCaches = useCallback(
+    (targetType = type) => {
+      didFetchRef.current = false;
+      if (!window.catalogCache) return;
+      const prefix = `${targetType}_`;
+      Object.keys(window.catalogCache).forEach((k) => {
+        if (
+          k.startsWith(prefix) ||
+          k.startsWith("Anime_") ||
+          k.startsWith("Manga_")
+        ) {
+          if (
+            window.catalogCache[k] &&
+            typeof window.catalogCache[k] === "object"
+          ) {
+            window.catalogCache[k] = {
+              ...window.catalogCache[k],
+              data: null,
+              fetchedPages: {},
+            };
+          } else {
+            delete window.catalogCache[k];
+          }
+        }
+      });
+    },
+    [type],
+  );
+
+  const handleToggleHidden = async (item) => {
+    if (!item) return;
+    try {
+      const res = await apiPost(`/api/catalog-hidden/${type}/toggle`, {
+        malid: item.malid || item.MalID || null,
+        anilistId: item.anilistId || item.anilist_id || null,
+        mangabakaId: item.mangabakaId || item.mangabaka_id || null,
+        id: item.id || null,
+        title: item.title || null,
+      });
+      if (res?.ok) {
+        const shouldRemoveFromList = activeFilters.hiddenFilter !== "all";
+        if (shouldRemoveFromList) {
+          const isSame = (x) =>
+            (item.malid && x.malid && String(item.malid) === String(x.malid)) ||
+            (item.id && x.id && String(item.id) === String(x.id));
+          setData((prev) =>
+            prev?.results
+              ? { ...prev, results: prev.results.filter((x) => !isSame(x)) }
+              : prev,
+          );
+          setFetchedPages((prev) => {
+            const next = {};
+            for (const [p, arr] of Object.entries(prev || {})) {
+              next[p] = Array.isArray(arr)
+                ? arr.filter((x) => !isSame(x))
+                : arr;
+            }
+            return next;
+          });
+        }
+        invalidateCatalogCaches(type);
+      }
+    } catch (_) {}
   };
 
   const handleResetFilters = () => {
@@ -1506,8 +1615,10 @@ export default function Catalog({
         label: "Sort",
         options: {
           Latest: "",
+          Oldest: "oldest",
           "Top Rated": "score",
           "Most Popular": "popularity",
+          "Least Popular": "least_popular",
           "Title A-Z": "title-az",
         },
       },
@@ -1624,6 +1735,30 @@ export default function Catalog({
     fetchData(1, activeFilters, null, undefined, false, newSource);
   };
 
+  // Request body for one catalog page, with provider filter values mapped.
+  const buildListBody = (page, currentFilters, activeSearch) => {
+    const mappedFilters = {
+      ...currentFilters,
+      page: page,
+    };
+    if (activeSearch) {
+      mappedFilters.keyword = activeSearch;
+    }
+    const activeSite = data?.site || provider;
+    const defs =
+      availableFilters ||
+      siteFilterDefs[activeSite] ||
+      siteFilterDefs[provider];
+    if (defs) {
+      for (const [fKey, fDef] of Object.entries(defs)) {
+        if (currentFilters[fKey] && fDef?.options?.[currentFilters[fKey]]) {
+          mappedFilters[fKey] = fDef.options[currentFilters[fKey]];
+        }
+      }
+    }
+    return { filters: mappedFilters, keyword: activeSearch || undefined };
+  };
+
   const fetchData = async (
     page = 1,
     currentFilters = activeFilters,
@@ -1674,33 +1809,10 @@ export default function Catalog({
           .catch(() => {});
       }
 
-      const mappedFilters = {
-        ...currentFilters,
-        page: page,
-      };
-      if (activeSearch) {
-        mappedFilters.keyword = activeSearch;
-      }
-      const activeSite = data?.site || provider;
-      const defs =
-        availableFilters ||
-        siteFilterDefs[activeSite] ||
-        siteFilterDefs[provider];
-      if (defs) {
-        for (const [fKey, fDef] of Object.entries(defs)) {
-          if (currentFilters[fKey] && fDef?.options?.[currentFilters[fKey]]) {
-            mappedFilters[fKey] = fDef.options[currentFilters[fKey]];
-          }
-        }
-      }
-
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          filters: mappedFilters,
-          keyword: activeSearch || undefined,
-        }),
+        body: JSON.stringify(buildListBody(page, currentFilters, activeSearch)),
       });
 
       if (!response.ok) throw new Error("Network error fetching catalog data.");
@@ -2379,19 +2491,30 @@ export default function Catalog({
       backText = "Back to Discover";
     }
 
-    const resolvedProv =
-      item.provider && item.provider !== "mal"
-        ? item.provider
-        : catalogSource?.startsWith("unique:")
-          ? catalogSource.replace(/^unique[:_]/, "")
-          : type === "Movies" && provider === "mal"
-            ? catalogSource === "local"
-              ? "local"
-              : catalogSource?.startsWith("ext:")
-                ? catalogSource.slice(4)
-                : null
-            : null;
+    const { itemType, prov, needsMapping } = resolveCardTarget(item);
 
+    if (needsMapping) {
+      setProviderSearchItem({
+        title: item.title || "",
+        mediaType: itemType,
+        backText,
+      });
+      return;
+    }
+
+    handleSelectMediaWithCache(
+      item.id,
+      prov,
+      backText,
+      false,
+      undefined,
+      undefined,
+      itemType,
+    );
+  };
+
+  // Which type and provider a catalog card opens with.
+  const resolveCardTarget = (item) => {
     const itemType =
       typeof item.id === "string" &&
       (item.id.startsWith("tv:") || item.id.startsWith("movie:"))
@@ -2401,44 +2524,273 @@ export default function Catalog({
             item.type === "Anime"
           ? item.type
           : type;
-
-    if (item.isMapped === false && !item.isUnmapped && itemType !== "Movies") {
-      setProviderSearchItem({
-        title: item.title || "",
-        mediaType: itemType,
-        backText,
-      });
-      return;
-    }
-
-    if (resolvedProv) {
-      handleSelectMediaWithCache(
-        item.id,
-        resolvedProv,
-        backText,
-        false,
-        undefined,
-        undefined,
-        itemType,
-      );
-      return;
-    }
-
+    const resolvedProv =
+      item.provider && item.provider !== "mal"
+        ? item.provider
+        : catalogSource?.startsWith("unique:")
+          ? catalogSource.replace(/^unique[:_]/, "")
+          : null;
     const defaultProv =
       itemType === "Movies"
         ? provider !== "local"
           ? "provider"
           : "local"
         : "mal";
-    handleSelectMediaWithCache(
-      item.id,
-      defaultProv,
-      backText,
-      false,
-      undefined,
-      undefined,
+    return {
       itemType,
+      prov: resolvedProv || defaultProv,
+      needsMapping:
+        item.isMapped === false && !item.isUnmapped && itemType !== "Movies",
+    };
+  };
+
+  // Every title of the current source/search/filters, across all catalog pages.
+  const collectAllCatalogTitles = async (isStopped, onPage) => {
+    const endpoint = getApiEndpoint(catalogSource);
+    const isLocalDb = /\/(mal|on:|mapped:)/.test(endpoint);
+    // Local database catalogs accept big pages; website sources keep their own page size.
+    const pageSize = isLocalDb ? 500 : undefined;
+    // Websites rate-limit: AnimePahe answers 429 and the backend then returns an empty page.
+    const parallel = isLocalDb ? 4 : 2;
+    const retryWaits = [10, 20, 40, 60];
+    const seen = new Set();
+    const all = [];
+    const fetchPage = (page) => {
+      const body = buildListBody(page, activeFilters, searchQuery);
+      if (pageSize) body.filters.limit = pageSize;
+      return apiPost(endpoint, body);
+    };
+    const pageResults = (res) =>
+      Array.isArray(res?.results) ? res.results : [];
+    // One timer per wait: background windows throttle chains of short timers to once a minute.
+    const waitBeforeRetry = async (secs, page) => {
+      onPage(page, all.length, `source is busy, retrying in ${secs}s`);
+      await new Promise((resolve) => setTimeout(resolve, secs * 1000));
+    };
+
+    let knownTotal = 0;
+    let skippedPages = 0;
+    let failedInRow = 0;
+    let gaveUp = false;
+    let done = false;
+    let prevPageKeys = null;
+    for (let start = 1; !done && !isStopped(); start += parallel) {
+      onPage(start, all.length);
+      const pages = Array.from({ length: parallel }, (_, i) => start + i);
+      const responses = await Promise.all(pages.map(fetchPage));
+      for (let i = 0; i < responses.length && !done && !isStopped(); i++) {
+        const page = pages[i];
+        let res = responses[i];
+        let results = pageResults(res);
+        // An empty page before the known last page is a failed fetch: wait and retry.
+        for (
+          let r = 0;
+          results.length === 0 && page < knownTotal && r < retryWaits.length;
+          r++
+        ) {
+          await waitBeforeRetry(retryWaits[r], page);
+          if (isStopped()) break;
+          res = await fetchPage(page);
+          results = pageResults(res);
+        }
+        if (res?.totalPages) knownTotal = Math.max(knownTotal, res.totalPages);
+
+        if (results.length === 0) {
+          if (page < knownTotal && !isStopped()) {
+            skippedPages++;
+            if (++failedInRow < 5) continue;
+            gaveUp = true;
+          }
+          done = true;
+          break;
+        }
+        failedInRow = 0;
+
+        const keys = results.map((item) => `${item.provider || ""}:${item.id}`);
+        results.forEach((item, k) => {
+          if (seen.has(keys[k])) return; // episode feeds list a show again for every new episode
+          seen.add(keys[k]);
+          all.push(item);
+        });
+        // Stop on the last page, or when a source ignores the page number and sends the same page again.
+        const pageKeys = keys.join("|");
+        const isLast = knownTotal ? page >= knownTotal : !res?.hasNextPage;
+        if (isLast || pageKeys === prevPageKeys) done = true;
+        prevPageKeys = pageKeys;
+      }
+    }
+    return {
+      titles: all.filter(
+        (item) => resolveCardTarget(item).itemType !== "Manga",
+      ),
+      skippedPages,
+      gaveUp,
+    };
+  };
+
+  // Rough download size of every episode of these titles at the given quality.
+  // shortcut: fixed MB per 24-min episode and 12 episodes for unknown counts; real sizes vary by source.
+  const estimateDownloadSize = (titles, quality) => {
+    const mbPerEpisode =
+      { "1080p": 350, "720p": 180, "480p": 100, "360p": 60 }[quality] || 350;
+    let episodes = 0;
+    let unknown = 0;
+    for (const item of titles) {
+      const count = parseInt(item.episodes, 10);
+      if (!(count > 0)) unknown++;
+      const isMovie = /movie/i.test(String(item.type || ""));
+      episodes += (count > 0 ? count : 12) * (isMovie ? 4 : 1);
+    }
+    const gb = (episodes * mbPerEpisode) / 1024;
+    const text =
+      gb >= 1024 ? `${(gb / 1024).toFixed(1)} TB` : `${Math.ceil(gb)} GB`;
+    return { text, episodes, unknown, mbPerEpisode };
+  };
+
+  // Queues every episode of every title in the source; downloaded/queued episodes are skipped by the backend.
+  const handleDownloadAll = async () => {
+    const swalTheme = {
+      background: "var(--bg-secondary)",
+      color: "var(--text-main)",
+      confirmButtonColor: "var(--accent)",
+      cancelButtonColor: "var(--bg-tertiary)",
+    };
+
+    let scanStopped = false;
+    Swal.fire({
+      ...swalTheme,
+      title: "Finding every title...",
+      html: '<span id="download-all-scan"></span>',
+      allowOutsideClick: false,
+      showConfirmButton: false,
+      showCancelButton: true,
+      cancelButtonText: "Stop",
+    }).then((r) => {
+      if (r.dismiss === Swal.DismissReason.cancel) scanStopped = true;
+    });
+    const scan = await collectAllCatalogTitles(
+      () => scanStopped,
+      (page, found, note) => {
+        const el = document.getElementById("download-all-scan");
+        if (el)
+          el.textContent = `Page ${page}, ${found} titles so far${note ? ` (${note})` : ""}`;
+      },
     );
+    const shows = scan.titles;
+    if (scanStopped) return;
+    Swal.close();
+    if (shows.length === 0) {
+      swalError("Download All", "No titles found in this source.");
+      return;
+    }
+
+    const isAnime = type === "Anime";
+    let quality = "1080p";
+    try {
+      const sRes = await window.sharedStateAPI?.getSettings?.(["quality"]);
+      if (sRes?.settings?.quality) quality = sRes.settings.quality;
+    } catch (_) {}
+    const size = estimateDownloadSize(shows, quality);
+    const answer = await Swal.fire({
+      ...swalTheme,
+      title: `Download all ${shows.length} titles?`,
+      html:
+        "This queues <b>every episode</b> of every title in this source" +
+        (searchQuery.trim() || activeFilterCount > 0
+          ? " (matching your search and filters)"
+          : "") +
+        ". " +
+        `Estimated size: <b>about ${size.text}</b> ` +
+        `(${size.episodes.toLocaleString()} episodes at ${quality}, roughly ${size.mbPerEpisode} MB each` +
+        (size.unknown > 0
+          ? `; ${size.unknown} titles without an episode count were counted as 12`
+          : "") +
+        "). Check your free disk space first." +
+        "<br><br>Episodes you already downloaded or queued are skipped." +
+        (scan.gaveUp
+          ? "<br><br><b>The source stopped answering partway</b>, so this is not the whole list. Try again later for the rest."
+          : scan.skippedPages > 0
+            ? `<br><br>${scan.skippedPages} page(s) could not be loaded and were skipped.`
+            : ""),
+      icon: "warning",
+      ...(isAnime
+        ? {
+            input: "select",
+            inputOptions: { sub: "SUB", dub: "DUB" },
+            inputValue: "sub",
+          }
+        : {}),
+      showCancelButton: true,
+      confirmButtonText: "Download everything",
+      cancelButtonText: "Cancel",
+      confirmButtonColor: "var(--danger)",
+    });
+    if (!answer.isConfirmed) return;
+    const subDub = isAnime ? answer.value : "sub";
+
+    let stopped = false;
+    Swal.fire({
+      ...swalTheme,
+      title: "Queuing downloads...",
+      html: '<span id="download-all-progress"></span>',
+      allowOutsideClick: false,
+      showConfirmButton: false,
+      showCancelButton: true,
+      cancelButtonText: "Stop",
+    }).then((r) => {
+      if (r.dismiss === Swal.DismissReason.cancel) stopped = true;
+    });
+
+    let queued = 0;
+    const failed = [];
+    for (let i = 0; i < shows.length && !stopped; i++) {
+      const item = shows[i];
+      const label = item.title || String(item.id);
+      const progress = document.getElementById("download-all-progress");
+      if (progress)
+        progress.textContent = `${i + 1} / ${shows.length}: ${label}`;
+
+      const { itemType, prov, needsMapping } = resolveCardTarget(item);
+      if (needsMapping) {
+        failed.push(label);
+        continue;
+      }
+      let info = await apiPost(`/api/info/${itemType}/${prov}`, {
+        id: item.id,
+      });
+      // A stale provider id fails directly but still resolves through its MAL id.
+      if (!info?.id && item.malid && prov !== "mal") {
+        info = await apiPost(`/api/info/${itemType}/mal`, {
+          id: String(item.malid),
+        });
+      }
+      if (!info?.id || !info.provider || info.provider === "local source") {
+        failed.push(label);
+        continue;
+      }
+      const res = await apiPost(`/api/download/${itemType}/Multi`, {
+        id: info.id,
+        Episodes: "all",
+        Title: info.title || item.title,
+        provider: info.provider,
+        malid: info.malid || info.MalID || null,
+        SubDub: subDub,
+      });
+      queued += res?.successCount || 0;
+      const nothingQueued = res?.error && !res?.successCount;
+      if (nothingQueued && !/already/i.test(res?.message || ""))
+        failed.push(label);
+    }
+
+    const summary = `${queued} episode${queued === 1 ? "" : "s"} added to the queue${stopped ? " (stopped early)" : ""}.`;
+    if (failed.length > 0) {
+      swalError(
+        "Download All finished with problems",
+        `${summary} Could not queue: ${failed.join(", ")}. Open these titles to pick a source.`,
+      );
+    } else {
+      swalSuccess("Download All", summary);
+    }
   };
 
   const handleSelectMediaWithCache = (
@@ -3211,8 +3563,20 @@ export default function Catalog({
                     </div>
                   ))}
             </div>
-          </div>
-        )}
+            {/* 1. User Tags */}
+            {localTags.length > 0 && (
+              <div className="filter-group">
+                <label className="filter-label">Tag</label>
+                <Dropdown
+                  value={activeFilters.tag || ""}
+                  onChange={(val) => handleFilterChange("tag", val)}
+                  options={[
+                    { value: "", label: "All Tags" },
+                    ...localTags.map((t) => ({ value: t, label: t })),
+                  ]}
+                />
+              </div>
+            )}
 
       {/* Local Tag Filter panel */}
       {provider === "local" && !linkingMalItem && (
@@ -3398,6 +3762,8 @@ export default function Catalog({
               handleRemoveFromLibrary={handleRemoveFromLibrary}
               getItemTagInfo={getItemTagInfo}
               onOpenTagModal={handleOpenTagModal}
+              onToggleHidden={provider === "mal" ? handleToggleHidden : null}
+              isHiddenView={activeFilters.hiddenFilter === "hidden_only"}
             />
           )}
         </>

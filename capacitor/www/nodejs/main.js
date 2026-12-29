@@ -212,16 +212,17 @@ function applyDefaultPaths() {
 }
 
 function readOwnVersion() {
+  // The app's own package.json is the one a release bumps; the backend's helper reads the repo root's, which lags
+  try {
+    const pkg = require("./package.json");
+    if (pkg?.version) return pkg.version;
+  } catch (_) {}
   try {
     const {
       getCurrentAppVersion,
     } = require("../../../backend/utils/constants");
     const v = getCurrentAppVersion();
     if (v && v !== "0.0.0" && v !== "1.0.0") return v;
-  } catch (_) {}
-  try {
-    const pkg = require("./package.json");
-    if (pkg?.version) return pkg.version;
   } catch (_) {}
   try {
     const rootPkg = require("../../../package.json");
@@ -737,6 +738,16 @@ async function boot() {
     );
   };
 
+  const isAllowedOrigin = (origin) => {
+    if (!origin) return true;
+    return (
+      origin === "http://localhost" ||
+      origin === "http://127.0.0.1" ||
+      origin === `http://localhost:${PORT}` ||
+      origin === `http://127.0.0.1:${PORT}`
+    );
+  };
+
   appExpress.use((req, res, next) => {
     const remoteIp = req.socket?.remoteAddress || req.ip;
     if (!isCastMediaPath(req.path)) {
@@ -748,17 +759,7 @@ async function boot() {
       }
       if (!isOAuthCallbackPath(req.path)) {
         const origin = req.headers.origin;
-        if (
-          origin &&
-          origin !== "http://localhost" &&
-          origin !== "http://127.0.0.1"
-        ) {
-          return res.status(403).json({
-            error:
-              "Access denied. StrawVerse is only accessible from the native app.",
-          });
-        }
-        if (req.path === "/" || req.path === "/index.html") {
+        if (!isAllowedOrigin(origin)) {
           return res.status(403).json({
             error:
               "Access denied. StrawVerse is only accessible from the native app.",
@@ -768,7 +769,7 @@ async function boot() {
     }
 
     const origin = req.headers.origin;
-    if (origin === "http://localhost" || origin === "http://127.0.0.1") {
+    if (origin && isAllowedOrigin(origin)) {
       res.header("Access-Control-Allow-Origin", origin);
     }
     res.header(
@@ -842,14 +843,7 @@ async function boot() {
   });
 
   router.get("/api/version", (req, res) => {
-    let version = process.env.STRAWVERSE_APP_VERSION;
-    try {
-      const {
-        getCurrentAppVersion,
-      } = require("../../../backend/utils/constants");
-      const v = getCurrentAppVersion();
-      if (v && v !== "0.0.0" && v !== "1.0.0") version = v;
-    } catch (_) {}
+    let version = process.env.STRAWVERSE_APP_VERSION || readOwnVersion();
     if (!version || version === "0.0.0" || version === "1.0.0") {
       version = "11.0.4";
     }

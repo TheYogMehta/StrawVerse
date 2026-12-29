@@ -1,5 +1,14 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { Search, X, Check, Bookmark, Trash2, Tag } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogActions,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 
 export default function TagPickerModal({
   item,
@@ -15,38 +24,25 @@ export default function TagPickerModal({
   const inputRef = useRef(null);
   const listRef = useRef(null);
 
-  // Auto-focus search input on mount
   useEffect(() => {
-    if (inputRef.current) {
-      inputRef.current.focus();
-    }
+    const timer = setTimeout(() => inputRef.current?.focus(), 40);
+    return () => clearTimeout(timer);
   }, []);
 
-  // Sort available tags: most used tags first, then by configured order
   const sortedTags = useMemo(() => {
     return [...availableTags].sort((a, b) => {
       const countA = tagCounts[a] || 0;
       const countB = tagCounts[b] || 0;
-      if (countB !== countA) {
-        return countB - countA;
-      }
-      return 0;
+      return countB - countA;
     });
   }, [availableTags, tagCounts]);
 
-  // Filter tags based on user search query
   const filteredTags = useMemo(() => {
     if (!searchQuery.trim()) return sortedTags;
     const q = searchQuery.toLowerCase().trim();
     return sortedTags.filter((t) => t.toLowerCase().includes(q));
   }, [sortedTags, searchQuery]);
 
-  // Reset highlight index when filter results change
-  useEffect(() => {
-    setHighlightIndex(0);
-  }, [searchQuery]);
-
-  // Ensure highlighted element is scrolled into view
   useEffect(() => {
     if (listRef.current) {
       const highlightedEl = listRef.current.children[highlightIndex];
@@ -70,8 +66,7 @@ export default function TagPickerModal({
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (filteredTags.length > 0 && highlightIndex < filteredTags.length) {
-        const chosenTag = filteredTags[highlightIndex];
-        onSelectTag(chosenTag);
+        onSelectTag(filteredTags[highlightIndex]);
       }
     } else if (e.key === "Escape") {
       e.preventDefault();
@@ -86,20 +81,18 @@ export default function TagPickerModal({
   };
 
   return (
-    <div className="tag-picker-modal-overlay" onClick={onClose} tabIndex={-1}>
-      <div
-        className="tag-picker-modal-container"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="tag-picker-modal-header">
-          <div className="tag-picker-header-title">
-            <Bookmark size={18} className="tag-picker-header-icon" />
-            <span className="tag-picker-title-text" title={item?.title}>
-              Tag "{item?.title || "Media"}"
-            </span>
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-md flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <Bookmark size={18} className="shrink-0 text-[var(--md-sys-color-primary)]" />
+            <DialogTitle className="m3-title-medium truncate" title={item?.title}>
+              Tag &quot;{item?.title || "Media"}&quot;
+            </DialogTitle>
           </div>
           <button
-            className="tag-picker-btn-close"
+            type="button"
+            className="rounded-full p-1.5 text-[var(--lq-text-dim)] hover:bg-[var(--lq-highlight)] hover:text-[var(--lq-text)]"
             onClick={onClose}
             title="Close (Esc)"
           >
@@ -107,32 +100,43 @@ export default function TagPickerModal({
           </button>
         </div>
 
-        <div className="tag-picker-search-bar">
-          <Search size={16} className="tag-picker-search-icon" />
-          <input
-            ref={inputRef}
-            type="text"
-            className="tag-picker-search-input"
-            placeholder="Type tag name... (Press Enter to select)"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-          {searchQuery && (
-            <button
-              className="tag-picker-search-clear"
-              onClick={() => setSearchQuery("")}
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
+        <Input
+          ref={inputRef}
+          type="text"
+          placeholder="Type tag name... (Press Enter to select)"
+          value={searchQuery}
+          onChange={(e) => {
+            setSearchQuery(e.target.value);
+            setHighlightIndex(0);
+          }}
+          onKeyDown={handleKeyDown}
+          start={<Search size={15} className="opacity-65" />}
+          end={
+            searchQuery ? (
+              <button
+                type="button"
+                className="rounded-full p-0.5 opacity-70 hover:opacity-100"
+                onClick={() => {
+                  setSearchQuery("");
+                  setHighlightIndex(0);
+                }}
+              >
+                <X size={14} />
+              </button>
+            ) : null
+          }
+        />
 
-        <div className="tag-picker-tag-list" ref={listRef}>
+        <div
+          ref={listRef}
+          className="flex max-h-64 flex-col gap-1 overflow-y-auto pr-1"
+        >
           {filteredTags.length === 0 ? (
-            <div className="tag-picker-empty-state">
+            <div className="flex flex-col items-center justify-center gap-2 py-8 text-[var(--lq-text-dim)]">
               <Tag size={20} />
-              <span>No tags found matching "{searchQuery}"</span>
+              <span className="m3-body-small">
+                No tags found matching &quot;{searchQuery}&quot;
+              </span>
             </div>
           ) : (
             filteredTags.map((tag, idx) => {
@@ -140,40 +144,44 @@ export default function TagPickerModal({
               const isFocused = idx === highlightIndex;
 
               return (
-                <div
+                <button
                   key={tag}
-                  className={`tag-picker-tag-item ${isFocused ? "is-focused" : ""} ${
-                    isSelected ? "is-selected" : ""
-                  }`}
+                  type="button"
+                  className={cn(
+                    "flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-left transition-colors",
+                    isSelected
+                      ? "bg-[var(--md-sys-color-primary-container)] text-[var(--lq-text)]"
+                      : isFocused
+                        ? "bg-[var(--lq-highlight)] text-[var(--lq-text)]"
+                        : "text-[var(--lq-text-dim)] hover:bg-[var(--lq-highlight)] hover:text-[var(--lq-text)]",
+                  )}
                   onClick={() => onSelectTag(tag)}
                   onMouseEnter={() => setHighlightIndex(idx)}
                 >
-                  <div className="tag-picker-tag-name-wrapper">
-                    <span className="tag-picker-tag-name">{tag}</span>
-                  </div>
+                  <span className="m3-body-medium truncate">{tag}</span>
                   {isSelected && (
-                    <span className="tag-picker-tag-check">
-                      <Check size={16} />
-                    </span>
+                    <Check size={16} className="shrink-0 text-[var(--md-sys-color-primary)]" />
                   )}
-                </div>
+                </button>
               );
             })
           )}
         </div>
 
         {currentTags && currentTags.length > 0 && (
-          <div className="tag-picker-modal-footer">
-            <button
-              className="tag-picker-btn-remove-tag"
+          <DialogActions>
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
               onClick={() => onRemoveTag && onRemoveTag()}
             >
               <Trash2 size={14} />
               <span>Remove Tag</span>
-            </button>
-          </div>
+            </Button>
+          </DialogActions>
         )}
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

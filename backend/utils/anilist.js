@@ -42,6 +42,7 @@ async function getAniListClientId() {
 async function getAniListToken() {
   const raw = await getKeyValue("Settings", "anilistToken").catch(() => null);
   if (!raw) return null;
+  if (typeof raw === "object") return raw?.access_token || null;
   try {
     const parsed = JSON.parse(raw);
     return parsed?.access_token || null;
@@ -502,6 +503,13 @@ async function autoTrackAniList(type, mediaId, number) {
 
     const resolved = await resolveAniListMedia(type, mediaId);
     if (!resolved?.anilistId) return false;
+
+    if (!resolved.cached && !resolved.media?.mediaListEntry) {
+      logger.info(
+        `[AniList Auto-Tracking] Skipping ${type} ${mediaId} (AniList ID: ${resolved.anilistId}) because it is not in your AniList`,
+      );
+      return false;
+    }
 
     const isManga = type === "Manga";
     const currentProg = resolved.cached

@@ -1,5 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps, no-unused-vars */
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { playOnAndroid } from "../utils/nativePlayer";
 import {
   Loader2,
   ArrowLeft,
@@ -22,6 +23,7 @@ import {
   Tv,
   RefreshCw,
   Pause,
+  CalendarClock,
 } from "lucide-react";
 import Swal from "sweetalert2";
 import { swalSuccess, swalError, swalConfirm, swalInfo } from "../utils/swal";
@@ -40,6 +42,31 @@ import MediaEnrichmentMeta, {
 } from "./info/MediaEnrichmentMeta";
 import TrailerSection from "./info/TrailerSection";
 import CastSection from "./info/CastSection";
+import { Button } from "@/components/ui/button";
+import { Field, FieldControl } from "@/components/ui/field";
+import { ToastSurface } from "@/components/ui/toast";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import {
+  Listbox,
+  ListboxGroup,
+  ListboxGroupLabel,
+  ListboxList,
+  ListboxItem,
+} from "@/components/ui/listbox";
+import { openConfirmDialog } from "./custom/confirmDialogStore";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+} from "@/components/ui/select";
 import "./css/InfoView.css";
 import "./css/InfoEnrichment.css";
 
@@ -194,6 +221,34 @@ export default function InfoView({
   const [isLinkingMapping, setIsLinkingMapping] = useState(false);
   const [probingDownloadId, setProbingDownloadId] = useState(null);
 
+  const [notFoundMode, setNotFoundMode] = useState(
+    propLocalMalProvider === "providers" || !propId ? "providers" : "mapping",
+  );
+  const [providerSearchResults, setProviderSearchResults] = useState([]);
+  const [isSearchingProviders, setIsSearchingProviders] = useState(false);
+
+  const handleProviderSearch = async (overrideQuery) => {
+    if (type === "Movies") return;
+    const q = (
+      overrideQuery !== undefined ? overrideQuery : mappingSearchQuery
+    ).trim();
+    if (!q) return;
+    setIsSearchingProviders(true);
+    try {
+      const res = await fetch(
+        `/api/search-all/${type}?query=${encodeURIComponent(q)}`,
+      );
+      const data = res.ok ? await res.json() : {};
+      setProviderSearchResults(
+        Array.isArray(data?.results) ? data.results : [],
+      );
+    } catch {
+      setProviderSearchResults([]);
+    } finally {
+      setIsSearchingProviders(false);
+    }
+  };
+
   const handleMappingSearch = async (overrideQuery) => {
     if (type === "Movies") return;
     const q = (
@@ -204,7 +259,7 @@ export default function InfoView({
     try {
       const apiType = type ? type.toLowerCase() : "anime";
       const res = await fetch(
-        `https://strawverse.theyogmehta.online/api/search/${apiType}?q=${encodeURIComponent(q)}&limit=15`,
+        `/api/mapping/search/${apiType}?q=${encodeURIComponent(q)}&limit=15`,
       );
       const data = await res.json();
       if (data && Array.isArray(data.results)) {
@@ -274,10 +329,15 @@ export default function InfoView({
   useEffect(() => {
     if (type === "Movies") return;
     if (details && details.error) {
-      const initialQ = propTitle || id || "";
+      const initialQ =
+        propTitle || (id && isNaN(Number(id)) ? String(id) : "") || "";
       if (initialQ) {
         setMappingSearchQuery(initialQ);
-        handleMappingSearch(initialQ);
+        if (notFoundMode === "providers") {
+          handleProviderSearch(initialQ);
+        } else {
+          handleMappingSearch(initialQ);
+        }
       }
     }
   }, [details, type]);
@@ -328,34 +388,6 @@ export default function InfoView({
         "[NATIVE VIDEO PLAYBACK] Initiating native PlayerActivity from InfoView",
       );
 
-      let currentAutoSkip = false;
-      let currentAutoPlayNext = true;
-      let currentPlayerSpeed = 1.0;
-      let currentPreferredSubLangs = ["English"];
-      if (window.sharedStateAPI && window.sharedStateAPI.getSettings) {
-        try {
-          const sRes = await window.sharedStateAPI.getSettings([
-            "autoSkipIntro",
-            "autoPlayNextEpisode",
-            "playerSpeed",
-            "preferredSubtitleLanguages",
-          ]);
-          if (sRes?.settings?.autoSkipIntro !== undefined) {
-            currentAutoSkip = Boolean(sRes.settings.autoSkipIntro);
-          }
-          if (sRes?.settings?.autoPlayNextEpisode !== undefined) {
-            currentAutoPlayNext = Boolean(sRes.settings.autoPlayNextEpisode);
-          }
-          if (sRes?.settings?.playerSpeed !== undefined) {
-            const spd = parseFloat(sRes.settings.playerSpeed);
-            if (!isNaN(spd) && spd > 0) currentPlayerSpeed = spd;
-          }
-          if (Array.isArray(sRes?.settings?.preferredSubtitleLanguages)) {
-            currentPreferredSubLangs = sRes.settings.preferredSubtitleLanguages;
-          }
-        } catch (_) {}
-      }
-
       const isMovieStream =
         type === "Movies" ||
         (typeof animeId === "string" &&
@@ -368,7 +400,7 @@ export default function InfoView({
           ? "Movies"
           : "Anime";
 
-      window.Capacitor.Plugins.CloudflareBypass.playVideo({
+      playOnAndroid({
         type: finalType,
         animeId: animeId,
         episodeId:
@@ -385,13 +417,7 @@ export default function InfoView({
         animeTitle: animeTitle,
         malid: String(details?.malid || details?.MalID || ""),
         image: details?.image || "",
-        episodesList: JSON.stringify(episodesOrChapters || []),
-        autoSkipIntro: currentAutoSkip,
-        autoPlayNextEpisode: currentAutoPlayNext,
-        playerSpeed: currentPlayerSpeed,
-        preferredSubtitleLanguages: currentPreferredSubLangs,
-      }).catch((err) => {
-        console.error("Failed to start native player:", err);
+        episodesList: episodesOrChapters || [],
       });
       return;
     }
@@ -502,11 +528,10 @@ export default function InfoView({
       if (subdub && episodes?.[subdub]) {
         return checkList(episodes[subdub]);
       }
-      const list = [
-        ...(episodes?.sub || []),
-        ...(episodes?.dub || []),
-        ...(episodes?.hsub || []),
-      ];
+      const list =
+        episodes && typeof episodes === "object"
+          ? Object.values(episodes).flat()
+          : [];
       return checkList(list);
     } else {
       const list = details?.DownloadedChapters || [];
@@ -760,8 +785,10 @@ export default function InfoView({
         }),
       });
       if (res.ok) {
-        const malParam = details?.malid
-          ? `?malid=${encodeURIComponent(details.malid)}`
+        const effectiveMalId =
+          details?.malid || details?.MalID || details?.mal_id || null;
+        const malParam = effectiveMalId
+          ? `?malid=${encodeURIComponent(effectiveMalId)}`
           : "";
         const relRes = await fetch(
           `/api/relations/${type}/${encodeURIComponent(effectiveId)}${malParam}`,
@@ -790,8 +817,10 @@ export default function InfoView({
       return;
     }
     let cancelled = false;
-    const malParam = details?.malid
-      ? `?malid=${encodeURIComponent(details.malid)}`
+    const effectiveMalId =
+      details?.malid || details?.MalID || details?.mal_id || null;
+    const malParam = effectiveMalId
+      ? `?malid=${encodeURIComponent(effectiveMalId)}`
       : "";
     fetch(
       `/api/relations/${type}/${encodeURIComponent(effectiveId)}${malParam}`,
@@ -814,7 +843,7 @@ export default function InfoView({
     return () => {
       cancelled = true;
     };
-  }, [details?.id, details?.malid, type]);
+  }, [details?.id, details?.malid, details?.MalID, details?.mal_id, type]);
 
   const [historyProgress, setHistoryProgress] = useState(null);
 
@@ -957,49 +986,56 @@ export default function InfoView({
       return !!(matchesId || matchesMalid || matchesTitle || matchesEpid);
     };
 
+    let unsubDownloadLogger = null;
     if (window.sharedStateAPI && window.sharedStateAPI.on) {
-      window.sharedStateAPI.on("download-logger", (data) => {
-        const activeList = parseActiveTasksData(data);
-        const queueList = data.queue || [];
+      unsubDownloadLogger = window.sharedStateAPI.on(
+        "download-logger",
+        (data) => {
+          const activeList = parseActiveTasksData(data);
+          const queueList = data.queue || [];
 
-        setDownloadsState((prevState) => {
-          const hasRelevantActive = activeList.some(isTaskForCurrent);
-          const hasRelevantQueue = queueList.some(isTaskForCurrent);
-          const hadRelevantActive =
-            prevState.activeTasks?.some(isTaskForCurrent);
-          const hadRelevantQueue = prevState.queue?.some(isTaskForCurrent);
+          setDownloadsState((prevState) => {
+            const hasRelevantActive = activeList.some(isTaskForCurrent);
+            const hasRelevantQueue = queueList.some(isTaskForCurrent);
+            const hadRelevantActive =
+              prevState.activeTasks?.some(isTaskForCurrent);
+            const hadRelevantQueue = prevState.queue?.some(isTaskForCurrent);
 
-          if (
-            hasRelevantActive ||
-            hasRelevantQueue ||
-            hadRelevantActive ||
-            hadRelevantQueue
-          ) {
-            return {
-              activeTask: activeList[0] || null,
-              activeTasks: activeList,
-              queue: queueList,
-            };
+            if (
+              hasRelevantActive ||
+              hasRelevantQueue ||
+              hadRelevantActive ||
+              hadRelevantQueue
+            ) {
+              return {
+                activeTask: activeList[0] || null,
+                activeTasks: activeList,
+                queue: queueList,
+              };
+            }
+            return prevState;
+          });
+
+          const isDownloadingOrQueued = !!(
+            activeList.length > 0 || queueList.length > 0
+          );
+          if (isDownloadingOrQueued) {
+            if (!pollingIntervalRef.current) {
+              pollingIntervalRef.current = setInterval(() => {
+                fetchDownloadsState();
+              }, 1500);
+            }
+          } else {
+            stopPollingDownloads();
           }
-          return prevState;
-        });
-
-        const isDownloadingOrQueued = !!(
-          activeList.length > 0 || queueList.length > 0
-        );
-        if (isDownloadingOrQueued) {
-          if (!pollingIntervalRef.current) {
-            pollingIntervalRef.current = setInterval(() => {
-              fetchDownloadsState();
-            }, 1500);
-          }
-        } else {
-          stopPollingDownloads();
-        }
-      });
+        },
+      );
     }
 
     return () => {
+      if (typeof unsubDownloadLogger === "function") {
+        unsubDownloadLogger();
+      }
       stopPollingDownloads();
     };
   }, [fetchDownloadsState, parseActiveTasksData, stopPollingDownloads]);
@@ -1414,6 +1450,74 @@ export default function InfoView({
   const showWatchedSort =
     watchedCount > 0 && watchedCount < (seasonScopedItems?.length || 0);
 
+  // List header overview: "Watched 5/11 · Downloaded 9/11 · Missing: 4, 7".
+  const progressSummary = useMemo(() => {
+    const isVideo = type === "Anime" || type === "Movies";
+    const raw = isVideo
+      ? details?.DownloadedEpisodes
+      : details?.DownloadedChapters;
+    const list = Array.isArray(raw)
+      ? raw
+      : [...(raw?.sub || []), ...(raw?.dub || []), ...(raw?.hsub || [])];
+    // Season-tagged downloads ("s2_e5") count for the season on screen (the first one when showing all).
+    const season =
+      availableSeasons.length > 0
+        ? selectedSeason !== "all"
+          ? Number(selectedSeason)
+          : Number(availableSeasons[0])
+        : 1;
+    const downloaded = new Set();
+    for (const entry of list) {
+      const tagged = /^s(\d+)_e([\d.]+)$/i.exec(String(entry));
+      if (tagged) {
+        if (Number(tagged[1]) === season) downloaded.add(Number(tagged[2]));
+      } else if (!isNaN(parseFloat(entry))) {
+        downloaded.add(parseFloat(entry));
+      }
+    }
+
+    const statuses =
+      (isVideo
+        ? historyProgress?.episodesStatus
+        : historyProgress?.chaptersStatus) || [];
+    const watchedInHistory = new Set(
+      statuses
+        .filter(
+          (h) =>
+            h.isCompleted &&
+            (availableSeasons.length === 0 ||
+              (h.season ? Number(h.season) === season : season <= 1)),
+        )
+        .map((h) => Number(h.number)),
+    ).size;
+    const watched = Math.max(
+      watchedCount,
+      watchedInHistory,
+      type === "Anime" ? Number(malWatched) || 0 : 0,
+    );
+
+    const total =
+      availableSeasons.length > 0
+        ? seasonScopedItems.length
+        : Number(totalItemsCount) || seasonScopedItems.length;
+    // Gaps: whole numbers below the highest downloaded one that are not downloaded.
+    const highest = Math.max(0, ...[...downloaded].filter(Number.isInteger));
+    const missing = [];
+    for (let n = 1; n < highest; n++) if (!downloaded.has(n)) missing.push(n);
+
+    return { watched, downloaded: downloaded.size, total, missing };
+  }, [
+    availableSeasons,
+    details,
+    historyProgress,
+    malWatched,
+    seasonScopedItems,
+    selectedSeason,
+    totalItemsCount,
+    type,
+    watchedCount,
+  ]);
+
   const userSelectedSeasonRef = useRef(false);
 
   // Automatically select the last playing season, or Season 1, when availableSeasons or historyProgress changes
@@ -1682,6 +1786,15 @@ export default function InfoView({
   const lastFetchedKeyRef = useRef(null);
 
   const fetchDetails = async (isInitial = false) => {
+    if (localMalProvider === "providers" || !id) {
+      setDetails({
+        error: propTitle
+          ? `"${propTitle}" is not linked to a MAL ID yet. Search all providers below.`
+          : "This entry is not mapped to any provider yet.",
+      });
+      setLoading(false);
+      return;
+    }
     if (isInitial) {
       setLoading(true);
     }
@@ -2850,269 +2963,47 @@ export default function InfoView({
     }
   }, [autoPlay, loading, itemsLoading, historyLoading, isCaughtUp]);
 
-  // Download Trigger
-  const handleDownload = async (singleItem = null) => {
-    const probeId = singleItem ? singleItem.id || singleItem.number : "bulk";
-    setProbingDownloadId(probeId);
+  const [downloadOptionsModal, setDownloadOptionsModal] = useState(null);
+
+  const submitDownloadRequest = async ({
+    singleItem = null,
+    chosenLang = "sub",
+    chosenQuality = "1080p",
+    chosenSubtitles = null,
+    useAudioTrackPills = false,
+    probedSubtitleTracks = [],
+    miruroDownloadPref = null,
+  }) => {
+    const isAnime = type === "Anime" || type === "Movies";
+    const singleMulti = singleItem ? "Single" : "Multi";
+    const endpoint = `/api/download/${type}/${singleMulti}`;
+
     try {
-      const isAnime = type === "Anime" || type === "Movies";
-      const singleMulti = singleItem ? "Single" : "Multi";
-      const endpoint = `/api/download/${type}/${singleMulti}`;
-
-      let chosenLang = "sub";
-      let chosenQuality = "1080p";
-
-      if (isAnime) {
-        const targetEpisodes = singleItem
-          ? [singleItem]
-          : episodesOrChapters.filter((item) => {
-              if (!selectedItems.has(Number(item.number))) return false;
-              if (selectedSeason !== "all" && availableSeasons.length > 0) {
-                return Number(item.season || 1) === Number(selectedSeason);
-              }
-              return true;
-            });
-
-        if (!targetEpisodes || targetEpisodes.length === 0) {
-          swalError("No Items", "No episodes selected to download.");
-          return;
-        }
-
-        let hasSub = false;
-        let hasDub = false;
-        let hasHsub = false;
-
-        targetEpisodes.forEach((ep) => {
-          const langs =
-            ep.langs && Array.isArray(ep.langs) && ep.langs.length > 0
-              ? ep.langs
-              : ["sub"];
-
-          if (langs.includes("sub")) hasSub = true;
-          if (langs.includes("dub")) hasDub = true;
-          if (langs.includes("hsub")) hasHsub = true;
-        });
-
-        const availableLangs = [];
-        if (hasSub) availableLangs.push("sub");
-        if (hasDub) availableLangs.push("dub");
-        if (hasHsub) availableLangs.push("hsub");
-        if (availableLangs.length === 0) availableLangs.push("sub");
-
-        let defaultQuality = "1080p";
+      if (isAnime && (useAudioTrackPills || probedSubtitleTracks.length > 0)) {
+        const nextPref = {
+          audio: useAudioTrackPills
+            ? Array.isArray(chosenLang)
+              ? chosenLang
+              : [chosenLang]
+            : miruroDownloadPref?.audio || ["Japanese"],
+          subtitles: Array.isArray(chosenSubtitles)
+            ? chosenSubtitles
+            : miruroDownloadPref?.subtitles || ["English"],
+        };
         try {
-          if (window.sharedStateAPI?.getSettings) {
-            const sRes = await window.sharedStateAPI.getSettings(["quality"]);
-            if (sRes?.settings?.quality) defaultQuality = sRes.settings.quality;
+          if (window.sharedStateAPI?.updateSetting) {
+            await window.sharedStateAPI.updateSetting(
+              "miruro_download_pref",
+              nextPref,
+            );
+          } else {
+            await fetch("/api/settings/update", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ miruro_download_pref: nextPref }),
+            });
           }
         } catch (_) {}
-
-        // Probe first episode for available qualities
-        const probeEp = singleItem || targetEpisodes[0];
-        let availableQualities = [];
-        if (probeEp?.id) {
-          try {
-            const probeController = new AbortController();
-            const probeTimer = setTimeout(() => probeController.abort(), 4000);
-            const probeData = await apiPost(
-              "/api/watch",
-              {
-                ep: probeEp.id,
-                epNum: probeEp.number,
-                animeId: id,
-                Downloaded: false,
-                provider: details?.provider,
-                type: type || "Anime",
-              },
-              { signal: probeController.signal },
-            );
-            clearTimeout(probeTimer);
-
-            const rawSources = [
-              ...(Array.isArray(probeData?.sources) ? probeData.sources : []),
-              ...(Array.isArray(probeData?.sub?.sources)
-                ? probeData.sub.sources
-                : []),
-              ...(Array.isArray(probeData?.dub?.sources)
-                ? probeData.dub.sources
-                : []),
-              ...(Array.isArray(probeData?.hsub?.sources)
-                ? probeData.hsub.sources
-                : []),
-            ];
-
-            const foundQuals = new Set();
-            rawSources.forEach((s) => {
-              const qStr = String(s?.quality || s?.name || "").toLowerCase();
-              const match = qStr.match(/(\d+)p/);
-              if (match) foundQuals.add(`${match[1]}p`);
-              else if (qStr.includes("1080")) foundQuals.add("1080p");
-              else if (qStr.includes("720")) foundQuals.add("720p");
-              else if (qStr.includes("480")) foundQuals.add("480p");
-              else if (qStr.includes("360")) foundQuals.add("360p");
-            });
-
-            if (foundQuals.size > 0) {
-              const standardOrder = ["1080p", "720p", "480p", "360p"];
-              availableQualities = standardOrder.filter((q) =>
-                foundQuals.has(q),
-              );
-              foundQuals.forEach((q) => {
-                if (!availableQualities.includes(q)) availableQualities.push(q);
-              });
-            }
-          } catch (_) {}
-        }
-
-        if (availableQualities.length === 0) {
-          availableQualities = ["1080p", "720p", "480p", "360p"];
-        }
-
-        const selectedQualityDefault = availableQualities.includes(
-          defaultQuality,
-        )
-          ? defaultQuality
-          : availableQualities[0] || "1080p";
-
-        const result = await Swal.fire({
-          title: "Download Options",
-          html: `
-            <style>
-              .swal2-html-container {
-                overflow: visible !important;
-                z-index: 20 !important;
-                position: relative !important;
-                text-align: left !important;
-              }
-              .swal2-popup {
-                overflow: visible !important;
-                border-radius: 12px !important;
-              }
-              .swal-dl-section-label {
-                font-size: 12px;
-                font-weight: 600;
-                color: var(--text-main, #ffffff);
-                margin-bottom: 8px;
-                text-transform: uppercase;
-                letter-spacing: 0.5px;
-              }
-              .swal-pill-group {
-                display: flex;
-                flex-wrap: wrap;
-                gap: 8px;
-                margin-bottom: 16px;
-                justify-content: flex-start;
-              }
-              .swal-pill-btn {
-                flex: 1 1 auto;
-                min-width: 65px;
-                padding: 8px 14px;
-                border-radius: 8px;
-                border: 1px solid var(--border, rgba(255, 255, 255, 0.15));
-                background: var(--bg-tertiary, #222222);
-                color: var(--text-muted, #aaaaaa);
-                font-size: 13px;
-                font-weight: 600;
-                cursor: pointer;
-                text-align: center;
-                transition: all 0.2s ease;
-              }
-              .swal-pill-btn:hover {
-                background: var(--bg-hover, #333333);
-                color: var(--text-main, #ffffff);
-              }
-              .swal-pill-btn.active {
-                background: var(--accent, #e50914) !important;
-                border-color: var(--accent, #e50914) !important;
-                color: #ffffff !important;
-                box-shadow: 0 2px 10px rgba(229, 9, 20, 0.4);
-              }
-            </style>
-            <div style="margin-bottom: 16px; font-size: 14px; color: var(--text-muted); line-height: 1.5; text-align: center;">
-              ${
-                isSingleMovie
-                  ? `Choose download options for <strong>${details?.title || "this movie"}</strong>:`
-                  : singleItem
-                    ? `Choose download options for Episode <strong>${singleItem.number}</strong>:`
-                    : `Choose download options for <strong>${targetEpisodes.length}</strong> selected episodes:`
-              }
-            </div>
-            ${
-              availableLangs.length > 1
-                ? `
-              <div class="swal-dl-section-label">Language Version</div>
-              <div class="swal-pill-group" id="swal-lang-pills">
-                ${availableLangs
-                  .map(
-                    (lang, idx) => `
-                  <button type="button" class="swal-pill-btn swal-lang-btn ${idx === 0 ? "active" : ""}" data-value="${lang}">
-                    ${lang.toUpperCase()}
-                  </button>
-                `,
-                  )
-                  .join("")}
-              </div>
-            `
-                : ""
-            }
-            <div class="swal-dl-section-label">Video Quality</div>
-            <div class="swal-pill-group" id="swal-quality-pills">
-              ${availableQualities
-                .map(
-                  (q) => `
-                <button type="button" class="swal-pill-btn swal-quality-btn ${q === selectedQualityDefault ? "active" : ""}" data-value="${q}">
-                  ${q}
-                </button>
-              `,
-                )
-                .join("")}
-            </div>
-          `,
-          showCancelButton: true,
-          confirmButtonText: "Download",
-          cancelButtonText: "Cancel",
-          background: "var(--bg-secondary)",
-          color: "var(--text-main)",
-          confirmButtonColor: "var(--accent)",
-          cancelButtonColor: "var(--bg-tertiary)",
-          didOpen: () => {
-            const popup = Swal.getHtmlContainer();
-            const langBtns = popup.querySelectorAll(".swal-lang-btn");
-            langBtns.forEach((btn) => {
-              btn.addEventListener("click", () => {
-                langBtns.forEach((b) => b.classList.remove("active"));
-                btn.classList.add("active");
-              });
-            });
-            const qualBtns = popup.querySelectorAll(".swal-quality-btn");
-            qualBtns.forEach((btn) => {
-              btn.addEventListener("click", () => {
-                qualBtns.forEach((b) => b.classList.remove("active"));
-                btn.classList.add("active");
-              });
-            });
-          },
-          preConfirm: () => {
-            const popup = Swal.getHtmlContainer();
-            const activeLangBtn = popup.querySelector(".swal-lang-btn.active");
-            const activeQualBtn = popup.querySelector(
-              ".swal-quality-btn.active",
-            );
-            const selLang = activeLangBtn
-              ? activeLangBtn.getAttribute("data-value")
-              : availableLangs[0] || "sub";
-            const selQual = activeQualBtn
-              ? activeQualBtn.getAttribute("data-value")
-              : selectedQualityDefault;
-            return { subdub: selLang, quality: selQual };
-          },
-        });
-
-        if (!result.value) {
-          return; // user cancelled
-        }
-        chosenLang = result.value.subdub;
-        chosenQuality = result.value.quality;
       }
 
       let bodyData = {};
@@ -3124,7 +3015,13 @@ export default function InfoView({
           number: singleItem.number,
           provider: details?.provider,
           malid: details?.malid || details?.MalID,
-          ...(isAnime ? { subdub: chosenLang, quality: chosenQuality } : {}),
+          ...(isAnime
+            ? {
+                subdub: chosenLang,
+                quality: chosenQuality,
+                selectedSubtitles: chosenSubtitles,
+              }
+            : {}),
           season:
             singleItem.season !== undefined && singleItem.season !== null
               ? singleItem.season
@@ -3179,7 +3076,13 @@ export default function InfoView({
           Title: details?.title,
           provider: details?.provider,
           malid: details?.malid || details?.MalID,
-          ...(isAnime ? { SubDub: chosenLang, quality: chosenQuality } : {}),
+          ...(isAnime
+            ? {
+                SubDub: chosenLang,
+                quality: chosenQuality,
+                selectedSubtitles: chosenSubtitles,
+              }
+            : {}),
         };
       }
 
@@ -3195,7 +3098,13 @@ export default function InfoView({
         (data?.message && /added\s+\d+\s+other/i.test(data.message));
 
       if (data?.error && !isPartialOrFullSuccess) {
-        swalError("Error", data.message || "Failed to add to download queue.");
+        openConfirmDialog({
+          title: "Download Error",
+          text: data.message || "Failed to add to download queue.",
+          confirmText: "OK",
+          cancelText: null,
+          variant: "danger",
+        });
         return;
       }
 
@@ -3206,12 +3115,290 @@ export default function InfoView({
         triggerPulse();
       }
 
-      swalSuccess("Queue Updated", data.message || "Added to download queue!");
+      openConfirmDialog({
+        title: "Queue Updated",
+        text: data.message || "Added to download queue!",
+        confirmText: "OK",
+        cancelText: null,
+        variant: "glass",
+      });
       setSelectedItems(new Set());
       fetchDownloadsState();
     } catch (err) {
       console.error(err);
-      swalError("Error", err?.message || "Failed to add to download queue.");
+      openConfirmDialog({
+        title: "Download Error",
+        text: err?.message || "Failed to add to download queue.",
+        confirmText: "OK",
+        cancelText: null,
+        variant: "danger",
+      });
+    }
+  };
+
+  // Download Trigger
+  const handleDownload = async (singleItem = null) => {
+    const probeId = singleItem ? singleItem.id || singleItem.number : "bulk";
+    setProbingDownloadId(probeId);
+    try {
+      const isAnime = type === "Anime" || type === "Movies";
+
+      if (!isAnime) {
+        await submitDownloadRequest({ singleItem });
+        return;
+      }
+
+      const targetEpisodes = singleItem
+        ? [singleItem]
+        : episodesOrChapters.filter((item) => {
+            if (!selectedItems.has(Number(item.number))) return false;
+            if (selectedSeason !== "all" && availableSeasons.length > 0) {
+              return Number(item.season || 1) === Number(selectedSeason);
+            }
+            return true;
+          });
+
+      if (!targetEpisodes || targetEpisodes.length === 0) {
+        openConfirmDialog({
+          title: "No Items",
+          text: "No episodes selected to download.",
+          confirmText: "OK",
+          cancelText: null,
+          variant: "danger",
+        });
+        return;
+      }
+
+      let hasSub = false;
+      let hasDub = false;
+      let hasHsub = false;
+
+      targetEpisodes.forEach((ep) => {
+        const langs =
+          ep.langs && Array.isArray(ep.langs) && ep.langs.length > 0
+            ? ep.langs
+            : ["sub"];
+
+        if (langs.includes("sub")) hasSub = true;
+        if (langs.includes("dub")) hasDub = true;
+        if (langs.includes("hsub")) hasHsub = true;
+      });
+
+      const availableLangs = [];
+      if (hasSub) availableLangs.push("sub");
+      if (hasDub) availableLangs.push("dub");
+      if (hasHsub) availableLangs.push("hsub");
+      if (availableLangs.length === 0) availableLangs.push("sub");
+
+      let defaultQuality = "1080p";
+      let miruroDownloadPref = null;
+      try {
+        if (window.sharedStateAPI?.getSettings) {
+          const sRes = await window.sharedStateAPI.getSettings([
+            "quality",
+            "miruro_download_pref",
+          ]);
+          if (sRes?.settings?.quality) defaultQuality = sRes.settings.quality;
+          if (sRes?.settings?.miruro_download_pref) {
+            miruroDownloadPref = sRes.settings.miruro_download_pref;
+          }
+        }
+      } catch (_) {}
+
+      const probeEp = singleItem || targetEpisodes[0];
+      let availableQualities = [];
+      let probedAudioTracks = [];
+      let probedSubtitleTracks = [];
+
+      if (probeEp?.id) {
+        try {
+          const probeController = new AbortController();
+          const probeTimer = setTimeout(() => probeController.abort(), 8000);
+          const probeAudioData = await apiPost(
+            "/api/download/probe-audio",
+            {
+              ep: probeEp.id,
+              provider: details?.provider,
+              type: type || "Anime",
+            },
+            { signal: probeController.signal },
+          );
+          clearTimeout(probeTimer);
+
+          if (Array.isArray(probeAudioData?.audioTracks)) {
+            probedAudioTracks = probeAudioData.audioTracks;
+          }
+          if (Array.isArray(probeAudioData?.subtitleTracks)) {
+            probedSubtitleTracks = probeAudioData.subtitleTracks;
+          }
+          if (
+            Array.isArray(probeAudioData?.qualities) &&
+            probeAudioData.qualities.length > 0
+          ) {
+            availableQualities = probeAudioData.qualities;
+          }
+        } catch (_) {}
+
+        if (availableQualities.length === 0) {
+          try {
+            const probeController = new AbortController();
+            const probeTimer = setTimeout(() => probeController.abort(), 4000);
+            const probeData = await apiPost(
+              "/api/watch",
+              {
+                ep: probeEp.id,
+                epNum: probeEp.number,
+                animeId: id,
+                Downloaded: false,
+                provider: details?.provider,
+                type: type || "Anime",
+              },
+              { signal: probeController.signal },
+            );
+            clearTimeout(probeTimer);
+
+            const rawSources = [
+              ...(Array.isArray(probeData?.sources) ? probeData.sources : []),
+              ...(Array.isArray(probeData?.sub?.sources)
+                ? probeData.sub.sources
+                : []),
+              ...(Array.isArray(probeData?.dub?.sources)
+                ? probeData.dub.sources
+                : []),
+              ...(Array.isArray(probeData?.hsub?.sources)
+                ? probeData.hsub.sources
+                : []),
+            ];
+
+            const foundQuals = new Set();
+            rawSources.forEach((s) => {
+              const qStr = String(s?.quality || s?.name || "").toLowerCase();
+              const match = qStr.match(/(\d+)p/);
+              if (match) foundQuals.add(`${match[1]}p`);
+              else if (qStr.includes("1080")) foundQuals.add("1080p");
+              else if (qStr.includes("720")) foundQuals.add("720p");
+              else if (qStr.includes("480")) foundQuals.add("480p");
+              else if (qStr.includes("360")) foundQuals.add("360p");
+            });
+
+            if (foundQuals.size > 0) {
+              const standardOrder = ["1080p", "720p", "480p", "360p"];
+              availableQualities = standardOrder.filter((q) =>
+                foundQuals.has(q),
+              );
+              foundQuals.forEach((q) => {
+                if (!availableQualities.includes(q)) availableQualities.push(q);
+              });
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (availableQualities.length === 0) {
+        availableQualities = ["1080p", "720p", "480p", "360p"];
+      }
+
+      const selectedQualityDefault = availableQualities.includes(defaultQuality)
+        ? defaultQuality
+        : availableQualities[0] || "1080p";
+
+      const useAudioTrackPills = probedAudioTracks.length > 0;
+      let langOptions = [];
+      let selectedLangDefault = "sub";
+
+      if (useAudioTrackPills) {
+        langOptions = probedAudioTracks.map((t) => ({
+          value: t.label,
+          label: t.label,
+          lang: (t.lang || "").toLowerCase(),
+        }));
+        const savedAudios = Array.isArray(miruroDownloadPref?.audio)
+          ? miruroDownloadPref.audio.map((a) => String(a).trim().toLowerCase())
+          : [];
+        const matchedSaved =
+          savedAudios.length > 0
+            ? langOptions.find((o) =>
+                savedAudios.some(
+                  (s) =>
+                    o.label.toLowerCase() === s ||
+                    o.label.toLowerCase().includes(s) ||
+                    o.lang === s,
+                ),
+              )
+            : null;
+        const jpMatch = langOptions.find(
+          (o) =>
+            o.label.toLowerCase().includes("japanese") ||
+            ["ja", "jp", "jpn"].includes(o.lang),
+        );
+        selectedLangDefault =
+          matchedSaved?.value || jpMatch?.value || langOptions[0].value;
+      } else {
+        const cleanLangs = availableLangs.filter((l) => l !== "play");
+        if (cleanLangs.length === 0) cleanLangs.push("sub");
+        langOptions = cleanLangs.map((l) => ({
+          value: l,
+          label: l.toUpperCase(),
+        }));
+        selectedLangDefault = langOptions[0].value;
+      }
+
+      const savedSubs = Array.isArray(miruroDownloadPref?.subtitles)
+        ? miruroDownloadPref.subtitles.map((s) =>
+            String(s).trim().toLowerCase(),
+          )
+        : null;
+      const matchedSavedSub =
+        savedSubs !== null
+          ? probedSubtitleTracks.find((sub) =>
+              savedSubs.some(
+                (s) =>
+                  sub.label.toLowerCase() === s ||
+                  (sub.lang || "").toLowerCase() === s,
+              ),
+            )
+          : null;
+      const firstEnglishSub =
+        probedSubtitleTracks.find(
+          (sub) => sub.label.toLowerCase() === "english",
+        ) ||
+        probedSubtitleTracks.find((sub) =>
+          ["en", "eng"].includes((sub.lang || "").toLowerCase()),
+        );
+      const selectedSubDefault =
+        matchedSavedSub?.label ||
+        firstEnglishSub?.label ||
+        (probedSubtitleTracks[0]?.label ?? "");
+
+      setDownloadOptionsModal({
+        singleItem,
+        description: isSingleMovie
+          ? `Choose download options for ${details?.title || "this movie"}:`
+          : singleItem
+            ? `Choose download options for Episode ${singleItem.number}:`
+            : `Choose download options for ${targetEpisodes.length} selected episodes:`,
+        useAudioTrackPills,
+        langOptions,
+        subtitleOptions: probedSubtitleTracks.map((sub) => ({
+          value: sub.label,
+          label: sub.label,
+        })),
+        qualityOptions: availableQualities.map((q) => ({ value: q, label: q })),
+        selectedLang: selectedLangDefault,
+        selectedSub: selectedSubDefault,
+        selectedQuality: selectedQualityDefault,
+        probedSubtitleTracks,
+        miruroDownloadPref,
+      });
+    } catch (err) {
+      console.error(err);
+      openConfirmDialog({
+        title: "Download Error",
+        text: err?.message || "Failed to load download options.",
+        confirmText: "OK",
+        cancelText: null,
+        variant: "danger",
+      });
     } finally {
       setProbingDownloadId(null);
     }
@@ -3632,8 +3819,10 @@ export default function InfoView({
           invalidateAllCatalogCaches();
           setIsLinkingMal(false);
           setMalSearchResults(null);
-          const malParam = details?.malid
-            ? `?malid=${encodeURIComponent(details.malid)}`
+          const effectiveMalId =
+            details?.malid || details?.MalID || details?.mal_id || null;
+          const malParam = effectiveMalId
+            ? `?malid=${encodeURIComponent(effectiveMalId)}`
             : "";
           fetch(
             `/api/relations/${type}/${encodeURIComponent(effectiveId)}${malParam}`,
@@ -3789,18 +3978,11 @@ export default function InfoView({
 
   const handleUnlinkMal = async () => {
     if (type === "Movies") return;
-    const confirmResult = await Swal.fire({
-      title: "Unlink MyAnimeList?",
-      text: "Are you sure you want to unlink this item from MyAnimeList?",
-      icon: "warning",
-      showCancelButton: true,
-      confirmButtonText: "Yes, unlink",
-      cancelButtonText: "Cancel",
-      background: "var(--bg-secondary)",
-      color: "var(--text-main)",
-      confirmButtonColor: "var(--danger)",
-      cancelButtonColor: "var(--bg-tertiary)",
-    });
+    const confirmResult = await swalConfirm(
+      "Unlink MyAnimeList?",
+      "Are you sure you want to unlink this item from MyAnimeList?",
+      "Yes, unlink",
+    );
     if (!confirmResult.isConfirmed) return;
 
     try {
@@ -3835,6 +4017,73 @@ export default function InfoView({
   };
 
   // Delete local catalog entry
+  const currentMalId = details?.malid || details?.MalID || null;
+  const [isAutoScheduled, setIsAutoScheduled] = useState(false);
+
+  useEffect(() => {
+    if (type !== "Anime" || (!id && !currentMalId)) return;
+    fetch(
+      `/api/schedule/status-item?id=${encodeURIComponent(id || "")}&malid=${encodeURIComponent(currentMalId || "")}`,
+    )
+      .then((r) => r.json())
+      .then((res) => setIsAutoScheduled(Boolean(res?.scheduled)))
+      .catch(() => {});
+  }, [type, id, currentMalId]);
+
+  const handleToggleAutoSchedule = async () => {
+    try {
+      if (isAutoScheduled) {
+        await apiPost("/api/schedule/remove", { id, malid: currentMalId });
+        setIsAutoScheduled(false);
+        openConfirmDialog({
+          title: "Removed",
+          text: "Removed from Auto-Check Schedule.",
+          confirmText: "OK",
+          cancelText: null,
+          variant: "glass",
+        });
+      } else {
+        const dlEps = Array.isArray(details?.DownloadedEpisodes)
+          ? details.DownloadedEpisodes.map(Number).filter((n) => !isNaN(n))
+          : [];
+        const maxDl = dlEps.length > 0 ? Math.max(...dlEps) : 0;
+        const res = await apiPost("/api/schedule/add", {
+          id,
+          malid: currentMalId,
+          title: details?.title || "Anime",
+          image:
+            details?.mal_image ||
+            details?.image ||
+            details?.scraper_image ||
+            null,
+          provider: details?.provider || "pahe",
+          providerId: details?.provider_id || id,
+          totalEpisodes:
+            details?.totalEpisodes || details?.episodes?.length || null,
+          lastDownloadedEpisode: maxDl,
+        });
+        if (res?.ok) {
+          setIsAutoScheduled(true);
+          openConfirmDialog({
+            title: "Auto-Check Enabled",
+            text: "Episodes will auto-download when available on your selected provider.",
+            confirmText: "OK",
+            cancelText: null,
+            variant: "glass",
+          });
+        }
+      }
+    } catch (err) {
+      openConfirmDialog({
+        title: "Schedule Error",
+        text: err.message || "Could not update schedule.",
+        confirmText: "OK",
+        cancelText: null,
+        variant: "danger",
+      });
+    }
+  };
+
   const handleDeleteLocal = async () => {
     const isAnime = type === "Anime" || type === "Movies";
     const allDownloaded = [];
@@ -4066,6 +4315,7 @@ export default function InfoView({
   const isItemUnavailable = (item) => {
     if (type !== "Anime") return false;
     const langs = getItemLangs(item, details, dubSelect);
+    if (langs.includes("play")) return false;
     if (dubSelect === "sub") return !langs.includes("sub");
     if (dubSelect === "dub") return !langs.includes("dub");
     if (dubSelect === "hsub") return !langs.includes("hsub");
@@ -4185,16 +4435,61 @@ export default function InfoView({
                 textAlign: "left",
               }}
             >
-              <h3
+              <div
                 style={{
-                  fontSize: "1.1rem",
-                  fontWeight: "600",
-                  marginBottom: "6px",
-                  color: "#fff",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "10px",
+                  marginBottom: "10px",
                 }}
               >
-                Link to Database Mapping
-              </h3>
+                <h3
+                  style={{
+                    fontSize: "1.1rem",
+                    fontWeight: "600",
+                    margin: 0,
+                    color: "#fff",
+                  }}
+                >
+                  {notFoundMode === "providers"
+                    ? "Search Installed Providers"
+                    : "Link to Database Mapping"}
+                </h3>
+                <div className="discover-sub-tabs">
+                  <button
+                    type="button"
+                    className={`discover-sub-tab ${notFoundMode === "providers" ? "active" : ""}`}
+                    onClick={() => {
+                      setNotFoundMode("providers");
+                      if (
+                        providerSearchResults.length === 0 &&
+                        mappingSearchQuery.trim()
+                      ) {
+                        handleProviderSearch(mappingSearchQuery);
+                      }
+                    }}
+                  >
+                    Search Providers
+                  </button>
+                  <button
+                    type="button"
+                    className={`discover-sub-tab ${notFoundMode === "mapping" ? "active" : ""}`}
+                    onClick={() => {
+                      setNotFoundMode("mapping");
+                      if (
+                        mappingResults.length === 0 &&
+                        mappingSearchQuery.trim()
+                      ) {
+                        handleMappingSearch(mappingSearchQuery);
+                      }
+                    }}
+                  >
+                    Database Mapping
+                  </button>
+                </div>
+              </div>
               <p
                 style={{
                   fontSize: "0.85rem",
@@ -4202,14 +4497,19 @@ export default function InfoView({
                   marginBottom: "15px",
                 }}
               >
-                Search for similar titles in mapping.db to link this entry and
-                restore metadata.
+                {notFoundMode === "providers"
+                  ? "Search directly across all installed providers and open or link an entry."
+                  : "Search for similar titles in mapping.db to link this entry and restore metadata."}
               </p>
 
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
-                  handleMappingSearch();
+                  if (notFoundMode === "providers") {
+                    handleProviderSearch();
+                  } else {
+                    handleMappingSearch();
+                  }
                 }}
                 style={{ display: "flex", gap: "10px", marginBottom: "20px" }}
               >
@@ -4230,7 +4530,11 @@ export default function InfoView({
                 />
                 <button
                   type="submit"
-                  disabled={isSearchingMapping}
+                  disabled={
+                    notFoundMode === "providers"
+                      ? isSearchingProviders
+                      : isSearchingMapping
+                  }
                   className="btn-back"
                   style={{
                     backgroundColor: "var(--accent-blue, #3b82f6)",
@@ -4244,11 +4548,169 @@ export default function InfoView({
                   }}
                 >
                   <Search size={16} />
-                  <span>{isSearchingMapping ? "Searching..." : "Search"}</span>
+                  <span>
+                    {(
+                      notFoundMode === "providers"
+                        ? isSearchingProviders
+                        : isSearchingMapping
+                    )
+                      ? "Searching..."
+                      : "Search"}
+                  </span>
                 </button>
               </form>
 
-              {isSearchingMapping ? (
+              {notFoundMode === "providers" ? (
+                isSearchingProviders ? (
+                  <div
+                    style={{
+                      textAlign: "center",
+                      padding: "20px",
+                      color: "#888",
+                    }}
+                  >
+                    Searching installed providers...
+                  </div>
+                ) : providerSearchResults.length === 0 ? (
+                  <div
+                    style={{
+                      textAlign: "center",
+                      padding: "15px",
+                      color: "#666",
+                      fontSize: "0.9rem",
+                    }}
+                  >
+                    No provider results found for "{mappingSearchQuery}".
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns:
+                        "repeat(auto-fill, minmax(150px, 1fr))",
+                      gap: "15px",
+                      maxHeight: "360px",
+                      overflowY: "auto",
+                      paddingRight: "5px",
+                    }}
+                  >
+                    {providerSearchResults.map((item, idx) => (
+                      <div
+                        key={`${item.provider}-${item.id}-${idx}`}
+                        style={{
+                          background: "rgba(255, 255, 255, 0.05)",
+                          borderRadius: "8px",
+                          padding: "10px",
+                          display: "flex",
+                          flexDirection: "column",
+                          justifyContent: "space-between",
+                          border: "1px solid rgba(255, 255, 255, 0.1)",
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: "100%",
+                            height: "160px",
+                            borderRadius: "6px",
+                            overflow: "hidden",
+                            marginBottom: "8px",
+                            background: "#111",
+                            position: "relative",
+                          }}
+                        >
+                          <img
+                            src={
+                              item.image || item.image_url
+                                ? `/api/image?url=${encodeURIComponent(item.image || item.image_url)}`
+                                : "/images/image-404.png"
+                            }
+                            alt={item.title}
+                            style={{
+                              width: "100%",
+                              height: "100%",
+                              objectFit: "cover",
+                            }}
+                          />
+                          <span
+                            style={{
+                              position: "absolute",
+                              top: 6,
+                              left: 6,
+                              background: "rgba(0,0,0,0.78)",
+                              color: "#c084fc",
+                              padding: "2px 6px",
+                              borderRadius: "4px",
+                              fontSize: "0.7rem",
+                              fontWeight: 600,
+                            }}
+                          >
+                            {item.provider}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            fontSize: "0.85rem",
+                            fontWeight: 600,
+                            color: "#fff",
+                            marginBottom: "8px",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            display: "-webkit-box",
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: "vertical",
+                          }}
+                          title={item.title}
+                        >
+                          {item.title}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const knownMalId =
+                              details?.malid ||
+                              details?.MalID ||
+                              (!isNaN(Number(id)) && Number(id) > 0
+                                ? Number(id)
+                                : null);
+                            if (knownMalId) {
+                              try {
+                                await apiPost("/api/mal/link", {
+                                  id: item.id,
+                                  MalID: knownMalId,
+                                  type,
+                                  provider: item.provider,
+                                  title: item.title,
+                                  image: item.image || item.image_url || null,
+                                });
+                              } catch (_) {}
+                            }
+                            setId(item.id);
+                            setLocalMalProvider(item.provider);
+                            setDetails(null);
+                          }}
+                          style={{
+                            width: "100%",
+                            padding: "6px 10px",
+                            borderRadius: "6px",
+                            border: "none",
+                            background: "var(--accent)",
+                            color: "#fff",
+                            fontSize: "0.8rem",
+                            fontWeight: 600,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {details?.malid ||
+                          details?.MalID ||
+                          (!isNaN(Number(id)) && Number(id) > 0)
+                            ? "Link & Open"
+                            : "Open"}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : isSearchingMapping ? (
                 <div
                   style={{
                     textAlign: "center",
@@ -4603,14 +5065,16 @@ export default function InfoView({
                     <>
                       <div className="quick-actions-wrapper">
                         {canPlayMovie && (
-                          <button
+                          <Button
+                            variant="glass"
+                            size="md"
                             onClick={() =>
                               playItem(
                                 targetMovie,
                                 movieDownloaded ? movieDownloadedLang : null,
                               )
                             }
-                            className="btn-action-base btn-continue"
+                            className="bg-transparent border-0 p-0 shadow-none"
                           >
                             <Play size={16} className="u-style-35" />
                             <span>
@@ -4622,7 +5086,7 @@ export default function InfoView({
                                     ? "Play Movie"
                                     : "Watch Movie"}
                             </span>
-                          </button>
+                          </Button>
                         )}
 
                         {movieDownloaded ? (
@@ -4748,9 +5212,11 @@ export default function InfoView({
               : (showContinueBtn || hasAnyDownloads) && (
                   <div className="quick-actions-wrapper">
                     {showContinueBtn && (
-                      <button
+                      <Button
+                        variant="glass"
+                        size="md"
                         onClick={handleContinueWatchRead}
-                        className="btn-action-base btn-continue"
+                        className="bg-transparent border-0 p-0 shadow-none"
                       >
                         {type === "Manga" ? (
                           <BookOpen size={16} className="u-style-35" />
@@ -4768,7 +5234,7 @@ export default function InfoView({
                                   availableSeasons.length > 0)
                               ? `Continue Watching Season ${nextToPlaySeason} Episode ${nextToPlay}`
                               : `Continue Watching Episode ${nextToPlay}`}
-                      </button>
+                      </Button>
                     )}
 
                     {enableCast && type !== "Manga" && (
@@ -4790,6 +5256,31 @@ export default function InfoView({
                       </button>
                     )}
 
+                    {type === "Anime" &&
+                      (isAutoScheduled ||
+                        !(
+                          String(details?.status || "")
+                            .toLowerCase()
+                            .includes("completed") ||
+                          String(details?.status || "")
+                            .toLowerCase()
+                            .includes("finished")
+                        )) && (
+                        <Button
+                          type="button"
+                          variant="glass"
+                          size="md"
+                          onClick={handleToggleAutoSchedule}
+                          className={`bg-transparent border-0 p-0 shadow-none ${isAutoScheduled ? "ring-1 ring-[var(--lq-accent)]/60" : ""}`}
+                          title="Automatically check & download new episodes 1h after airing"
+                        >
+                          <CalendarClock size={16} />
+                          <span>
+                            {isAutoScheduled ? "Auto-Check On" : "Auto-Check"}
+                          </span>
+                        </Button>
+                      )}
+
                     {hasAnyDownloads && (
                       <button
                         onClick={handleDeleteLocal}
@@ -4806,54 +5297,43 @@ export default function InfoView({
             <div className="tracking-group">
               <div className="input-group u-style-37" ref={dropdownRef}>
                 <label className="input-label">Library Tags</label>
-                <div
-                  className={`custom-dropdown-trigger ${isDropdownOpen ? "open" : ""} ${pulseDropdown ? "pulse-highlight" : ""}`}
-                  onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+                <Select
+                  value={currentTags[0] || ""}
+                  onValueChange={(nextVal) => {
+                    if (nextVal === "__create_new__") {
+                      handleCreateCustomTag();
+                      return;
+                    }
+                    if (nextVal !== undefined) {
+                      handleSetSingleTag(nextVal);
+                    }
+                  }}
                 >
-                  <span className="custom-dropdown-trigger-text">
-                    {currentTags[0] || "None (Not in Library)"}
-                  </span>
-                  <ChevronDown className="custom-dropdown-chevron" size={16} />
-                </div>
-
-                {isDropdownOpen && (
-                  <div className="custom-dropdown-menu">
-                    <div
-                      className={`custom-dropdown-item ${!currentTags[0] ? "selected" : ""}`}
-                      onClick={() => {
-                        handleSetSingleTag("");
-                        setIsDropdownOpen(false);
-                      }}
-                    >
-                      None (Not in Library)
-                    </div>
+                  <SelectTrigger
+                    className={`w-full justify-between gap-2 ${pulseDropdown ? "pulse-highlight" : ""}`}
+                  >
+                    <SelectValue>
+                      {currentTags[0] || "None (Not in Library)"}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent className="z-[9999]">
+                    <SelectItem value="">None (Not in Library)</SelectItem>
                     {customTags
                       .filter((tag) => tag !== "Downloads")
                       .map((tag) => (
-                        <div
-                          key={tag}
-                          className={`custom-dropdown-item ${currentTags[0] === tag ? "selected" : ""}`}
-                          onClick={() => {
-                            handleSetSingleTag(tag);
-                            setIsDropdownOpen(false);
-                          }}
-                        >
+                        <SelectItem key={tag} value={tag}>
                           {tag}
-                        </div>
+                        </SelectItem>
                       ))}
-                    <div className="custom-dropdown-divider"></div>
-                    <div
-                      className="custom-dropdown-item create-new"
-                      onClick={() => {
-                        handleCreateCustomTag();
-                        setIsDropdownOpen(false);
-                      }}
-                    >
-                      <Plus size={14} className="u-style-35" />
-                      Create Custom Tag...
-                    </div>
-                  </div>
-                )}
+                    <SelectSeparator />
+                    <SelectItem value="__create_new__">
+                      <span className="flex items-center gap-1.5 text-[var(--lq-accent)] font-semibold">
+                        <Plus size={14} />
+                        Create Custom Tag...
+                      </span>
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               {/* Source Provider selector */}
@@ -4889,60 +5369,77 @@ export default function InfoView({
                             position: "relative",
                           }}
                         >
-                          <div
-                            className={`custom-dropdown-trigger ${isProviderDropdownOpen ? "open" : ""}`}
-                            onClick={() => {
-                              if (!isSwitchingProvider) {
-                                setIsProviderDropdownOpen(
-                                  !isProviderDropdownOpen,
-                                );
-                              }
-                            }}
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: "8px",
-                              flex: 1,
-                              opacity: isSwitchingProvider ? 0.7 : 1,
-                              pointerEvents: isSwitchingProvider
-                                ? "none"
-                                : "auto",
-                            }}
-                          >
-                            {isSwitchingProvider ? (
-                              <Loader2 size={15} className="spin" />
-                            ) : (
-                              getProviderIcon(activeProv) && (
-                                <img
-                                  src={getProviderIcon(activeProv)}
-                                  alt=""
-                                  style={{
-                                    width: "16px",
-                                    height: "16px",
-                                    borderRadius: "3px",
-                                    objectFit: "contain",
-                                  }}
-                                />
-                              )
-                            )}
-                            <span
-                              className="custom-dropdown-trigger-text"
-                              style={{ flex: 1 }}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <Select
+                              value={activeProv || ""}
+                              disabled={isSwitchingProvider}
+                              onValueChange={(nextProv) => {
+                                if (nextProv && nextProv !== activeProv) {
+                                  handleMovieProviderSelect(nextProv);
+                                }
+                              }}
                             >
-                              {isSwitchingProvider
-                                ? "Matching..."
-                                : activeProv === "local source"
-                                  ? "Local Source"
-                                  : formatProviderLabel(
-                                      activeProv,
-                                      installedMovies,
-                                    ) || "Select Extension"}
-                            </span>
-                            <ChevronDown
-                              className="custom-dropdown-chevron"
-                              size={16}
-                              style={{ flexShrink: 0 }}
-                            />
+                              <SelectTrigger className="w-full justify-between gap-2">
+                                <span className="flex min-w-0 flex-1 items-center gap-2 truncate">
+                                  {isSwitchingProvider ? (
+                                    <Loader2 size={15} className="spin shrink-0" />
+                                  ) : (
+                                    getProviderIcon(activeProv) && (
+                                      <img
+                                        src={getProviderIcon(activeProv)}
+                                        alt=""
+                                        style={{
+                                          width: "16px",
+                                          height: "16px",
+                                          borderRadius: "3px",
+                                          objectFit: "contain",
+                                          flexShrink: 0,
+                                        }}
+                                      />
+                                    )
+                                  )}
+                                  <SelectValue>
+                                    {isSwitchingProvider
+                                      ? "Matching..."
+                                      : activeProv === "local source"
+                                        ? "Local Source"
+                                        : formatProviderLabel(
+                                            activeProv,
+                                            installedMovies,
+                                          ) || "Select Extension"}
+                                  </SelectValue>
+                                </span>
+                              </SelectTrigger>
+                              <SelectContent className="z-[9999]">
+                                {installedMovies.map((p) => (
+                                  <SelectItem
+                                    key={p.provider}
+                                    value={p.provider}
+                                  >
+                                    <span className="flex items-center gap-2">
+                                      {getProviderIcon(p.provider) && (
+                                        <img
+                                          src={getProviderIcon(p.provider)}
+                                          alt=""
+                                          style={{
+                                            width: "16px",
+                                            height: "16px",
+                                            borderRadius: "3px",
+                                            objectFit: "contain",
+                                          }}
+                                        />
+                                      )}
+                                      <span>
+                                        {formatProviderLabel(
+                                          p.provider,
+                                          installedMovies,
+                                        )}
+                                      </span>
+                                    </span>
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
                           </div>
 
                           {activeProv &&
@@ -4968,45 +5465,6 @@ export default function InfoView({
                                 <Search size={13} />
                               </button>
                             )}
-
-                          {isProviderDropdownOpen && (
-                            <div className="custom-dropdown-menu">
-                              {installedMovies.map((p) => (
-                                <div
-                                  key={p.provider}
-                                  className={`custom-dropdown-item ${activeProv === p.provider ? "selected" : ""}`}
-                                  onClick={() => {
-                                    setIsProviderDropdownOpen(false);
-                                    handleMovieProviderSelect(p.provider);
-                                  }}
-                                  style={{
-                                    display: "flex",
-                                    alignItems: "center",
-                                    gap: "8px",
-                                  }}
-                                >
-                                  {getProviderIcon(p.provider) && (
-                                    <img
-                                      src={getProviderIcon(p.provider)}
-                                      alt=""
-                                      style={{
-                                        width: "16px",
-                                        height: "16px",
-                                        borderRadius: "3px",
-                                        objectFit: "contain",
-                                      }}
-                                    />
-                                  )}
-                                  <span>
-                                    {formatProviderLabel(
-                                      p.provider,
-                                      installedMovies,
-                                    )}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
                         </div>
                       );
                     }
@@ -5023,59 +5481,41 @@ export default function InfoView({
 
                   if (validLinked.length > 1) {
                     return (
-                      <>
-                        <div
-                          className={`custom-dropdown-trigger ${isProviderDropdownOpen ? "open" : ""}`}
-                          onClick={() =>
-                            setIsProviderDropdownOpen(!isProviderDropdownOpen)
+                      <Select
+                        value={activeProv || ""}
+                        onValueChange={(nextProv) => {
+                          const target = validLinked.find(
+                            (p) => p.provider === nextProv,
+                          );
+                          if (target) {
+                            handleProviderSwitch(target.id, target.provider);
                           }
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "8px",
-                          }}
-                        >
-                          {getProviderIcon(activeProv) && (
-                            <img
-                              src={getProviderIcon(activeProv)}
-                              alt=""
-                              style={{
-                                width: "16px",
-                                height: "16px",
-                                borderRadius: "3px",
-                                objectFit: "contain",
-                              }}
-                            />
-                          )}
-                          <span
-                            className="custom-dropdown-trigger-text"
-                            style={{ flex: 1 }}
-                          >
-                            {formatProviderLabel(activeProv, validLinked)}
-                          </span>
-                          <ChevronDown
-                            className="custom-dropdown-chevron"
-                            size={16}
-                            style={{ flexShrink: 0 }}
-                          />
-                        </div>
-
-                        {isProviderDropdownOpen && (
-                          <div className="custom-dropdown-menu">
-                            {validLinked.map((p) => (
-                              <div
-                                key={p.provider}
-                                className={`custom-dropdown-item ${activeProv === p.provider ? "selected" : ""}`}
-                                onClick={() => {
-                                  handleProviderSwitch(p.id, p.provider);
-                                  setIsProviderDropdownOpen(false);
-                                }}
+                        }}
+                      >
+                        <SelectTrigger className="w-full justify-between gap-2">
+                          <span className="flex min-w-0 flex-1 items-center gap-2 truncate">
+                            {getProviderIcon(activeProv) && (
+                              <img
+                                src={getProviderIcon(activeProv)}
+                                alt=""
                                 style={{
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: "8px",
+                                  width: "16px",
+                                  height: "16px",
+                                  borderRadius: "3px",
+                                  objectFit: "contain",
+                                  flexShrink: 0,
                                 }}
-                              >
+                              />
+                            )}
+                            <SelectValue>
+                              {formatProviderLabel(activeProv, validLinked)}
+                            </SelectValue>
+                          </span>
+                        </SelectTrigger>
+                        <SelectContent className="z-[9999]">
+                          {validLinked.map((p) => (
+                            <SelectItem key={p.provider} value={p.provider}>
+                              <span className="flex items-center gap-2">
                                 {getProviderIcon(p.provider) && (
                                   <img
                                     src={getProviderIcon(p.provider)}
@@ -5091,11 +5531,11 @@ export default function InfoView({
                                 <span>
                                   {formatProviderLabel(p.provider, validLinked)}
                                 </span>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </>
+                              </span>
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     );
                   } else if (activeProv) {
                     return (
@@ -5518,7 +5958,7 @@ export default function InfoView({
       {type !== "Movies" &&
         (() => {
           const wo = relationsData.watchOrder || [];
-          const showWatchOrder = wo.length > 2;
+          const showWatchOrder = wo.length > 1;
           const woMalIds = new Set(
             showWatchOrder
               ? wo.map((w) => Number(w.malid)).filter(Boolean)
@@ -5555,7 +5995,7 @@ export default function InfoView({
               .map((r) => ({ ...r, targetType: oppositeType })),
           ]);
 
-          const showSameRelated = sameTypeRelated.length > 1;
+          const showSameRelated = sameTypeRelated.length > 0;
           const showOppositeRelated = oppositeRelated.length > 0;
 
           if (!showWatchOrder && !showSameRelated && !showOppositeRelated) {
@@ -5601,10 +6041,12 @@ export default function InfoView({
           };
 
           const renderRelationCard = (rel, idx) => (
-            <div
+            <ToastSurface
               key={`rel-${rel.targetType}-${rel.malid || idx}-${rel.relationType || ""}`}
+              glass={{ radius: 14, blur: 1, refraction: 70, bezel: 16 }}
               onClick={() => handleOpenRelatedItem(rel, rel.targetType)}
-              className={`relation-card ${rel.watched ? "is-watched" : ""}`}
+              className={`relation-card-liqui ${rel.watched ? "is-watched" : ""}`}
+              contentClassName="flex items-center gap-3 p-2.5"
             >
               <img
                 src={rel.image || "/images/image-404.png"}
@@ -5620,12 +6062,12 @@ export default function InfoView({
                   {renderProgressLabel(rel, rel.targetType)}
                 </div>
               </div>
-            </div>
+            </ToastSurface>
           );
 
           return (
             <div className="relations-section">
-              <div className="relations-bar">
+              <div className="relations-bar glass-panel">
                 <button
                   type="button"
                   onClick={() => setRelationsExpanded((v) => !v)}
@@ -5662,7 +6104,7 @@ export default function InfoView({
               {relationsExpanded && (
                 <div className="relations-expanded-body">
                   {showWatchOrder && (
-                    <div>
+                    <div className="relations-group-panel glass-panel">
                       <div className="relations-group-title">
                         Full Watch Order
                       </div>
@@ -5672,19 +6114,26 @@ export default function InfoView({
                             details?.malid &&
                             Number(entry.malid) === Number(details.malid);
                           return (
-                            <div
+                            <ToastSurface
                               key={`wo-${entry.malid}-${idx}`}
+                              glass={{
+                                radius: 14,
+                                blur: 1,
+                                refraction: 70,
+                                bezel: 16,
+                              }}
                               onClick={() => {
                                 if (!isCurrent)
                                   handleOpenRelatedItem(entry, type);
                               }}
-                              className={`relation-card ${
+                              className={`relation-card-liqui ${
                                 isCurrent
                                   ? "is-current"
                                   : entry.watched
                                     ? "is-watched"
                                     : ""
                               }`}
+                              contentClassName="flex items-center gap-3 p-2.5"
                             >
                               <img
                                 src={entry.image || "/images/image-404.png"}
@@ -5702,7 +6151,7 @@ export default function InfoView({
                                   {renderProgressLabel(entry, type)}
                                 </div>
                               </div>
-                            </div>
+                            </ToastSurface>
                           );
                         })}
                       </div>
@@ -5710,7 +6159,7 @@ export default function InfoView({
                   )}
 
                   {showSameRelated && (
-                    <div>
+                    <div className="relations-group-panel glass-panel">
                       <div className="relations-group-title">
                         Related {type}
                       </div>
@@ -5721,7 +6170,7 @@ export default function InfoView({
                   )}
 
                   {showOppositeRelated && (
-                    <div>
+                    <div className="relations-group-panel glass-panel">
                       <div className="relations-group-title">
                         Related {oppositeType}
                       </div>
@@ -5738,7 +6187,6 @@ export default function InfoView({
 
       {/* Episodes / Chapters List (hidden for single standalone movies) */}
       {!isSingleMovie && (
-        <div className="items-section">
           <div className="section-header">
             <h2>
               {type === "Manga"
@@ -5797,919 +6245,964 @@ export default function InfoView({
                       if (isAnimePahe) {
                         fetchItems(newOrder === "asc" ? totalPages : 1);
                       }
+                      details?.provider?.toLowerCase() === "animepahe" ||
+                      details?.provider?.toLowerCase() === "pahe";
+                    if (isAnimePahe) {
+                      fetchItems(newOrder === "asc" ? totalPages : 1);
                     }
+                  }
+                }}
+                options={[
+                  { value: "asc", label: "ASC" },
+                  { value: "desc", label: "DESC" },
+                  ...(showWatchedSort
+                    ? [
+                        {
+                          value: "watched",
+                          label: type === "Manga" ? "READ" : "WATCHED",
+                        },
+                        {
+                          value: "unwatched",
+                          label: type === "Manga" ? "UNREAD" : "UNWATCHED",
+                        },
+                      ]
+                    : []),
+                  ...(hasDownloads
+                    ? [{ value: "downloaded", label: "DOWNLOADED" }]
+                    : []),
+                ]}
+                className="u-style-43"
+                triggerClassName="u-style-44"
+                menuClassName="u-style-45"
+              />
+
+              {/* Season filter — only shown for Movies/Series or Anime with multiple seasons */}
+              {availableSeasons.length > 0 && (
+                <Dropdown
+                  label="Season:"
+                  value={selectedSeason}
+                  onChange={(v) => {
+                    userSelectedSeasonRef.current = true;
+                    setSelectedItems(new Set());
+                    setSelectedSeason(v);
                   }}
                   options={[
-                    { value: "asc", label: "ASC" },
-                    { value: "desc", label: "DESC" },
-                    ...(showWatchedSort
-                      ? [
-                          {
-                            value: "watched",
-                            label: type === "Manga" ? "READ" : "WATCHED",
-                          },
-                          {
-                            value: "unwatched",
-                            label: type === "Manga" ? "UNREAD" : "UNWATCHED",
-                          },
-                        ]
-                      : []),
-                    ...(hasDownloads
-                      ? [{ value: "downloaded", label: "DOWNLOADED" }]
-                      : []),
+                    ...availableSeasons.map((s) => ({
+                      value: String(s),
+                      label: `Season ${s}`,
+                    })),
+                    { value: "all", label: "All Seasons" },
                   ]}
                   className="u-style-43"
                   triggerClassName="u-style-44"
                   menuClassName="u-style-45"
                 />
+              )}
 
-                {/* Season filter — only shown for Movies/Series or Anime with multiple seasons */}
-                {availableSeasons.length > 0 && (
+              {details?.provider &&
+                details?.provider !== "local source" &&
+                type === "Anime" && (
                   <Dropdown
-                    label="Season:"
-                    value={selectedSeason}
-                    onChange={(v) => {
-                      userSelectedSeasonRef.current = true;
-                      setSelectedItems(new Set());
-                      setSelectedSeason(v);
-                    }}
-                    options={[
-                      ...availableSeasons.map((s) => ({
-                        value: String(s),
-                        label: `Season ${s}`,
-                      })),
-                      { value: "all", label: "All Seasons" },
-                    ]}
-                    className="u-style-43"
+                    value={dubSelect}
+                    onChange={setDubSelect}
+                    options={(() => {
+                      const opts = [
+                        { value: "sub", label: "SUB" },
+                        { value: "dub", label: "DUB" },
+                      ];
+                      if (
+                        episodesOrChapters.some(
+                          (ep) =>
+                            (ep.langs && ep.langs.includes("hsub")) ||
+                            ep.hasHsub,
+                        )
+                      ) {
+                        opts.push({ value: "hsub", label: "HSUB" });
+                      }
+                      return opts;
+                    })()}
+                    className="u-style-46"
                     triggerClassName="u-style-44"
                     menuClassName="u-style-45"
                   />
                 )}
+            </div>
 
-                {details?.provider &&
-                  details?.provider !== "local source" &&
-                  type === "Anime" && (
-                    <Dropdown
-                      value={dubSelect}
-                      onChange={setDubSelect}
-                      options={(() => {
-                        const opts = [
-                          { value: "sub", label: "SUB" },
-                          { value: "dub", label: "DUB" },
-                        ];
-                        if (
-                          episodesOrChapters.some(
-                            (ep) =>
-                              (ep.langs && ep.langs.includes("hsub")) ||
-                              ep.hasHsub,
-                          )
-                        ) {
-                          opts.push({ value: "hsub", label: "HSUB" });
-                        }
-                        return opts;
-                      })()}
-                      className="u-style-46"
-                      triggerClassName="u-style-44"
-                      menuClassName="u-style-45"
-                    />
-                  )}
-              </div>
-
-              {/* Action buttons if online provider is available */}
-              {details?.provider && details?.provider !== "local source" && (
-                <>
+            {/* Action buttons if online provider is available */}
+            {details?.provider && details?.provider !== "local source" && (
+              <>
+                <button
+                  onClick={handleSelectAll}
+                  style={{
+                    opacity: selectableItems.length === 0 ? 0.5 : 1,
+                    cursor:
+                      selectableItems.length === 0 ? "not-allowed" : "pointer",
+                  }}
+                  className="btn-bulk"
+                  disabled={selectableItems.length === 0}
+                >
+                  {allSelectableSelected ? "Deselect All" : "Select All"}
+                </button>
+                {selectedItems.size > 0 && (
                   <button
-                    onClick={handleSelectAll}
-                    style={{
-                      opacity: selectableItems.length === 0 ? 0.5 : 1,
-                      cursor:
-                        selectableItems.length === 0
-                          ? "not-allowed"
-                          : "pointer",
-                    }}
-                    className="btn-bulk"
-                    disabled={selectableItems.length === 0}
+                    onClick={() => setSelectedItems(new Set())}
+                    className="btn-bulk u-style-47"
                   >
-                    {allSelectableSelected ? "Deselect All" : "Select All"}
+                    Clear Selected
                   </button>
-                  {selectedItems.size > 0 && (
-                    <button
-                      onClick={() => setSelectedItems(new Set())}
-                      className="btn-bulk u-style-47"
-                    >
-                      Clear Selected
-                    </button>
-                  )}
+                )}
 
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "6px",
-                      background: "var(--bg-tertiary)",
-                      padding: "0 8px 0 12px",
-                      borderRadius: "6px",
-                      height: "38px",
-                      boxSizing: "border-box",
-                      border: isRangeInputInvalid
-                        ? "1.5px solid var(--danger)"
-                        : "1px solid var(--border)",
-                      boxShadow: isRangeInputInvalid
-                        ? "0 0 4px rgba(239, 68, 68, 0.25)"
-                        : "none",
-                      transition:
-                        "border-color 0.2s ease, box-shadow 0.2s ease",
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    background: "var(--bg-tertiary)",
+                    padding: "0 8px 0 12px",
+                    borderRadius: "6px",
+                    height: "38px",
+                    boxSizing: "border-box",
+                    border: isRangeInputInvalid
+                      ? "1.5px solid var(--danger)"
+                      : "1px solid var(--border)",
+                    boxShadow: isRangeInputInvalid
+                      ? "0 0 4px rgba(239, 68, 68, 0.25)"
+                      : "none",
+                    transition: "border-color 0.2s ease, box-shadow 0.2s ease",
+                  }}
+                >
+                  <input
+                    type="text"
+                    placeholder="Range 1-10 / 5"
+                    value={rangeInput}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setRangeInput(val);
+                      setIsRangeInputInvalid(!validateRangeInput(val));
                     }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleSelectRange(rangeInput, true);
+                      }
+                    }}
+                    className="input-val u-style-48"
+                  />
+                  <button
+                    onClick={() => handleSelectRange(rangeInput, true)}
+                    className="btn-bulk u-style-49"
+                    title="Select range of episodes"
                   >
-                    <input
-                      type="text"
-                      placeholder="Range 1-10 / 5"
-                      value={rangeInput}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setRangeInput(val);
-                        setIsRangeInputInvalid(!validateRangeInput(val));
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          handleSelectRange(rangeInput, true);
-                        }
-                      }}
-                      className="input-val u-style-48"
-                    />
+                    Select
+                  </button>
+                </div>
+                {selectedItems.size > 0 && (
+                  <>
                     <button
-                      onClick={() => handleSelectRange(rangeInput, true)}
-                      className="btn-bulk u-style-49"
-                      title="Select range of episodes"
+                      type="button"
+                      onClick={() => handleMarkRead(true)}
+                      className="btn-bulk btn-mark-read-all"
+                      title={`Mark ${selectedItems.size} selected as ${type === "Manga" ? "read" : "watched"}`}
                     >
-                      Select
-                    </button>
-                  </div>
-                  {selectedItems.size > 0 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => handleMarkRead(true)}
-                        className="btn-bulk btn-mark-read-all"
-                        title={`Mark ${selectedItems.size} selected as ${type === "Manga" ? "read" : "watched"}`}
-                      >
-                        <CheckCircle2 size={15} />
-                        <span>
-                          Mark {type === "Manga" ? "Read" : "Watched"} (
-                          {selectedItems.size})
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleMarkRead(false)}
-                        className="btn-bulk btn-mark-unread-all"
-                        title={`Mark ${selectedItems.size} selected as un${type === "Manga" ? "read" : "watched"}`}
-                      >
-                        <RotateCcw size={15} />
-                        <span>
-                          Mark Un{type === "Manga" ? "read" : "watched"} (
-                          {selectedItems.size})
-                        </span>
-                      </button>
-                    </>
-                  )}
-                  {numToDownload > 0 && (
-                    <button
-                      onClick={() => handleDownload()}
-                      className="btn-download-all"
-                      disabled={probingDownloadId !== null}
-                    >
-                      <Download size={16} />
+                      <CheckCircle2 size={15} />
                       <span>
-                        {probingDownloadId === "bulk"
-                          ? "Checking sources..."
-                          : `Download Checked (${numToDownload})`}
+                        Mark {type === "Manga" ? "Read" : "Watched"} (
+                        {selectedItems.size})
                       </span>
                     </button>
-                  )}
-                  {numToDelete > 0 && (
+
                     <button
-                      onClick={handleBulkDelete}
-                      className="btn-delete-show"
+                      type="button"
+                      onClick={() => handleMarkRead(false)}
+                      className="btn-bulk btn-mark-unread-all"
+                      title={`Mark ${selectedItems.size} selected as un${type === "Manga" ? "read" : "watched"}`}
                     >
-                      <Trash2 size={16} />
-                      <span>Delete Checked ({numToDelete})</span>
+                      <RotateCcw size={15} />
+                      <span>
+                        Mark Un{type === "Manga" ? "read" : "watched"} (
+                        {selectedItems.size})
+                      </span>
                     </button>
-                  )}
-                </>
-              )}
+                  </>
+                )}
+                {numToDownload > 0 && (
+                  <Button
+                    variant="accent"
+                    size="sm"
+                    onClick={() => handleDownload()}
+                    disabled={probingDownloadId !== null}
+                  >
+                    <Download size={16} />
+                    <span>
+                      {probingDownloadId === "bulk"
+                        ? "Checking sources..."
+                        : `Download Checked (${numToDownload})`}
+                    </span>
+                  </Button>
+                )}
+                {numToDelete > 0 && (
+                  <button
+                    onClick={handleBulkDelete}
+                    className="btn-delete-show"
+                  >
+                    <Trash2 size={16} />
+                    <span>Delete Checked ({numToDelete})</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        <div className="items-list" key={`season-${selectedSeason}`}>
+          {filteredItems.length === 0 && !itemsLoading && (
+            <div
+              className="empty-items-state"
+              style={{
+                padding: "40px 20px",
+                textAlign: "center",
+                color: "var(--text-secondary, #888)",
+                width: "100%",
+              }}
+            >
+              <p style={{ fontSize: "1.05em", marginBottom: "8px" }}>
+                No {type === "Manga" ? "chapters" : "episodes"} available from{" "}
+                {details?.provider || "this provider"}.
+              </p>
+              {details?.linkedProviders &&
+                details.linkedProviders.length > 1 && (
+                  <p
+                    style={{
+                      fontSize: "0.9em",
+                      color: "var(--text-muted, #666)",
+                    }}
+                  >
+                    Try switching to another source provider from the dropdown
+                    above.
+                  </p>
+                )}
             </div>
           )}
+          {filteredItems.map((item) => {
+            const hasSub = isDownloaded(item.number, "sub", item.season);
+            const isLocal = localMalProvider === "local";
 
-          <div className="items-list" key={`season-${selectedSeason}`}>
-            {filteredItems.length === 0 && !itemsLoading && (
+            const itemSeason = item.season ? Number(item.season) : null;
+            const epStatus =
+              type === "Anime" || type === "Movies"
+                ? (historyProgress?.episodesStatus || []).find(
+                    (h) =>
+                      Number(h.number) === Number(item.number) &&
+                      (itemSeason === null ||
+                        (h.season
+                          ? Number(h.season) === itemSeason
+                          : itemSeason <= 1)),
+                  )
+                : (historyProgress?.chaptersStatus || []).find(
+                    (h) => Number(h.number) === Number(item.number),
+                  );
+
+            const isMalCompleted =
+              type === "Anime" &&
+              malWatched &&
+              Number(item.number) <= Number(malWatched);
+            const isCompleted =
+              (epStatus && epStatus.isCompleted) || isMalCompleted;
+            const isStarted = epStatus && !epStatus.isCompleted;
+
+            let customBorderClass = "";
+            if (isCompleted) {
+              customBorderClass = "completed";
+            } else if (isStarted) {
+              customBorderClass = "started";
+            }
+            const itemLangs = getItemLangs(item, details, dubSelect);
+            const showOnlineActions =
+              details?.provider && details?.provider !== "local source";
+
+            const isSelected = selectedItems.has(Number(item.number));
+            return (
               <div
-                className="empty-items-state"
-                style={{
-                  padding: "40px 20px",
-                  textAlign: "center",
-                  color: "var(--text-secondary, #888)",
-                  width: "100%",
-                }}
+                key={`${item.season ?? "all"}-${item.id ?? item.number}`}
+                className={`item-card glass-panel ${customBorderClass} ${isSelected ? "selected" : ""}`}
+                onClick={(e) => handleItemClick(e, item)}
               >
-                <p style={{ fontSize: "1.05em", marginBottom: "8px" }}>
-                  No {type === "Manga" ? "chapters" : "episodes"} available from{" "}
-                  {details?.provider || "this provider"}.
-                </p>
-                {details?.linkedProviders &&
-                  details.linkedProviders.length > 1 && (
-                    <p
-                      style={{
-                        fontSize: "0.9em",
-                        color: "var(--text-muted, #666)",
-                      }}
-                    >
-                      Try switching to another source provider from the dropdown
-                      above.
-                    </p>
-                  )}
-              </div>
-            )}
-            {filteredItems.map((item) => {
-              const hasSub = isDownloaded(item.number, "sub", item.season);
-              const isLocal = localMalProvider === "local";
-
-              const itemSeason = item.season ? Number(item.season) : null;
-              const epStatus =
-                type === "Anime" || type === "Movies"
-                  ? (historyProgress?.episodesStatus || []).find(
-                      (h) =>
-                        Number(h.number) === Number(item.number) &&
-                        (itemSeason === null ||
-                          (h.season
-                            ? Number(h.season) === itemSeason
-                            : itemSeason <= 1)),
-                    )
-                  : (historyProgress?.chaptersStatus || []).find(
-                      (h) => Number(h.number) === Number(item.number),
-                    );
-
-              const isMalCompleted =
-                type === "Anime" &&
-                malWatched &&
-                Number(item.number) <= Number(malWatched);
-              const isCompleted =
-                (epStatus && epStatus.isCompleted) || isMalCompleted;
-              const isStarted = epStatus && !epStatus.isCompleted;
-
-              let customBorderClass = "";
-              if (isCompleted) {
-                customBorderClass = "completed";
-              } else if (isStarted) {
-                customBorderClass = "started";
-              }
-              const itemLangs = getItemLangs(item, details, dubSelect);
-              const showOnlineActions =
-                details?.provider && details?.provider !== "local source";
-
-              const isSelected = selectedItems.has(Number(item.number));
-              return (
-                <div
-                  key={`${item.season ?? "all"}-${item.id ?? item.number}`}
-                  className={`item-card glass-panel ${customBorderClass} ${isSelected ? "selected" : ""}`}
-                  onClick={(e) => handleItemClick(e, item)}
-                >
-                  {/* LINE 1: Episode Number, Title (if exists), Progress Bar */}
-                  <div className="item-card-row-top">
-                    <div className="item-card-title-group">
-                      {showOnlineActions && (
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          disabled={isItemUnavailable(item)}
-                          readOnly
-                          style={{
-                            cursor: isItemUnavailable(item)
-                              ? "not-allowed"
-                              : "pointer",
-                            width: "18px",
-                            height: "18px",
-                            opacity: isItemUnavailable(item) ? 0.4 : 1,
-                            flexShrink: 0,
-                          }}
-                        />
-                      )}
-                      <span className="item-num">
-                        {type === "Manga"
-                          ? `Chapter ${item.number}`
-                          : `Episode ${item.number}`}
-                      </span>
-                      {type !== "Manga" &&
-                        item.title &&
-                        item.title !== `Episode ${item.number}` && (
-                          <span title={item.title} className="item-title-sub">
-                            {item.title}
-                          </span>
-                        )}
-                      {type === "Manga" &&
-                        item.title &&
-                        item.title !== `Chapter ${item.number}` && (
-                          <span title={item.title} className="item-title-sub">
-                            {item.title}
-                          </span>
-                        )}
-                    </div>
-
-                    <div className="item-card-top-actions">
-                      {(() => {
-                        if (!epStatus) return null;
-                        const curVal =
-                          type === "Manga"
-                            ? epStatus.currentPage
-                            : epStatus.currentTime;
-                        const totVal =
-                          type === "Manga"
-                            ? epStatus.totalPages
-                            : epStatus.duration;
-                        if (
-                          curVal === undefined ||
-                          curVal === null ||
-                          totVal === undefined ||
-                          totVal === null
-                        )
-                          return null;
-
-                        return (
-                          <div className="item-progress-bar-wrap">
-                            <div className="item-progress-bar-bg">
-                              <div
-                                style={{
-                                  width: `${Math.min(100, Math.max(0, (curVal / (totVal || 1)) * 100))}%`,
-                                  height: "100%",
-                                  backgroundColor: epStatus.isCompleted
-                                    ? "#34d399"
-                                    : "var(--accent)",
-                                  borderRadius: "2px",
-                                }}
-                              />
-                            </div>
-                            <span className="item-progress-text">
-                              {type === "Manga"
-                                ? `Page ${curVal}/${totVal}`
-                                : `${formatTime(curVal)} / ${formatTime(totVal)}`}
-                            </span>
-                          </div>
-                        );
-                      })()}
-
-                      <button
-                        type="button"
-                        className={`btn-item-history-mark ${isCompleted ? "completed" : ""}`}
-                        title={
-                          isCompleted
-                            ? `Mark as un${type === "Manga" ? "read" : "watched"}`
-                            : `Mark as ${type === "Manga" ? "read" : "watched"}`
-                        }
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleMarkRead(
-                            !isCompleted,
-                            [Number(item.number)],
-                            [
-                              {
-                                number: Number(item.number),
-                                season: item.season || 1,
-                              },
-                            ],
-                          );
+                {/* LINE 1: Episode Number, Title (if exists), Progress Bar */}
+                <div className="item-card-row-top">
+                  <div className="item-card-title-group">
+                    {showOnlineActions && (
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        disabled={isItemUnavailable(item)}
+                        readOnly
+                        style={{
+                          cursor: isItemUnavailable(item)
+                            ? "not-allowed"
+                            : "pointer",
+                          width: "18px",
+                          height: "18px",
+                          opacity: isItemUnavailable(item) ? 0.4 : 1,
+                          flexShrink: 0,
                         }}
-                      >
-                        <CheckCircle2 size={14} />
-                      </button>
-                    </div>
+                      />
+                    )}
+                    <span className="item-num">
+                      {type === "Manga"
+                        ? `Chapter ${item.number}`
+                        : `Episode ${item.number}`}
+                    </span>
+                    {type !== "Manga" &&
+                      item.title &&
+                      item.title !== `Episode ${item.number}` && (
+                        <span title={item.title} className="item-title-sub">
+                          {item.title}
+                        </span>
+                      )}
+                    {type === "Manga" &&
+                      item.title &&
+                      item.title !== `Chapter ${item.number}` && (
+                        <span title={item.title} className="item-title-sub">
+                          {item.title}
+                        </span>
+                      )}
                   </div>
 
-                  {/* LINE 2: All sub, dub, hsub, download button */}
-                  <div className="item-card-row-bottom">
-                    {type === "Anime" || type === "Movies" ? (
-                      <>
-                        {isDownloaded(item.number, null, item.season) ? (
-                          <div className="badge-and-action">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                const downloadedLang =
-                                  itemLangs.find((langKey) =>
-                                    isDownloaded(
-                                      item.number,
-                                      langKey,
-                                      item.season,
-                                    ),
-                                  ) ||
-                                  dubSelect ||
-                                  "sub";
-                                onWatch(
-                                  details?.id || id,
-                                  item.id || item.number,
-                                  true,
-                                  downloadedLang,
-                                  episodesOrChapters,
-                                  details?.DownloadedEpisodes,
-                                  details?.title,
-                                  details?.provider,
-                                  details?.image,
-                                  undefined,
-                                  item.season || 1,
-                                );
+                  <div className="item-card-top-actions">
+                    {(() => {
+                      if (!epStatus) return null;
+                      const curVal =
+                        type === "Manga"
+                          ? epStatus.currentPage
+                          : epStatus.currentTime;
+                      const totVal =
+                        type === "Manga"
+                          ? epStatus.totalPages
+                          : epStatus.duration;
+                      if (
+                        curVal === undefined ||
+                        curVal === null ||
+                        totVal === undefined ||
+                        totVal === null
+                      )
+                        return null;
+
+                      return (
+                        <div className="item-progress-bar-wrap">
+                          <div className="item-progress-bar-bg">
+                            <div
+                              style={{
+                                width: `${Math.min(100, Math.max(0, (curVal / (totVal || 1)) * 100))}%`,
+                                height: "100%",
+                                backgroundColor: epStatus.isCompleted
+                                  ? "#34d399"
+                                  : "var(--accent)",
+                                borderRadius: "2px",
                               }}
-                              className="badge-subdub sub"
-                              title="Play Downloaded Episode"
-                            >
-                              <Play size={11} fill="currentColor" />
-                              <span>PLAY</span>
-                            </button>
-                            {enableCast && (
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleOpenCastModal(item);
-                                }}
-                                className="badge-cast-btn"
-                                title={`Cast Episode ${item.number} to Smart TV`}
-                              >
-                                <Cast size={11} />
-                                <span>CAST</span>
-                              </button>
-                            )}
+                            />
+                          </div>
+                          <span className="item-progress-text">
+                            {type === "Manga"
+                              ? `Page ${curVal}/${totVal}`
+                              : `${formatTime(curVal)} / ${formatTime(totVal)}`}
+                          </span>
+                        </div>
+                      );
+                    })()}
+
+                    <button
+                      type="button"
+                      className={`btn-item-history-mark ${isCompleted ? "completed" : ""}`}
+                      title={
+                        isCompleted
+                          ? `Mark as un${type === "Manga" ? "read" : "watched"}`
+                          : `Mark as ${type === "Manga" ? "read" : "watched"}`
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleMarkRead(
+                          !isCompleted,
+                          [Number(item.number)],
+                          [
+                            {
+                              number: Number(item.number),
+                              season: item.season || 1,
+                            },
+                          ],
+                        );
+                      }}
+                    >
+                      <CheckCircle2 size={14} />
+                    </button>
+                  </div>
+                </div>
+
+                {/* LINE 2: All sub, dub, hsub, download button */}
+                <div className="item-card-row-bottom">
+                  {type === "Anime" || type === "Movies" ? (
+                    <>
+                      {isDownloaded(item.number, null, item.season) ? (
+                        <div className="badge-and-action">
+                          <Button
+                            variant="accent"
+                            size="sm"
+                            glass={{
+                              radius: 10,
+                              blur: 1,
+                              refraction: 45,
+                              bezel: 10,
+                              contentClassName:
+                                "!px-2.5 !py-1.5 !text-[11px] !font-bold",
+                            }}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const downloadedLang =
+                                itemLangs.find((langKey) =>
+                                  isDownloaded(
+                                    item.number,
+                                    langKey,
+                                    item.season,
+                                  ),
+                                ) ||
+                                dubSelect ||
+                                "sub";
+                              onWatch(
+                                details?.id || id,
+                                item.id || item.number,
+                                true,
+                                downloadedLang,
+                                episodesOrChapters,
+                                details?.DownloadedEpisodes,
+                                details?.title,
+                                details?.provider,
+                                details?.image,
+                                undefined,
+                                item.season || 1,
+                              );
+                            }}
+                            title="Play Downloaded Episode"
+                          >
+                            <Play size={11} fill="currentColor" />
+                            <span>PLAY</span>
+                          </Button>
+                          {enableCast && (
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
-                                const downloadedLang =
-                                  itemLangs.find((langKey) =>
-                                    isDownloaded(
-                                      item.number,
-                                      langKey,
-                                      item.season,
-                                    ),
-                                  ) ||
-                                  dubSelect ||
-                                  "sub";
-                                handleOpenFile(
+                                handleOpenCastModal(item);
+                              }}
+                              className="badge-cast-btn"
+                              title={`Cast Episode ${item.number} to Smart TV`}
+                            >
+                              <Cast size={11} />
+                              <span>CAST</span>
+                            </button>
+                          )}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const downloadedLang =
+                                itemLangs.find((langKey) =>
+                                  isDownloaded(
+                                    item.number,
+                                    langKey,
+                                    item.season,
+                                  ),
+                                ) ||
+                                dubSelect ||
+                                "sub";
+                              handleOpenFile(
+                                item.number,
+                                downloadedLang,
+                                "open_folder",
+                                item.season,
+                              );
+                            }}
+                            className="btn-action-open"
+                            title="Open in File Manager"
+                          >
+                            <FolderOpen size={16} />
+                          </button>
+                          {isLocal && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteEpisode(
                                   item.number,
-                                  downloadedLang,
-                                  "open_folder",
+                                  null,
                                   item.season,
                                 );
                               }}
-                              className="btn-action-open"
-                              title="Open in File Manager"
+                              className="btn-action-trash"
+                              title="Delete Download"
                             >
-                              <FolderOpen size={16} />
+                              <Trash2 size={16} />
                             </button>
-                            {isLocal && (
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDeleteEpisode(
-                                    item.number,
-                                    null,
-                                    item.season,
-                                  );
-                                }}
-                                className="btn-action-trash"
-                                title="Delete Download"
+                          )}
+                        </div>
+                      ) : (
+                        (() => {
+                          const qStatus = getItemQueueStatus(
+                            item.number,
+                            item.season,
+                            item.id,
+                          );
+                          if (qStatus.inProgress) {
+                            return (
+                              <div
+                                className="badge-and-action"
+                                style={{ width: "100%", padding: "4px 0" }}
                               >
-                                <Trash2 size={16} />
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          (() => {
-                            const qStatus = getItemQueueStatus(
-                              item.number,
-                              item.season,
-                              item.id,
-                            );
-                            if (qStatus.inProgress) {
-                              return (
                                 <div
-                                  className="badge-and-action"
-                                  style={{ width: "100%", padding: "4px 0" }}
+                                  style={{
+                                    flex: 1,
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "8px",
+                                  }}
                                 >
                                   <div
                                     style={{
                                       flex: 1,
-                                      display: "flex",
-                                      alignItems: "center",
-                                      gap: "8px",
+                                      height: "6px",
+                                      background: "rgba(255,255,255,0.1)",
+                                      borderRadius: "3px",
+                                      overflow: "hidden",
                                     }}
                                   >
                                     <div
                                       style={{
-                                        flex: 1,
-                                        height: "6px",
-                                        background: "rgba(255,255,255,0.1)",
-                                        borderRadius: "3px",
-                                        overflow: "hidden",
+                                        height: "100%",
+                                        width: `${qStatus.pct}%`,
+                                        background:
+                                          "var(--accent-color, #3b82f6)",
+                                        transition: "width 0.3s ease",
                                       }}
-                                    >
-                                      <div
-                                        style={{
-                                          height: "100%",
-                                          width: `${qStatus.pct}%`,
-                                          background:
-                                            "var(--accent-color, #3b82f6)",
-                                          transition: "width 0.3s ease",
-                                        }}
-                                      />
-                                    </div>
-                                    <span
-                                      style={{
-                                        fontSize: "11px",
-                                        fontWeight: "600",
-                                        color: "var(--accent-color, #3b82f6)",
-                                        minWidth: "32px",
-                                      }}
-                                    >
-                                      {qStatus.pct}%
-                                    </span>
+                                    />
                                   </div>
-                                </div>
-                              );
-                            }
-                            return (
-                              showOnlineActions && (
-                                <div className="badge-and-action">
-                                  {type === "Movies" ? (
-                                    <button
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        onWatch(
-                                          details?.id || id,
-                                          item.id,
-                                          false,
-                                          "sub",
-                                          episodesOrChapters,
-                                          details?.DownloadedEpisodes,
-                                          details?.title,
-                                          details?.provider,
-                                          details?.image,
-                                          undefined,
-                                          item.season || 1,
-                                        );
-                                      }}
-                                      className="badge-subdub sub"
-                                      title="Play Episode"
-                                    >
-                                      <Play size={11} fill="currentColor" />
-                                      <span>PLAY</span>
-                                    </button>
-                                  ) : (
-                                    itemLangs.map((langKey) => {
-                                      let label = langKey.toUpperCase();
-                                      if (
-                                        langKey === "softsub" ||
-                                        langKey === "soft_sub"
-                                      )
-                                        label = "SOFT SUB";
-                                      else if (
-                                        langKey === "softdub" ||
-                                        langKey === "soft_dub"
-                                      )
-                                        label = "SOFT DUB";
-                                      else if (langKey === "hsub")
-                                        label = "HSUB";
-                                      else if (langKey === "sub") label = "SUB";
-                                      else if (langKey === "dub") label = "DUB";
-
-                                      return (
-                                        <button
-                                          key={langKey}
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            onWatch(
-                                              details?.id || id,
-                                              item.id,
-                                              false,
-                                              langKey,
-                                              episodesOrChapters,
-                                              details?.DownloadedEpisodes,
-                                              details?.title,
-                                              details?.provider,
-                                              details?.image,
-                                              undefined,
-                                              item.season || 1,
-                                            );
-                                          }}
-                                          className={`badge-subdub ${langKey}`}
-                                          title={`Play ${label}`}
-                                        >
-                                          <Play size={11} fill="currentColor" />
-                                          <span>{label}</span>
-                                        </button>
-                                      );
-                                    })
-                                  )}
-                                  <button
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleDownload(item);
-                                    }}
-                                    className="badge-subdub download-btn"
-                                    title="Download Episode"
-                                    disabled={probingDownloadId !== null}
-                                  >
-                                    <Download size={11} />
-                                    <span>
-                                      {probingDownloadId ===
-                                      (item.id || item.number)
-                                        ? "CHECKING..."
-                                        : "DOWNLOAD"}
-                                    </span>
-                                  </button>
-                                  {enableCast && (
-                                    <button
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleOpenCastModal(item);
-                                      }}
-                                      className="badge-cast-btn"
-                                      title={`Cast Episode ${item.number} to Smart TV`}
-                                    >
-                                      <Cast size={11} />
-                                      <span>CAST</span>
-                                    </button>
-                                  )}
-                                </div>
-                              )
-                            );
-                          })()
-                        )}
-                      </>
-                    ) : (
-                      /* Manga reader buttons */
-                      <>
-                        {hasSub ? (
-                          <div className="badge-and-action">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onRead(
-                                  id,
-                                  item.number,
-                                  true,
-                                  sortedItems,
-                                  details?.DownloadedChapters,
-                                  details?.title,
-                                  details?.provider,
-                                  details?.image,
-                                );
-                              }}
-                              className="btn-read"
-                              title="Read Downloaded Chapter"
-                            >
-                              <BookOpen size={11} />
-                              <span>READ</span>
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleOpenFile(
-                                  item.number,
-                                  null,
-                                  "open_folder",
-                                );
-                              }}
-                              className="btn-action-open"
-                              title="Open in File Manager"
-                            >
-                              <FolderOpen size={16} />
-                            </button>
-                            {isLocal && (
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDeleteChapter(item.number);
-                                }}
-                                className="btn-action-trash"
-                                title="Delete Download"
-                              >
-                                <Trash2 size={16} />
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          (() => {
-                            const qStatus = getItemQueueStatus(
-                              item.number,
-                              null,
-                              item.id,
-                            );
-                            if (qStatus.inProgress) {
-                              return (
-                                <div
-                                  className="badge-and-action"
-                                  style={{ width: "100%", padding: "4px 0" }}
-                                >
-                                  <div
+                                  <span
                                     style={{
-                                      flex: 1,
-                                      display: "flex",
-                                      alignItems: "center",
-                                      gap: "8px",
+                                      fontSize: "11px",
+                                      fontWeight: "600",
+                                      color: "var(--accent-color, #3b82f6)",
+                                      minWidth: "32px",
                                     }}
                                   >
-                                    <div
-                                      style={{
-                                        flex: 1,
-                                        height: "6px",
-                                        background: "rgba(255,255,255,0.1)",
-                                        borderRadius: "3px",
-                                        overflow: "hidden",
-                                      }}
-                                    >
-                                      <div
-                                        style={{
-                                          height: "100%",
-                                          width: `${qStatus.pct}%`,
-                                          background:
-                                            "var(--accent-color, #3b82f6)",
-                                          transition: "width 0.3s ease",
-                                        }}
-                                      />
-                                    </div>
-                                    <span
-                                      style={{
-                                        fontSize: "11px",
-                                        fontWeight: "600",
-                                        color: "var(--accent-color, #3b82f6)",
-                                        minWidth: "32px",
-                                      }}
-                                    >
-                                      {qStatus.pct}%
-                                    </span>
-                                  </div>
+                                    {qStatus.pct}%
+                                  </span>
                                 </div>
-                              );
-                            }
-                            return (
-                              showOnlineActions && (
-                                <div className="badge-and-action">
-                                  <button
+                              </div>
+                            );
+                          }
+                          return (
+                            showOnlineActions && (
+                              <div className="badge-and-action">
+                                {type === "Movies" ? (
+                                  <Button
+                                    variant="accent"
+                                    size="sm"
+                                    glass={{
+                                      radius: 10,
+                                      blur: 1,
+                                      refraction: 45,
+                                      bezel: 10,
+                                      contentClassName:
+                                        "!px-2.5 !py-1.5 !text-[11px] !font-bold",
+                                    }}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      onRead(
-                                        id,
+                                      onWatch(
+                                        details?.id || id,
                                         item.id,
                                         false,
-                                        sortedItems,
-                                        details?.DownloadedChapters,
+                                        "sub",
+                                        episodesOrChapters,
+                                        details?.DownloadedEpisodes,
                                         details?.title,
                                         details?.provider,
                                         details?.image,
+                                        undefined,
+                                        item.season || 1,
                                       );
                                     }}
-                                    className="btn-read"
-                                    title="Read Online"
+                                    title="Play Episode"
                                   >
-                                    <BookOpen size={11} />
-                                    <span>READ</span>
-                                  </button>
+                                    <Play size={11} fill="currentColor" />
+                                    <span>PLAY</span>
+                                  </Button>
+                                ) : (
+                                  itemLangs.map((langKey) => {
+                                    let label = langKey.toUpperCase();
+                                    if (
+                                      langKey === "softsub" ||
+                                      langKey === "soft_sub"
+                                    )
+                                      label = "SOFT SUB";
+                                    else if (
+                                      langKey === "softdub" ||
+                                      langKey === "soft_dub"
+                                    )
+                                      label = "SOFT DUB";
+                                    else if (langKey === "hsub") label = "HSUB";
+                                    else if (langKey === "sub") label = "SUB";
+                                    else if (langKey === "dub") label = "DUB";
+                                    else if (langKey === "play") label = "PLAY";
+
+                                    return (
+                                      <Button
+                                        key={langKey}
+                                        variant={
+                                          langKey === "dub" ||
+                                          langKey === "softdub" ||
+                                          langKey === "soft_dub"
+                                            ? "glass"
+                                            : "accent"
+                                        }
+                                        size="sm"
+                                        glass={{
+                                          radius: 10,
+                                          blur: 1,
+                                          refraction: 45,
+                                          bezel: 10,
+                                          contentClassName:
+                                            "!px-2.5 !py-1.5 !text-[11px] !font-bold",
+                                        }}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onWatch(
+                                            details?.id || id,
+                                            item.id,
+                                            false,
+                                            langKey,
+                                            episodesOrChapters,
+                                            details?.DownloadedEpisodes,
+                                            details?.title,
+                                            details?.provider,
+                                            details?.image,
+                                            undefined,
+                                            item.season || 1,
+                                          );
+                                        }}
+                                        title={`Play ${label}`}
+                                      >
+                                        <Play size={11} fill="currentColor" />
+                                        <span>{label}</span>
+                                      </Button>
+                                    );
+                                  })
+                                )}
+                                <Button
+                                  variant="glass"
+                                  size="sm"
+                                  glass={{
+                                    radius: 10,
+                                    blur: 1,
+                                    refraction: 45,
+                                    bezel: 10,
+                                    contentClassName:
+                                      "!px-2.5 !py-1.5 !text-[11px] !font-bold",
+                                  }}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDownload(item);
+                                  }}
+                                  title="Download Episode"
+                                  disabled={probingDownloadId !== null}
+                                >
+                                  <Download size={11} />
+                                  <span>
+                                    {probingDownloadId ===
+                                    (item.id || item.number)
+                                      ? "CHECKING..."
+                                      : "DOWNLOAD"}
+                                  </span>
+                                </Button>
+                                {enableCast && (
                                   <button
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      handleDownload(item);
+                                      handleOpenCastModal(item);
                                     }}
-                                    className="badge-subdub download-btn"
-                                    title="Download Chapter"
+                                    className="badge-cast-btn"
+                                    title={`Cast Episode ${item.number} to Smart TV`}
                                   >
-                                    <Download size={11} />
-                                    <span>DOWNLOAD</span>
+                                    <Cast size={11} />
+                                    <span>CAST</span>
                                   </button>
-                                </div>
-                              )
-                            );
-                          })()
-                        )}
-                      </>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {(() => {
-            if (
-              sortOrder === "downloaded" ||
-              sortOrder === "watched" ||
-              sortOrder === "unwatched"
-            )
-              return null;
-            const isAnimePahe =
-              details?.provider?.toLowerCase() === "animepahe" ||
-              details?.provider?.toLowerCase() === "pahe";
-            const disableFirstPrev =
-              isAnimePahe && sortOrder === "asc"
-                ? itemsPage === totalPages
-                : itemsPage === 1;
-            const disableNextLast =
-              isAnimePahe && sortOrder === "asc"
-                ? itemsPage === 1
-                : itemsPage === totalPages;
-            const firstPageTarget =
-              isAnimePahe && sortOrder === "asc" ? totalPages : 1;
-            const lastPageTarget =
-              isAnimePahe && sortOrder === "asc" ? 1 : totalPages;
-            const prevPageTarget =
-              isAnimePahe && sortOrder === "asc"
-                ? itemsPage + 1
-                : itemsPage - 1;
-            const nextPageTarget =
-              isAnimePahe && sortOrder === "asc"
-                ? itemsPage - 1
-                : itemsPage + 1;
-
-            const logicalPage =
-              isAnimePahe && sortOrder === "asc"
-                ? totalPages - itemsPage + 1
-                : itemsPage;
-
-            return totalPages > 1 ? (
-              <div className="pagination-controls">
-                <button
-                  onClick={() => fetchItems(firstPageTarget)}
-                  disabled={itemsLoading || disableFirstPrev}
-                  className="btn-pagination"
-                >
-                  First
-                </button>
-                <button
-                  onClick={() => fetchItems(prevPageTarget)}
-                  disabled={itemsLoading || disableFirstPrev}
-                  className="btn-pagination"
-                >
-                  Prev
-                </button>
-
-                <span className="pagination-label">
-                  Page {logicalPage} of {totalPages}
-                </span>
-
-                <select
-                  value={logicalPage}
-                  onChange={(e) => {
-                    const targetLogical = Number(e.target.value);
-                    const targetBackend =
-                      isAnimePahe && sortOrder === "asc"
-                        ? totalPages - targetLogical + 1
-                        : targetLogical;
-                    fetchItems(targetBackend);
-                  }}
-                  disabled={itemsLoading}
-                  className="pagination-select"
-                >
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map(
-                    (p) => (
-                      <option key={p} value={p}>
-                        Page {p}
-                      </option>
-                    ),
-                  )}
-                </select>
-
-                <button
-                  onClick={() => fetchItems(nextPageTarget)}
-                  disabled={itemsLoading || disableNextLast}
-                  className="btn-pagination"
-                >
-                  Next
-                </button>
-                <button
-                  onClick={() => fetchItems(lastPageTarget)}
-                  disabled={itemsLoading || disableNextLast}
-                  className="btn-pagination"
-                >
-                  Last
-                </button>
-              </div>
-            ) : (
-              itemsHasNext && (
-                <button
-                  onClick={() =>
-                    fetchItems(itemsPage + 1, details?.provider, details, true)
-                  }
-                  disabled={itemsLoading}
-                  className="btn-load-more"
-                >
-                  {itemsLoading ? (
-                    <Loader2 size={18} className="spin" />
+                                )}
+                              </div>
+                            )
+                          );
+                        })()
+                      )}
+                    </>
                   ) : (
-                    "Load More"
+                    /* Manga reader buttons */
+                    <>
+                      {hasSub ? (
+                        <div className="badge-and-action">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRead(
+                                id,
+                                item.number,
+                                true,
+                                sortedItems,
+                                details?.DownloadedChapters,
+                                details?.title,
+                                details?.provider,
+                                details?.image,
+                              );
+                            }}
+                            className="btn-read"
+                            title="Read Downloaded Chapter"
+                          >
+                            <BookOpen size={11} />
+                            <span>READ</span>
+                          </button>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenFile(item.number, null, "open_folder");
+                            }}
+                            className="btn-action-open"
+                            title="Open in File Manager"
+                          >
+                            <FolderOpen size={16} />
+                          </button>
+                          {isLocal && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteChapter(item.number);
+                              }}
+                              className="btn-action-trash"
+                              title="Delete Download"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        (() => {
+                          const qStatus = getItemQueueStatus(
+                            item.number,
+                            null,
+                            item.id,
+                          );
+                          if (qStatus.inProgress) {
+                            return (
+                              <div
+                                className="badge-and-action"
+                                style={{ width: "100%", padding: "4px 0" }}
+                              >
+                                <div
+                                  style={{
+                                    flex: 1,
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: "8px",
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      flex: 1,
+                                      height: "6px",
+                                      background: "rgba(255,255,255,0.1)",
+                                      borderRadius: "3px",
+                                      overflow: "hidden",
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        height: "100%",
+                                        width: `${qStatus.pct}%`,
+                                        background:
+                                          "var(--accent-color, #3b82f6)",
+                                        transition: "width 0.3s ease",
+                                      }}
+                                    />
+                                  </div>
+                                  <span
+                                    style={{
+                                      fontSize: "11px",
+                                      fontWeight: "600",
+                                      color: "var(--accent-color, #3b82f6)",
+                                      minWidth: "32px",
+                                    }}
+                                  >
+                                    {qStatus.pct}%
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          }
+                          return (
+                            showOnlineActions && (
+                              <div className="badge-and-action">
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onRead(
+                                      id,
+                                      item.id,
+                                      false,
+                                      sortedItems,
+                                      details?.DownloadedChapters,
+                                      details?.title,
+                                      details?.provider,
+                                      details?.image,
+                                    );
+                                  }}
+                                  className="btn-read"
+                                  title="Read Online"
+                                >
+                                  <BookOpen size={11} />
+                                  <span>READ</span>
+                                </button>
+                                <Button
+                                  variant="glass"
+                                  size="sm"
+                                  glass={{
+                                    radius: 10,
+                                    blur: 1,
+                                    refraction: 45,
+                                    bezel: 10,
+                                    contentClassName:
+                                      "!px-2.5 !py-1.5 !text-[11px] !font-bold",
+                                  }}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleDownload(item);
+                                  }}
+                                  title="Download Chapter"
+                                >
+                                  <Download size={11} />
+                                  <span>DOWNLOAD</span>
+                                </Button>
+                              </div>
+                            )
+                          );
+                        })()
+                      )}
+                    </>
                   )}
-                </button>
-              )
+                </div>
+              </div>
             );
-          })()}
+          })}
         </div>
-      )}
+
+        {(() => {
+          if (
+            sortOrder === "downloaded" ||
+            sortOrder === "watched" ||
+            sortOrder === "unwatched"
+          )
+            return null;
+          const isAnimePahe =
+            details?.provider?.toLowerCase() === "animepahe" ||
+            details?.provider?.toLowerCase() === "pahe";
+          const disableFirstPrev =
+            isAnimePahe && sortOrder === "asc"
+              ? itemsPage === totalPages
+              : itemsPage === 1;
+          const disableNextLast =
+            isAnimePahe && sortOrder === "asc"
+              ? itemsPage === 1
+              : itemsPage === totalPages;
+          const firstPageTarget =
+            isAnimePahe && sortOrder === "asc" ? totalPages : 1;
+          const lastPageTarget =
+            isAnimePahe && sortOrder === "asc" ? 1 : totalPages;
+          const prevPageTarget =
+            isAnimePahe && sortOrder === "asc" ? itemsPage + 1 : itemsPage - 1;
+          const nextPageTarget =
+            isAnimePahe && sortOrder === "asc" ? itemsPage - 1 : itemsPage + 1;
+
+          const logicalPage =
+            isAnimePahe && sortOrder === "asc"
+              ? totalPages - itemsPage + 1
+              : itemsPage;
+
+          return totalPages > 1 ? (
+            <div className="pagination-controls">
+              <button
+                onClick={() => fetchItems(firstPageTarget)}
+                disabled={itemsLoading || disableFirstPrev}
+                className="btn-pagination"
+              >
+                First
+              </button>
+              <button
+                onClick={() => fetchItems(prevPageTarget)}
+                disabled={itemsLoading || disableFirstPrev}
+                className="btn-pagination"
+              >
+                Prev
+              </button>
+
+              <span className="pagination-label">
+                Page {logicalPage} of {totalPages}
+              </span>
+
+              <select
+                value={logicalPage}
+                onChange={(e) => {
+                  const targetLogical = Number(e.target.value);
+                  const targetBackend =
+                    isAnimePahe && sortOrder === "asc"
+                      ? totalPages - targetLogical + 1
+                      : targetLogical;
+                  fetchItems(targetBackend);
+                }}
+                disabled={itemsLoading}
+                className="pagination-select"
+              >
+                {Array.from({ length: totalPages }, (_, i) => i + 1).map(
+                  (p) => (
+                    <option key={p} value={p}>
+                      Page {p}
+                    </option>
+                  ),
+                )}
+              </select>
+
+              <button
+                onClick={() => fetchItems(nextPageTarget)}
+                disabled={itemsLoading || disableNextLast}
+                className="btn-pagination"
+              >
+                Next
+              </button>
+              <button
+                onClick={() => fetchItems(lastPageTarget)}
+                disabled={itemsLoading || disableNextLast}
+                className="btn-pagination"
+              >
+                Last
+              </button>
+            </div>
+          ) : (
+            itemsHasNext && (
+              <button
+                onClick={() =>
+                  fetchItems(itemsPage + 1, details?.provider, details, true)
+                }
+                disabled={itemsLoading}
+                className="btn-load-more"
+              >
+                {itemsLoading ? (
+                  <Loader2 size={18} className="spin" />
+                ) : (
+                  "Load More"
+                )}
+              </button>
+            )
+          );
+        })()}
+      </div>
 
       {/* MAL Link Modal Overlay */}
       {type !== "Movies" && isLinkingMal && (
@@ -7670,6 +8163,131 @@ export default function InfoView({
           </div>
         </div>
       )}
+
+      <Dialog
+        open={Boolean(downloadOptionsModal)}
+        onOpenChange={(open) => {
+          if (!open) setDownloadOptionsModal(null);
+        }}
+      >
+        <DialogContent className="max-w-sm">
+          <DialogTitle>Download Options</DialogTitle>
+          {downloadOptionsModal?.description && (
+            <DialogDescription>
+              {downloadOptionsModal.description}
+            </DialogDescription>
+          )}
+          {downloadOptionsModal && (
+            <div className="mt-4 flex max-h-[60vh] flex-col gap-3 overflow-y-auto pr-0.5">
+              {(downloadOptionsModal.langOptions.length > 1 ||
+                downloadOptionsModal.useAudioTrackPills) && (
+                <Listbox
+                  value={downloadOptionsModal.selectedLang}
+                  onValueChange={(nextVal) => {
+                    if (nextVal !== undefined) {
+                      setDownloadOptionsModal((prev) =>
+                        prev ? { ...prev, selectedLang: nextVal } : prev,
+                      );
+                    }
+                  }}
+                >
+                  <ListboxList>
+                    <ListboxGroup>
+                      <ListboxGroupLabel>
+                        {downloadOptionsModal.useAudioTrackPills
+                          ? "Audio Track"
+                          : "Language Version"}
+                      </ListboxGroupLabel>
+                      {downloadOptionsModal.langOptions.map((opt) => (
+                        <ListboxItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </ListboxItem>
+                      ))}
+                    </ListboxGroup>
+                  </ListboxList>
+                </Listbox>
+              )}
+
+              {downloadOptionsModal.subtitleOptions.length > 0 && (
+                <Listbox
+                  value={downloadOptionsModal.selectedSub}
+                  onValueChange={(nextVal) => {
+                    if (nextVal !== undefined) {
+                      setDownloadOptionsModal((prev) =>
+                        prev ? { ...prev, selectedSub: nextVal } : prev,
+                      );
+                    }
+                  }}
+                >
+                  <ListboxList>
+                    <ListboxGroup>
+                      <ListboxGroupLabel>Subtitles</ListboxGroupLabel>
+                      {downloadOptionsModal.subtitleOptions.map((opt) => (
+                        <ListboxItem key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </ListboxItem>
+                      ))}
+                    </ListboxGroup>
+                  </ListboxList>
+                </Listbox>
+              )}
+
+              <Listbox
+                value={downloadOptionsModal.selectedQuality}
+                onValueChange={(nextVal) => {
+                  if (nextVal !== undefined) {
+                    setDownloadOptionsModal((prev) =>
+                      prev ? { ...prev, selectedQuality: nextVal } : prev,
+                    );
+                  }
+                }}
+              >
+                <ListboxList>
+                  <ListboxGroup>
+                    <ListboxGroupLabel>Video Quality</ListboxGroupLabel>
+                    {downloadOptionsModal.qualityOptions.map((opt) => (
+                      <ListboxItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </ListboxItem>
+                    ))}
+                  </ListboxGroup>
+                </ListboxList>
+              </Listbox>
+
+              <Listbox
+                value=""
+                onValueChange={() => {
+                  const modal = downloadOptionsModal;
+                  setDownloadOptionsModal(null);
+                  submitDownloadRequest({
+                    singleItem: modal.singleItem,
+                    chosenLang: modal.useAudioTrackPills
+                      ? [modal.selectedLang]
+                      : modal.selectedLang,
+                    chosenQuality: modal.selectedQuality,
+                    chosenSubtitles:
+                      modal.subtitleOptions.length > 0 && modal.selectedSub
+                        ? [modal.selectedSub]
+                        : null,
+                    useAudioTrackPills: modal.useAudioTrackPills,
+                    probedSubtitleTracks: modal.probedSubtitleTracks,
+                    miruroDownloadPref: modal.miruroDownloadPref,
+                  });
+                }}
+              >
+                <ListboxList>
+                  <ListboxItem
+                    value="__confirm_download__"
+                    className="font-semibold text-emerald-400 hover:text-emerald-300"
+                  >
+                    Download
+                  </ListboxItem>
+                </ListboxList>
+              </Listbox>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

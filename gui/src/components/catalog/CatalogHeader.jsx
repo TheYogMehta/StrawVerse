@@ -1,12 +1,14 @@
-import { Search, SlidersHorizontal } from "lucide-react";
+import { Download, Search, SlidersHorizontal } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Field, FieldControl } from "@/components/ui/field";
 import Dropdown from "../common/Dropdown";
 
 export default function CatalogHeader({
   viewName,
   provider,
   type,
-  discoverTab,
-  onSubTabChange,
+  discoverTab: _discoverTab,
+  onSubTabChange: _onSubTabChange,
   searchQuery,
   onSearchQueryChange,
   onSearchSubmit,
@@ -17,6 +19,7 @@ export default function CatalogHeader({
   onToggleFilter,
   activeFilterCount = 0,
   showFilterToggle = false,
+  onDownloadAll = null,
 }) {
   const typeOptions = [
     { value: "Anime", label: "Anime" },
@@ -36,12 +39,14 @@ export default function CatalogHeader({
     <header className="catalog-header">
       <div className="header-left-section">
         <div className="header-title-group">
-          {headerMode === "home" && <h1 className="catalog-title">Home</h1>}
+          {headerMode === "home" && (
+            <h1 className="catalog-title m3-headline-medium">Home</h1>
+          )}
           {headerMode === "discover" && (
-            <h1 className="catalog-title">Discover</h1>
+            <h1 className="catalog-title m3-headline-medium">Discover</h1>
           )}
           {headerMode === "filters" && (
-            <h1 className="catalog-title">Filters</h1>
+            <h1 className="catalog-title m3-headline-medium">Filters</h1>
           )}
           {provider === "provider" && type === "Anime" && (
             <div className="discover-sub-tabs">
@@ -75,38 +80,52 @@ export default function CatalogHeader({
       </div>
 
       <div className="header-search-section">
-        <div className="search-and-filter-wrapper">
-          <form onSubmit={onSearchSubmit} className="search-form">
-            <input
-              type="text"
-              placeholder={
-                provider === "mal" && catalogSource?.startsWith("unique:")
-                  ? `Search unmapped ${type.toLowerCase()}...`
-                  : type === "Movies"
-                    ? "Search Movies & Series..."
-                    : `Search ${type}...`
-              }
-              value={searchQuery}
-              onChange={(e) => onSearchQueryChange(e.target.value)}
-              className="search-input"
-            />
-            <button type="submit" className="btn-search">
-              <Search size={18} />
-            </button>
+        <div className="search-and-filter-wrapper flex items-center gap-2">
+          <form onSubmit={onSearchSubmit} className="search-form flex items-center gap-2">
+            <Field className="min-w-[240px] flex-1">
+              <FieldControl
+                type="text"
+                placeholder={
+                  provider === "mal" && catalogSource?.startsWith("unique:")
+                    ? `Search unmapped ${type.toLowerCase()}...`
+                    : type === "Movies"
+                      ? "Search Movies & Series..."
+                      : `Search ${type}...`
+                }
+                value={searchQuery}
+                onChange={(e) => onSearchQueryChange(e.target.value)}
+                start={<Search size={16} className="opacity-65" />}
+              />
+            </Field>
           </form>
           {showFilterToggle && onToggleFilter && (
-            <button
+            <Button
               type="button"
+              variant={isFilterOpen || activeFilterCount > 0 ? "accent" : "glass"}
+              size="sm"
               onClick={onToggleFilter}
-              className={`catalog-filter-btn ${isFilterOpen ? "active" : ""} ${activeFilterCount > 0 ? "has-filters" : ""}`}
               title="Toggle filters panel"
             >
-              <SlidersHorizontal size={16} />
+              <SlidersHorizontal size={15} />
               <span>Filters</span>
               {activeFilterCount > 0 && (
-                <span className="filter-badge">{activeFilterCount}</span>
+                <span className="ml-1 rounded-full bg-white/20 px-1.5 py-0.5 text-[11px] font-bold">
+                  {activeFilterCount}
+                </span>
               )}
-            </button>
+            </Button>
+          )}
+          {onDownloadAll && (
+            <Button
+              type="button"
+              variant="glass"
+              size="sm"
+              onClick={onDownloadAll}
+              title="Download every episode of every title in this source"
+            >
+              <Download size={15} />
+              <span>Download All</span>
+            </Button>
           )}
         </div>
       </div>

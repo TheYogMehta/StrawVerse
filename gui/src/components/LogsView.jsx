@@ -2,6 +2,7 @@
 import { useState, useEffect } from "react";
 import { Copy, Trash2, RefreshCw } from "lucide-react";
 import { swalSuccess, swalError, swalConfirm } from "../utils/swal";
+import { Button } from "@/components/ui/button";
 import "./css/LogsView.css";
 
 export default function LogsView() {
@@ -56,25 +57,31 @@ export default function LogsView() {
 
   return (
     <div className="logs-wrapper">
-      <header className="logs-header">
+      <div className="catalog-sticky-top">
+        <header className="logs-header">
         <h1 className="logs-title">Logs</h1>
         <div className="logs-actions">
-          <button
+          <Button
+            type="button"
+            variant="glass"
+            size="sm"
             onClick={fetchLogs}
-            className="btn-log-action"
             title="Refresh Logs"
           >
-            <RefreshCw size={16} />
-          </button>
-          <button
+            <RefreshCw size={15} />
+          </Button>
+          <Button
+            type="button"
+            variant="glass"
+            size="sm"
             onClick={handleCopyLogs}
-            className="btn-log-action"
             title="Copy to Clipboard"
           >
-            <Copy size={16} />
-          </button>
+            <Copy size={15} />
+          </Button>
         </div>
-      </header>
+        </header>
+      </div>
 
       {loading ? (
         <div className="loading-center-logs">
@@ -83,14 +90,16 @@ export default function LogsView() {
       ) : (
         <div className="terminal-container glass-panel">
           <div className="terminal-header">
-            <button
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
               onClick={handleClearLogs}
-              className="btn-clear-logs"
               title="Clear Logs"
             >
               <Trash2 size={13} />
               <span>Clear Logs</span>
-            </button>
+            </Button>
             <span className="terminal-title">logs.txt</span>
           </div>
           <pre className="terminal-pre">{logs}</pre>

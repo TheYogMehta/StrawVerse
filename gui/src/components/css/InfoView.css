@@ -6,7 +6,7 @@
   width: 100%;
   box-sizing: border-box;
   height: 100%;
-  background-color: var(--bg-primary);
+  background-color: transparent;
   position: relative;
 }
 
@@ -18,8 +18,11 @@
   justify-content: space-between;
   align-items: center;
   padding: 16px 30px;
-  background-color: rgba(10, 10, 12, 0.95);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--lq-tint, rgba(16, 16, 22, 0.5));
+  backdrop-filter: blur(24px) saturate(1.6);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  border-bottom: 1px solid var(--lq-rim-lo, rgba(255, 255, 255, 0.1));
+  box-shadow: inset 0 1px 0 var(--lq-rim-hi, rgba(255, 255, 255, 0.18));
 }
 
 .btn-back {
@@ -482,6 +485,18 @@
   margin-bottom: 12px;
 }
 
+.items-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.items-summary-missing {
+  color: var(--warning, #f59e0b);
+}
+
 .bulk-actions {
   display: flex;
   flex-wrap: wrap;
@@ -489,12 +504,17 @@
   gap: 12px;
   width: 100%;
   position: sticky;
-  top: 56px;
+  top: 64px;
   z-index: 100;
-  background-color: var(--bg-primary);
-  padding: 16px 0;
+  background: var(--lq-tint, rgba(16, 16, 22, 0.55));
+  backdrop-filter: blur(24px) saturate(1.6);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  border: 1px solid var(--lq-rim-lo, rgba(255, 255, 255, 0.1));
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 var(--lq-rim-hi, rgba(255, 255, 255, 0.16)), var(--lq-shadow, 0 8px 24px rgba(0, 0, 0, 0.28));
+  padding: 12px 16px;
   margin-bottom: 20px;
-  border-bottom: 1px solid var(--border);
+  box-sizing: border-box;
 }
 
 .sort-subdub-row {
@@ -2080,6 +2100,11 @@
   gap: 16px;
 }
 
+.relations-group-panel {
+  padding: 16px;
+  border-radius: 16px;
+}
+
 .relations-group-title {
   font-size: 0.75rem;
   font-weight: 700;
@@ -2095,34 +2120,23 @@
   gap: 12px;
 }
 
-.relation-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.03);
+.relation-card-liqui {
   cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    background 0.15s ease;
   min-width: 0;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
-.relation-card:hover {
-  border-color: rgba(255, 255, 255, 0.24);
-  background: rgba(255, 255, 255, 0.06);
+.relation-card-liqui:hover {
+  transform: translateY(-1px);
 }
 
-.relation-card.is-current {
-  border-color: var(--accent);
-  background: rgba(225, 29, 72, 0.14);
+.relation-card-liqui.is-current {
+  box-shadow: 0 0 0 1.5px var(--lq-accent, var(--accent));
   cursor: default;
 }
 
-.relation-card.is-watched {
-  border-color: rgba(34, 197, 94, 0.45);
+.relation-card-liqui.is-watched {
+  box-shadow: 0 0 0 1.5px rgba(34, 197, 94, 0.55);
 }
 
 .relation-card-img {
@@ -2150,7 +2164,7 @@
   line-height: 1.3;
 }
 
-.relation-card.is-current .relation-card-title {
+.relation-card-liqui.is-current .relation-card-title {
   font-weight: 700;
 }
 
@@ -2182,5 +2196,65 @@
   }
   .relations-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Uniform controls: one height and corner radius per row, aligned on the bottom edge (desktop). */
+@media (min-width: 769px) {
+  .actions-row,
+  .tracking-group {
+    align-items: flex-end;
+  }
+  .quick-actions-wrapper {
+    margin-top: 0;
+  }
+  .actions-row .btn-action-base,
+  .actions-row .btn-link-mal,
+  .bulk-actions .btn-bulk,
+  .bulk-actions .search-input-box {
+    height: 38px;
+    box-sizing: border-box;
+    border-radius: 6px;
+  }
+  .actions-row .btn-action-base,
+  .actions-row .btn-link-mal,
+  .bulk-actions .btn-bulk {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  /* Episode rows on one line: title, progress, buttons, watched mark. Buttons keep one column with or without a progress bar. */
+  .item-card {
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 16px;
+  }
+  .item-card-row-top {
+    display: contents;
+  }
+  .item-card-title-group {
+    order: 1;
+  }
+  .item-card-row-bottom {
+    order: 3;
+    width: auto;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+  }
+  .item-card-top-actions {
+    display: contents;
+  }
+  .item-card-top-actions > * {
+    order: 4;
+  }
+  .item-card-top-actions > .item-progress-bar-wrap {
+    order: 2;
+  }
+  .actions-row .mal-chip {
+    height: 38px !important; /* chip sizes are inline styles in InfoView.jsx */
+    border-radius: 6px !important;
   }
 }

@@ -1,5 +1,5 @@
 /* eslint-disable react-hooks/exhaustive-deps, no-unused-vars */
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Loader2,
   Trash2,
@@ -14,6 +14,9 @@ import {
   Clock,
 } from "lucide-react";
 import { apiPost } from "../utils/common";
+import { useSubgenItems } from "../utils/subgen";
+import SubtitleProgress from "./subgenerator/SubtitleProgress";
+import { Button } from "@/components/ui/button";
 import "./css/DownloadsTracker.css";
 
 function extractTasks(data) {
@@ -50,7 +53,11 @@ function extractTasks(data) {
 
 export default function DownloadsTracker() {
   const [activeTasks, setActiveTasks] = useState([]);
+  const subgenItems = useSubgenItems();
+  const QUEUE_PAGE_SIZE = 30;
   const [queue, setQueue] = useState([]);
+  const [visibleLimit, setVisibleLimit] = useState(QUEUE_PAGE_SIZE);
+  const loadMoreRef = useRef(null);
   const [loading, setLoading] = useState(true);
   const [isPaused, setIsPaused] = useState(false);
   const [retryCountdown, setRetryCountdown] = useState(null);
@@ -78,39 +85,70 @@ export default function DownloadsTracker() {
     fetchDownloads();
 
     // Listen to real-time Capacitor IPC download events
+    let unsubDownloadLogger = null;
     if (window.sharedStateAPI && window.sharedStateAPI.on) {
-      window.sharedStateAPI.on("download-logger", (data) => {
-        const incomingTasks = extractTasks(data);
+      unsubDownloadLogger = window.sharedStateAPI.on(
+        "download-logger",
+        (data) => {
+          const incomingTasks = extractTasks(data);
 
-        setActiveTasks((prevTasks) => {
-          return incomingTasks.map((task) => {
-            const prev = prevTasks.find((t) => t.epid === task.epid);
-            return {
-              ...task,
-              id: task.id ?? prev?.id,
-              malid: task.malid ?? prev?.malid,
-              EpNum: task.EpNum ?? prev?.EpNum,
-              Title: task.Title ?? prev?.Title,
-              Type: task.Type ?? prev?.Type,
-              concurrency: task.concurrency ?? prev?.concurrency,
-              lastTestedConcurrency:
-                task.lastTestedConcurrency ?? prev?.lastTestedConcurrency,
-              downloadSpeed: task.downloadSpeed ?? prev?.downloadSpeed,
-              eta: task.eta ?? prev?.eta,
-            };
+          setActiveTasks((prevTasks) => {
+            return incomingTasks.map((task) => {
+              const prev = prevTasks.find((t) => t.epid === task.epid);
+              return {
+                ...task,
+                id: task.id ?? prev?.id,
+                malid: task.malid ?? prev?.malid,
+                EpNum: task.EpNum ?? prev?.EpNum,
+                Title: task.Title ?? prev?.Title,
+                Type: task.Type ?? prev?.Type,
+                concurrency: task.concurrency ?? prev?.concurrency,
+                lastTestedConcurrency:
+                  task.lastTestedConcurrency ?? prev?.lastTestedConcurrency,
+                downloadSpeed: task.downloadSpeed ?? prev?.downloadSpeed,
+                eta: task.eta ?? prev?.eta,
+              };
+            });
           });
-        });
 
-        if (data.queue) {
-          const activeEpids = new Set(incomingTasks.map((t) => t.epid));
-          setQueue(data.queue.filter((item) => !activeEpids.has(item?.epid)));
-        }
-        if (data.isPaused !== undefined) {
-          setIsPaused(!!data.isPaused);
-        }
-      });
+          if (data.queue) {
+            const activeEpids = new Set(incomingTasks.map((t) => t.epid));
+            setQueue(
+              data.queue.filter((item) => item && !activeEpids.has(item.epid)),
+            );
+          }
+          if (data.isPaused !== undefined) {
+            setIsPaused(!!data.isPaused);
+          }
+        },
+      );
     }
+    return () => {
+      if (typeof unsubDownloadLogger === "function") {
+        unsubDownloadLogger();
+      }
+    };
   }, []);
+
+  useEffect(() => {
+    if (queue.length <= visibleLimit) return;
+    const el = loadMoreRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleLimit((prev) =>
+            Math.min(prev + QUEUE_PAGE_SIZE, queue.length),
+          );
+        }
+      },
+      { rootMargin: "200px" },
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [queue.length, visibleLimit]);
 
   useEffect(() => {
     const rawCaption = activeTasks[0]?.caption || "";
@@ -169,38 +207,62 @@ export default function DownloadsTracker() {
     }
   };
 
+  const activeEpids = new Set(activeTasks.map((task) => String(task.epid)));
+  const completedDownloadItems = subgenItems.filter(
+    (item) =>
+      item.downloadState === "completed" && !activeEpids.has(item.epid),
+  );
+  const activeSubtitleItems = completedDownloadItems.filter(
+    (item) =>
+      !["done", "fallback_used", "failed"].includes(item.subGen?.phase),
+  );
+  const historySubtitleItems = completedDownloadItems.filter((item) =>
+    ["done", "failed"].includes(item.subGen?.phase),
+  );
+
   return (
     <div className="downloads-tracker-container">
-      <header className="tracker-header">
-        <div className="tracker-title-group">
-          <h1 className="u-style-26 tracker-main-title">Downloads</h1>
-          <p className="tracker-subtitle">
-            Manage your active and queued downloads
-          </p>
-        </div>
+      <div className="catalog-sticky-top">
+        <header className="tracker-header">
+          <div className="tracker-title-group">
+            <h1 className="u-style-26 tracker-main-title">Downloads</h1>
+          </div>
 
-        <div className="header-actions">
-          <button
-            onClick={handleTogglePause}
-            className={`btn-pause-toggle ${isPaused ? "resume" : "pause"}`}
-          >
-            {isPaused ? <Play size={15} /> : <Pause size={15} />}
-            <span>{isPaused ? "Resume Queue" : "Pause Queue"}</span>
-          </button>
+          <div className="header-actions">
+            <Button
+              type="button"
+              variant={isPaused ? "accent" : "glass"}
+              size="sm"
+              onClick={handleTogglePause}
+            >
+              {isPaused ? <Play size={15} /> : <Pause size={15} />}
+              <span>{isPaused ? "Resume Queue" : "Pause Queue"}</span>
+            </Button>
 
-          <button onClick={fetchDownloads} className="btn-refresh">
-            <RefreshCw size={15} />
-            <span>Refresh</span>
-          </button>
+            <Button
+              type="button"
+              variant="glass"
+              size="sm"
+              onClick={fetchDownloads}
+            >
+              <RefreshCw size={15} />
+              <span>Refresh</span>
+            </Button>
 
-          {(activeTasks.length > 0 || queue.length > 0) && (
-            <button onClick={handleClearQueue} className="btn-clear-all">
-              <Trash2 size={15} />
-              <span>Clear Queue</span>
-            </button>
-          )}
-        </div>
-      </header>
+            {(activeTasks.length > 0 || queue.length > 0) && (
+              <Button
+                type="button"
+                variant="danger"
+                size="sm"
+                onClick={handleClearQueue}
+              >
+                <Trash2 size={15} />
+                <span>Clear Queue</span>
+              </Button>
+            )}
+          </div>
+        </header>
+      </div>
 
       {/* Active Downloading Progress */}
       {activeTasks.length > 0 ? (
@@ -294,6 +356,11 @@ export default function DownloadsTracker() {
                     style={{ width: `${progressPct}%` }}
                   />
                 </div>
+                <SubtitleProgress
+                  item={subgenItems.find(
+                    (item) => item.epid === String(activeTask.epid),
+                  )}
+                />
 
                 <div className="active-footer">
                   <div className="active-footer-left">
@@ -351,6 +418,64 @@ export default function DownloadsTracker() {
         </div>
       )}
 
+      {activeSubtitleItems.length > 0 && (
+        <section className="queue-section">
+          <h2 className="queue-title">
+            Subtitles ({activeSubtitleItems.length})
+          </h2>
+          <div className="queue-list">
+            {activeSubtitleItems.map((item) => (
+              <div key={item.epid} className="active-panel glass-panel">
+                <div className="active-header">
+                  <span className="active-caption">
+                    {item.season != null ? `S${item.season} ` : ""}
+                    {item.epNum !== "" ? `EP ${item.epNum} ` : ""}
+                    {item.title}
+                  </span>
+                  <span className="active-percentage">{item.downloadPct}%</span>
+                </div>
+                <div className="progress-bg">
+                  <div
+                    className="progress-fill"
+                    style={{ width: `${item.downloadPct}%` }}
+                  />
+                </div>
+                <SubtitleProgress item={item} />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {historySubtitleItems.length > 0 && (
+        <section className="queue-section">
+          <h2 className="queue-title">
+            History ({historySubtitleItems.length})
+          </h2>
+          <div className="queue-list">
+            {historySubtitleItems.map((item) => (
+              <div key={item.epid} className="active-panel glass-panel">
+                <div className="active-header">
+                  <span className="active-caption">
+                    {item.season != null ? `S${item.season} ` : ""}
+                    {item.epNum !== "" ? `EP ${item.epNum} ` : ""}
+                    {item.title}
+                  </span>
+                  <span className="active-percentage">{item.downloadPct}%</span>
+                </div>
+                <div className="progress-bg">
+                  <div
+                    className="progress-fill"
+                    style={{ width: `${item.downloadPct}%` }}
+                  />
+                </div>
+                <SubtitleProgress item={item} />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Queue items list */}
       {!loading && queue.length === 0 ? null : (
         <div className="queue-section">
@@ -362,77 +487,96 @@ export default function DownloadsTracker() {
             </div>
           ) : (
             <div className="queue-list">
-              {queue.map((item, idx) => {
-                const qualStr = item.config?.quality
-                  ? ` ( ${item.config.quality} )`
-                  : "";
-                const itemSeason =
-                  item.season !== undefined && item.season !== null
-                    ? item.season
-                    : item.config?.season !== undefined &&
-                        item.config?.season !== null
-                      ? item.config.season
-                      : (() => {
-                          const sMatch = String(item.epid || "").match(
-                            /tv:[^:]+:(\d+):\d+/,
-                          );
-                          return sMatch ? sMatch[1] : null;
-                        })();
-                const seasonPrefix =
-                  itemSeason !== null && itemSeason !== undefined
-                    ? `S${itemSeason} `
+              {queue
+                .filter(Boolean)
+                .slice(0, visibleLimit)
+                .map((item, idx) => {
+                  const qualStr = item.config?.quality
+                    ? ` ( ${item.config.quality} )`
                     : "";
-                const isItemSingleMovie = Boolean(
-                  item.isSingleMovie || item.config?.isSingleMovie,
-                );
-                const displayTitle = isItemSingleMovie
-                  ? `Movie ${item.Title}${qualStr}`
-                  : item.Type === "Anime" || item.Type === "Movies"
-                    ? `${seasonPrefix}EP ${item.EpNum} ${item.Title}${qualStr}`
-                    : `CHP ${item.EpNum} ${item.Title}${qualStr}`;
-                const isItemCooling =
-                  item.caption &&
-                  (item.caption.includes("Retrying in") ||
-                    item.caption.includes("Rate limited"));
-                return (
-                  <div
-                    key={item.epid || idx}
-                    className="queue-card glass-panel"
-                  >
-                    <div className="queue-item-info">
-                      <span className="queue-title-text">{displayTitle}</span>
-                      <div
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "8px",
-                          marginTop: "2px",
-                        }}
-                      >
-                        <span className="queue-meta">
-                          {isItemSingleMovie
-                            ? "MOVIE"
-                            : item.Type.toUpperCase()}
-                        </span>
-                        {isItemCooling && (
-                          <span
-                            className="badge-warning"
-                            style={{ fontSize: "10px", padding: "1px 6px" }}
-                          >
-                            <AlertTriangle size={10} /> Cooldown (Retrying soon)
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => handleRemoveItem(item.epid)}
-                      className="btn-remove-item"
+                  const itemSeason =
+                    item.season !== undefined && item.season !== null
+                      ? item.season
+                      : item.config?.season !== undefined &&
+                          item.config?.season !== null
+                        ? item.config.season
+                        : (() => {
+                            const sMatch = String(item.epid || "").match(
+                              /tv:[^:]+:(\d+):\d+/,
+                            );
+                            return sMatch ? sMatch[1] : null;
+                          })();
+                  const seasonPrefix =
+                    itemSeason !== null && itemSeason !== undefined
+                      ? `S${itemSeason} `
+                      : "";
+                  const isItemSingleMovie = Boolean(
+                    item.isSingleMovie || item.config?.isSingleMovie,
+                  );
+                  const displayTitle = isItemSingleMovie
+                    ? `Movie ${item.Title}${qualStr}`
+                    : item.Type === "Anime" || item.Type === "Movies"
+                      ? `${seasonPrefix}EP ${item.EpNum} ${item.Title}${qualStr}`
+                      : `CHP ${item.EpNum} ${item.Title}${qualStr}`;
+                  const isItemCooling =
+                    item.caption &&
+                    (item.caption.includes("Retrying in") ||
+                      item.caption.includes("Rate limited"));
+                  return (
+                    <div
+                      key={item.epid || idx}
+                      className="queue-card glass-panel"
                     >
-                      <X size={16} />
-                    </button>
-                  </div>
-                );
-              })}
+                      <div className="queue-item-info">
+                        <span className="queue-title-text">{displayTitle}</span>
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "8px",
+                            marginTop: "2px",
+                          }}
+                        >
+                          <span className="queue-meta">
+                            {isItemSingleMovie
+                              ? "MOVIE"
+                              : String(item.Type || "Media").toUpperCase()}
+                          </span>
+                          {isItemCooling && (
+                            <span
+                              className="badge-warning"
+                              style={{ fontSize: "10px", padding: "1px 6px" }}
+                            >
+                              <AlertTriangle size={10} /> Cooldown (Retrying
+                              soon)
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => handleRemoveItem(item.epid)}
+                        className="btn-remove-item"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                  );
+                })}
+              {queue.length > visibleLimit && (
+                <div
+                  ref={loadMoreRef}
+                  style={{
+                    height: "24px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    fontSize: "12px",
+                    opacity: 0.6,
+                  }}
+                >
+                  Loading more ({queue.length - visibleLimit} remaining)...
+                </div>
+              )}
             </div>
           )}
         </div>

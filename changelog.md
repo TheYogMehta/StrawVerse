@@ -1,12 +1,99 @@
 # Changelog
 
+# [14.0.0] - 2026-12-28
+
+### Features
+
+- **Watch Together (Desktop & Android):**
+  - Watch anime together with friends using self-hosted Watch Together rooms featuring synchronized playback, text chat, and voice chat / mic controls directly inside the Desktop and Android video players (including keeping rooms alive in the background on Android), plus a setup guide in the README.
+- **Material 3 Liquid Glass UI & Cosmic Theme:**
+  - Redesigned the app with Material 3 Liquid Glass styling and added a new **Cosmic** theme preset.
+- **Local AI Subtitle Generation:**
+  - Added built-in local subtitle generation (powered by Whisper) with a guided setup wizard, GPU/CPU support, live progress tracking, and automatic subtitle generation for downloaded episodes when source subtitles are unavailable.
+- **Multi-Audio & Multi-Subtitle Downloads + In-Player Audio Selector:**
+  - Added an **Audio Language** menu directly inside the video player so you can switch between embedded audio languages on the fly, remembering your preferred audio language (falling back to Japanese when unavailable) and showing all available subtitle languages in the **Subtitles** menu.
+  - Added multi-select **Audio Tracks** and **Subtitles** pickers in the Download Options dialog—automatically checking the episode's available tracks, remembering your choices for future downloads, and defaulting to Japanese audio and English subtitles.
+- **Catalog Filters & Related Anime:**
+  - Added offline anime relations syncing along with new catalog filters and sorts: **New Series Only**, **Unwatched Sequels / Related**, multi-genre include & exclude, and **Oldest** / **Least Popular** sorting.
+- **System Tray, Custom App Icon & CLI:**
+  - Added background system tray support on Desktop when closed or minimized.
+  - Added custom app icon support on Desktop and launcher icon presets on Android.
+  - Added a command-line interface to search, download, and manage the download queue from a terminal.
+- **Local Extensions in Extensions Tab:**
+  - Locally installed extensions not listed in remote repositories now appear in the **Extensions** tab with **Use Provider** and **Remove** options.
+
+### Fixes
+
+- **Multi-Audio & Subtitle Download Fixes:** Fixed sub downloads picking dub audio on multi-audio streams, fixed subtitle downloads saving with wrong file extensions, cleaned up temporary audio files after merging, and ensured all downloaded subtitle languages show up in the player.
+- **Download & Season Folder Fixes:** Fixed skipping already-downloaded anime episodes inside season folders, and fixed hidden-title filtering in the catalog.
+- **Tracker Fixes:** Fixed MyAnimeList remove errors and prevented declined or untracked titles from being auto-added to your list.
+
+### Special Thanks to Contributors
+
+- Special thanks to **@AmarilloNL** for contributing **Watch Together** (server, Desktop & Android sync, voice/text chat), **System Tray** background mode, **Custom App Icon**, the **Cosmic** theme preset, the **CLI**, and download/multi-audio fixes!
+- Special thanks to **@artiriart** for contributing the **M3 Liquid Glass UI** redesign and **Local AI Subtitle Generation**!
+
+# [13.2.0] - 2026-12-20
+
+### Features
+
+- **Scan Missing Episodes:** Added missing-episode scanning in **Settings → Library Tags** (under **Anime Tags**) with live progress, cancel support, and a confirmation prompt before queueing missing episodes for shows with downloaded folders.
+- **Optional "Download All" Catalog Button:** Added an opt-in **Download All** button (off by default in **Settings → Anime → Downloads & Media Server**) that scans all pages of the current Anime or Movies & Series catalog or search, shows a size/count warning, and queues all unqueued episodes.
+- **Library Progress & Show Overview:** Cards now show downloaded episode counts (with a check icon when complete), and show pages display a `Watched / Downloaded / Missing` summary line.
+- **Unified Watch/Reading Status & "Not in List" Filter:** Updated the Catalog status filter to work across MyAnimeList, AniList, MangaBaka, and local library tags, and added a **Not in List** option.
+
+### UI & Layout
+
+- **Tidier Desktop Layout:** Standardized desktop control heights and corner radii, compacted episode rows to single lines with aligned action buttons, widened the catalog filter bar, aligned page titles and Settings controls, and kept Schedule tabs on one line.
+- **Settings Button Icon Spacing:** Added proper spacing so icons in Settings buttons like **Sync All Trackers** and **Sync** don't touch the label.
+
+### Fixes
+
+- **AniList Session Persistence:** Fixed an issue where AniList appeared logged out after restarting the app.
+- **Tracker Cross-Sync Speed:** Stopped re-fetching the first page of your MyAnimeList list after every single item during **Sync All Trackers**.
+- **Download-Only History Rows:** Stopped treating unwatched download-only entries as watched/started in the local library, Continue Watching, and episode progress bars.
+- **Settings > Release Notes Crash:** Fixed a crash when opening **Settings → Release Notes**.
+- **What's New Popup:** Fixed the What's New popup showing on every launch even when disabled.
+- **History Healing After Provider Changes:** Fixed errors when repairing watch and read history after a provider changes IDs.
+- **Doubled `.mp4.mp4` Extension:** Fixed anime files saving with a doubled `.mp4.mp4` extension under custom naming schemes.
+- **Discord RPC Artwork:** Fixed Discord Rich Presence artwork loading.
+
+### Special Thanks to Contributors
+
+- Special thanks to **@AmarilloNL** for contributing the optional **Download All** catalog button, library & show-page progress indicators, the desktop layout polish, and fixes for Release Notes, What's New, history repair, and doubled `.mp4` extensions!
+- Special thanks to **@thevenomviper1234** for their first contribution adding the library missing-episode scanner!
+
+# [13.1.0] - 2026-12-18
+
+### Features
+
+- **Schedule & Auto-Check Downloads:**
+  - Added a **Schedule** page in the sidebar featuring an **Auto-Check Queue** (next-check countdown, last-checked time, **Check Now**, and remove controls) and a **Weekly Airing Schedule** view matching Discover's Airing Calendar.
+  - Added an **Auto-Check** button on ongoing Anime Info pages to automatically check your selected provider 1 hour after airing, retry every 1 hour until the episode appears, queue new episodes with download-queue rate limiting, schedule the next check for the following episode's air date (or 1 week if not posted yet), and automatically stop once the series is completed.
+- **Hide Anime Filter:** Added per-title hide/unhide support and a **Hidden** filter in Filters so unwanted titles can be tucked away cleanly.
+- **Direct Provider Search on Unmapped Entries:** Added a **Search Providers** mode alongside **Database Mapping** on unmapped Info pages so you can search all installed providers directly and link or open entries right away.
+- **WebSocket Sync & Distributed Schedule Updates:** Added persistent auto-reconnecting WebSocket support across Desktop & Android for instant sync notifications, mapping/report RPCs, and distributed LiveChart schedule/info resolution.
+
+### Fixes
+
+- **Downloaded Filter & Pagination:** Fixed **Hide Downloaded**, **Downloaded Only**, and **Not Downloaded** filters to return full paginated results across the entire catalog rather than filtering only the current page, and persisted filter selections across app restarts.
+- **Local Library Folder Scanner & Semi-Manual Mapping:** Added local library folder discovery across all configured Anime, Manga, and Movies library paths (matching normalized titles, stripping `(year)` suffixes, and reading saved metadata IDs) with a refresh progress indicator, an Unlink All confirmation action, and an Unmapped view for manual linking.
+- **Open Folder & Info Navigation Fixes:** Fixed **Open Folder** for season subfolders, preserved Schedule tab/day/scroll state when navigating back from Info pages, and fixed legacy library references.
+
+# [13.0.2] - 2026-12-18
+
+### Fixes
+
+- **Android Startup Crash:** Fixed a crash on Android startup when loading title matching.
+- **Android Access Denied on Launch:** Fixed an issue where the Android app could show an "Access Denied" error on launch.
+
 # [13.0.1] - 2026-12-16
 
 ### Features & Fixes
 
-- **Separate Multiple Library Paths:** Added **Anime Library Paths**, **Manga Library Paths**, and **Movies & Series Library Paths** in Settings (`LibraryPathsAnime`, `LibraryPathsManga`, `LibraryPathsMovies`) so you can read from one or more master library folders without mixing in new downloads from your Download Location. Defaults to reading from the Download Location when left empty.
-- **Active Download Progress UI Fix:** Fixed an issue where active downloads were downloading in the background but remained stuck under **Upcoming Queue** / **"No Active Downloads"** because internal `/api/logger` progress updates (and deep-link protocol callbacks) were missing the `x-strawverse-app-token` header required by app-only lockdown.
-- **Verification Window ("Embed Only") Fix:** Prevented `ScrapperWindow` (`StrawVerse - Verification`) from popping up and stalling on non-challenge HTTP 403 `"Embed Only"` / direct-URL-blocked player pages.
+- **Separate Multiple Library Paths:** Added **Anime Library Paths**, **Manga Library Paths**, and **Movies & Series Library Paths** in Settings so you can read from one or more master library folders without mixing in new downloads from your Download Location. Defaults to reading from the Download Location when left empty.
+- **Active Download Progress UI Fix:** Fixed an issue where active downloads ran in the background but remained stuck under **Upcoming Queue** / **"No Active Downloads"**.
+- **Verification Window ("Embed Only") Fix:** Prevented the verification window from popping up and stalling on blocked player pages.
 
 # [13.0.0] - 2026-12-15
 
@@ -37,58 +124,58 @@
 
 ### Performance & App Size Optimizations (Android & Desktop)
 
-- **Android APK Size & Startup Reduction:** Configured `abiFilters 'arm64-v8a'` in `capacitor/android/app/build.gradle` (matching `fetch-ffmpeg.mjs`'s default `arm64-v8a` binary and stripping unused `x86`/`x86_64`/`armeabi-v7a` native libraries) and enabled `--minify` in `capacitor/scripts/bundle-backend.mjs`, shrinking `app-release.apk` from **99 MB** to **54 MB** and `main.bundle.js` from **~7.8 MiB** to **4.7 MB**.
-- **Desktop Installer Size Reduction:** Excluded duplicate `node_modules/ffmpeg-static` and `*.test.js` files in `electron/package.json` and added `electron/scripts/after-pack.js` (`afterPack`) to strip cross-platform `ffmpeg` and `mpv` binaries per target OS, shrinking installers by ~96–120 MB (`StrawVerse.Setup.exe`: **261 MB → 141 MB**, `.deb`: **271 MB → 172 MB**, `.AppImage`: **302 MB → 206 MB**).
-- **Desktop Idle RAM Reduction:** Switched `ScrapperWindow` (`backend/utils/scrapper.js` & `electron/gui.js`) from eager startup creation to lazy on-demand initialization with a 60-second idle auto-destroy timer (preserving `persist:scrapper` cookies) and cleared `global.marketplaceWin` references on close.
-- **UI Scroll Performance:** Added `decoding="async"` alongside `loading="lazy"` on catalog cover images in `gui/src/components/catalog/CatalogGrid.jsx`.
+- **Smaller Android APK & Faster Startup:** Cut the Android APK size nearly in half (from **99 MB** to **54 MB**) for faster downloads and startup.
+- **Smaller Desktop Installers:** Stripped unused cross-platform binaries from Desktop builds, reducing installer sizes by ~96–120 MB (`Setup.exe`: **261 MB → 141 MB**, `.deb`: **271 MB → 172 MB**, `.AppImage`: **302 MB → 206 MB**).
+- **Lower Idle Memory Usage:** Verification windows now open only when needed and close automatically after 60 seconds of inactivity.
+- **Smoother Catalog Scrolling:** Improved cover image loading for smoother scrolling in the catalog.
 
 # [12.1.2] - 2026-12-08
 
 ### Fixes
 
-- **Movies Cloud Sync Query:** Omitted the non-existent `MalID` column when querying the `Movies` table in `backend/utils/cloudSync.js` (`applyRemoteLibrary`), resolving `no such column: MalID` errors.
-- **Missing Extensions UI:** Fixed the missing-extensions prompt positioning on Android/mobile so it no longer overlaps the header, re-checked missing extensions on `cloud-sync-update` events, and allowed closing `MissingExtensionsModal` while downloads are running.
+- **Movies Cloud Sync:** Fixed an error when syncing Movies & Series library entries across devices.
+- **Missing Extensions UI:** Fixed the missing-extensions prompt overlapping the header on Android/mobile, and allowed closing the prompt while downloads are running.
 
 # [12.1.1] - 2026-12-07
 
 ### Fixes & Improvements
 
-- **Sync QR Deep Linking (`strawverse://sync?key=...`):** Encoded `strawverse://sync?key=...` in the Settings Sync QR code and added deep-link handlers in both Android (`MainActivity.java`) and Desktop (`electron/gui.js`), so scanning the QR code with a phone camera opens StrawVerse and links the sync account automatically.
-- **Cloud Sync Key Parsing:** Unwrapped JSON-quoted `cloudSyncKey` / `cloudSyncUserId` values when loading from the `Settings` table in `backend/utils/cloudSync.js`, fixing `"Missing or invalid sync key."` errors on **Sync Now**.
-- **Linux Protocol Registration & Update Check:** Added the missing `os` import in `electron/gui.js` (fixing `os is not defined` during `strawverse://` scheme registration) and added a GitHub Releases API fallback in `check-for-update` / `download-update` so non-AppImage Linux builds never hang on `"Checking for updates..."`.
+- **Sync QR Deep Linking:** Scanning the Sync QR code in Settings with a phone camera now opens StrawVerse and links your sync account automatically.
+- **Cloud Sync Key Parsing:** Fixed `"Missing or invalid sync key."` errors when clicking **Sync Now**.
+- **Linux Deep-Linking & Update Check:** Fixed deep-link registration on Linux and ensured update checks on Linux builds never hang on `"Checking for updates..."`.
 
 # [12.1.0] - 2026-12-07
 
 ### Cross-Device Cloud Sync (Anime, Movies & Series, Manga)
 
-- **Anonymous Zero-PII Cloud Sync:** Added cross-device sync for watch/read history, library items & custom tags, tag ordering/visibility (`tag_order_*`, `hidden_tags_*`, `custom_order_*`), and custom GitHub extension repositories—with Proof-of-Work account creation, Sync Key login/recovery, batched sync (`/api/sync/push`), and real-time SSE updates.
-- **Sync Key QR Code & Settings UI:** Added the **Sync List & History** card in Settings with **Create Account**, **Login into Existing Account**, **Logout**, reveal/copy Sync Key, and a scannable **QR code** for linking Android/Desktop devices.
-- **Missing Extensions Prompt & One-Click Batch Download:** When a synced device is missing extensions installed on another device, StrawVerse notifies the user and opens a unified modal to view and batch-download all missing Anime, Manga, and Movies extensions in one go.
-- **Smart Merge & Local Exclusion:** Skips local-only/custom download entries, preserves `is_completed = 1` across concurrent device updates, and enriches newly synced stub library/history rows with titles and covers from `mapping.db` or `AnimeMapper`.
+- **Anonymous Cloud Sync:** Added cross-device sync for watch/read history, library items, custom tags, tag ordering/visibility, and custom extension repositories—with Sync Key login/recovery and real-time updates.
+- **Sync Key QR Code & Settings UI:** Added the **Sync List & History** card in Settings with **Create Account**, **Login into Existing Account**, **Logout**, reveal/copy Sync Key, and a scannable **QR code** for linking Android and Desktop devices.
+- **Missing Extensions Prompt & One-Click Batch Download:** When a synced device is missing extensions installed on another device, StrawVerse notifies you and lets you batch-download all missing extensions in one click.
+- **Smart Merge & Local Exclusion:** Skips local-only download entries, preserves completed status across devices, and fills in missing titles and covers automatically.
 
 ### Media Players (MPV, WebPlayer, Android)
 
-- **MPV Next-Episode Subtitle Fix:** Cleared `sub-files` before `loadfile ... replace`, updated `user-data/strawverse-subtitles` / `modernx-subtitles` / `slang`, and applied new episode subtitles on `file-loaded` so next-episode and server-switch subtitles load properly.
-- **MPV Sub/Dub Selection Fix:** Fixed `WatchHistory` `sub_dub` restoration overriding explicit `Sub` clicks back to `Dub`.
-- **Picture-in-Picture (PiP) & Media Controls:** Added Picture-in-Picture support, Android headset/MediaSession controls, PC `PgUp`/`PgDn` & media key bindings, subtitle delay/settings controls, and duplicate auto-play skip prevention.
-- **Protected Stream & Origin Checks:** Fixed protected stream verification and `scrapperFetch` origin checks.
+- **MPV Next-Episode Subtitle Fix:** Fixed subtitles not updating properly when advancing to the next episode or switching servers in the Desktop player.
+- **MPV Sub/Dub Selection Fix:** Fixed watch history overriding explicit **Sub** clicks back to **Dub**.
+- **Picture-in-Picture (PiP) & Media Controls:** Added Picture-in-Picture support, Android headset/media controls, PC `PgUp`/`PgDn` & media key bindings, subtitle delay/settings controls, and duplicate auto-play skip prevention.
+- **Protected Stream Playback:** Improved verification and playback reliability for protected streams.
 
 ### Universal Smart TV & DLNA / UPnP Casting
 
-- **Cast to Any Smart TV (Toggleable in Settings):** Added DLNA/UPnP casting with SSDP multi-interface discovery, LAN media proxy (`/api/cast/stream`, `/api/cast/segment`), pre-cast quality/subtitle modal, and a **Cast to TV** toggle in General Settings (disabled by default).
-- **Modular FFmpeg & Multi-GPU Subtitle Burning:** Added on-the-fly `.srt` subtitle burning with NVIDIA NVENC (`h264_nvenc`) and multi-GPU hardware acceleration, plus direct pass-through when casting without subtitles.
-- **Samsung Tizen & HLS Fixes:** Fixed `Illegal MIME-type (code 714)` via `http-get:*:video/mp4:*`, shortened stream URIs, added `CaptionInfo.sec` WebVTT negotiation, ASS/SSA conversion, and child HLS playlist/key rewriting.
+- **Cast to Any Smart TV (Toggleable in Settings):** Added DLNA/UPnP Smart TV casting with automatic TV discovery, pre-cast quality/subtitle selection, and a **Cast to TV** toggle in General Settings (disabled by default).
+- **Hardware-Accelerated Subtitle Burning:** Added on-the-fly subtitle burning with multi-GPU hardware acceleration when casting, plus direct pass-through when casting without subtitles.
+- **Samsung Tizen & Stream Compatibility:** Fixed Samsung Tizen TV playback errors and improved subtitle format and stream compatibility when casting.
 
 ### Library, Downloads, History & UI
 
-- **Single-Movie & Series Handling:** Added standalone movie detection (preventing unnecessary `Season 1` folders), release-year/resolution filtering during episode extraction, unnumbered movie deletion/scanning, and a **Movies & Series Watch Time** stats card separated from Anime Watch Time.
-- **Download Quality & HLS Parsing Fixes:** Respected requested lower qualities with closest-resolution fallback, ignored `#EXT-X-I-FRAME-STREAM-INF` trick-play tags in master `.m3u8` parsing, rejected non-media HTML/JSON error payloads, and added relative `.m3u8` URI resolution.
-- **Provider Switching & External Folders:** Added full provider metadata migration (history, tags, custom order), allowed viewing/playing external Manga and Movies/Series folders without mapping, and scoped community provider labels (`@owner/name` stripped cleanly when unambiguous).
-- **Discover, Mapping & Stability Fixes:** Fixed `owocdn` 403s, serialized mapping sync, prevented Discover/bulk-meta from spamming scrapers, aggregated bulk mark-read notifications, prevented startup DB freezes, avoided double-printing Winston logs, and fixed Marketplace icon shrinking.
+- **Single-Movie & Series Handling:** Added standalone movie detection (preventing unnecessary `Season 1` folders), improved episode detection, unnumbered movie scanning/deletion, and a separate **Movies & Series Watch Time** stats card.
+- **Download Quality & Stream Fixes:** Improved lower-quality fallback selection and rejected broken error responses so failed streams don't corrupt downloads.
+- **Provider Switching & External Folders:** Added full history/tag migration when switching providers, allowed viewing/playing external Manga and Movies/Series folders without mapping, and cleaned up community provider labels.
+- **Discover, Mapping & Stability Fixes:** Fixed image/stream 403 errors, prevented startup freezes, aggregated bulk mark-read notifications, and fixed Marketplace icon sizing.
 
 ### Builds & Platform
 
-- **Video Engine & FFmpeg Settings UI:** Added Video Engine & FFmpeg diagnostics/settings UI, numeric season folder support, Linux AppImage/deb packages with bundled FFmpeg, and Android Gradle patching (`cdvPluginPostBuildExtras`, Java 17).
+- **Video Engine & FFmpeg Settings UI:** Added Video Engine & FFmpeg status and settings in Settings, numeric season folder support, Linux AppImage/deb packages with bundled FFmpeg, and Android build improvements.
 
 ### Special Thanks to Contributors
 
@@ -98,38 +185,31 @@
 
 # [12.0.2] - 2026-11-16
 
-### Anime Format & Category Routing Fixes
+### Anime Format & Category Fixes
 
-- **Anime Media Format Normalization:** Fixed an issue where anime items with release format `type: "TV"` (such as titles from `@cyber-winner/animesalt` or AniList) inadvertently passed `"TV"` as the category parameter instead of `"Anime"`.
-- **Database Table Whitelisting:** Prevented SQLite fatal errors (`no such table: TV`) and route rejections (`Invalid type parameter`) by strictly validating and whitelisting table names across `/api/info`, `/api/list`, `/api/count`, `/api/download`, and `/api/local/tags` routes.
-- **Consistent Player & History Tracking:** Ensured watch progress reporting across the Android player, Web player, and MPV player always resolves to `"Anime"` or `"Movies"` so episode progress is properly recorded in `WatchHistory`.
+- **Anime Media Format Normalization:** Fixed an issue where TV anime titles from certain extensions were misclassified instead of being treated as Anime.
+- **Database Stability:** Fixed errors when opening info, library lists, downloads, or tags for titles with non-standard media types.
+- **Consistent Player & History Tracking:** Ensured watch progress across the Android player and Desktop MPV player always records properly to your watch history.
 
 ### Crash Diagnostics & Application Stability
 
-- **Native Bridge Memory Safeguard & OOM Prevention:** Enforced a 30 MB buffer limit on `nativeRequest` in `CloudflareBypassPlugin.java` to prevent Dalvik OutOfMemory crashes when large media chunks or video streams are fetched. Added graceful `Throwable` trapping with clean rejection to Node.js and automatic fallback to Node's native HTTP adapter.
-- **Stream Request Bridge Bypass:** Prevented streaming requests (`responseType: "stream"`) in `nativeAxiosAdapter` from routing through the native bridge buffer, ensuring video and audio streams bypass in-memory buffering without heap exhaustion.
-- **Database Migration Schema Alignment:** Fixed an SQLite startup error (`table Movies has no column named MalID`) by removing the non-existent `MalID` column from the automatic movie migration query in `backend/utils/db.js`.
-- **Persistent Session Logs:** Resolved an issue where `app.log` was wiped on application launch, erasing crash diagnostics. The previous session is now archived to `app-previous.log` and visible in the in-app Logs tab under `PREVIOUS SESSION`.
-- **Fatal Process Exception Trapping:** Added synchronous crash logging for uncaught Node.js exceptions and unhandled promise rejections to prevent silent background process terminations.
-- **Android Native Crash Handler:** Installed a global uncaught exception handler in `MainActivity.java` that records native Android runtime crash logs to disk (`Strawverse/data/crash.log`).
-- **OutOfMemory (OOM) Prevention:** Enabled `android:largeHeap="true"` in `AndroidManifest.xml` to provide higher heap capacity for heavy video streaming and manga reader rendering.
+- **Android Memory & Streaming Stability:** Prevented Android out-of-memory crashes when fetching large video or audio streams by enforcing buffer limits and streaming directly.
+- **Movie Migration Startup Fix:** Fixed a startup error during automatic movie library migration.
+- **Persistent Session Logs:** Resolved an issue where logs were wiped on app launch; the previous session's log is now preserved and viewable in the in-app Logs tab under **Previous Session**.
+- **Crash Logging & Android Heap:** Added crash logging for unexpected errors and increased Android memory capacity for heavy video streaming and manga reading.
 
 # [12.0.1] - 2026-11-16
 
 ### Media Player & Background Audio Fixes
 
-- **Instant Audio Termination on Close:** Fixed a critical bug where audio or video streams continued playing in the background after closing the player, which previously forced users to close the entire application to stop playback.
-- **Android ExoPlayer Lifecycle Management:** Overrode `finish()`, `onBackPressed()`, `onPause()`, `onStop()`, and `onDestroy()` in `PlayerActivity` to immediately detach `PlayerView`, pause, clear media items, and release both `ExoPlayer` and `ForwardingPlayer` instances.
-- **Asynchronous Stream Guarding:** Added lifecycle status guards across all background stream resolution threads, AniSkip lookups, server fallback loops, and UI handlers in `PlayerActivity` to ensure background tasks abort cleanly if the activity is terminating instead of spawning detached player instances.
-- **Desktop MPV Exit Hook:** Added an unmount cleanup hook in `MpvPlayer.jsx` to dispatch a `quit` command to MPV when exiting playback, and enhanced `electron/gui.js` IPC handler to safely write the quit command to the socket and terminate any lingering MPV processes.
+- **Instant Audio Termination on Close:** Fixed a critical bug where audio or video continued playing in the background after closing the player, which previously forced users to close the entire app to stop playback.
+- **Clean Player Exit (Desktop & Android):** Ensured closing or backing out of the player immediately stops playback and cleans up background stream tasks on both Android and Desktop.
 
-### Movie & TV Series Scraper Isolation
+### Movie & TV Series Isolation
 
-- **Scraper Cross-Contamination Prevention:** Fixed an issue where Movies and TV series streams and metadata were inadvertently routed through active Anime scrapers (such as `animesalt` or `reanime`), resulting in 404 stream resolution errors.
-- **Backend Stream Routing:** Added `isMovieProvider()` validation and automatic `tv:` / `movie:` ID prefix detection in `/api/watch` and `/api/watch/server` to strictly route requests to registered movie scrapers and call `fetchMovieSources()`.
-- **Database Mapping & History Resolution:** Registered `global.Movies_providers` in `mappingResolver.js` with `media_type: "Movies"`, and corrected `/api/info` to query `SeriesMovieWatchHistory` and `movie_id` when loading series data.
-- **Automatic Startup Migration:** Added an automated startup database migration in `backend/utils/db.js` that inspects and moves any misplaced movie/series entries from `Anime` / `WatchHistory` into `Movies` / `SeriesMovieWatchHistory` across both Desktop and Android.
-- **Preserved Content Types in Navigation:** Updated `InfoView.jsx`, `WebPlayer.jsx`, `RecentHistory.jsx`, and `Catalog.jsx` to explicitly pass and preserve `type: "Movies"`, `episodeId`, and `episodesList` when starting playback or selecting items from Continue Watching shelves.
+- **Extension Routing Fix:** Fixed an issue where Movies and TV series were accidentally routed through Anime extensions, causing stream errors.
+- **Automatic History & Library Migration:** Automatically moves any misplaced movie or series entries into the Movies & Series library and history on startup across Desktop and Android.
+- **Preserved Content Types in Navigation:** Ensured Movies & Series stay properly identified when starting playback or opening items from Continue Watching.
 
 ### Special Thanks to Contributors
 
@@ -181,9 +261,8 @@
 
 ### Android & Database Stability Fixes
 
-- **Mapping Database Schema Synchronization:** Fixed a fatal `table anime has no column named type (SQLITE_ERROR)` when applying cloud database updates by adding automated schema migrations for all core mapping tables (`anime`, `manga`, `unmapped_items`, `next_episodes`) and dynamically verifying and adding any missing columns prior to executing snapshot or delta insertions.
-- **Manga Database Schema Fix:** Added the missing `status` column to the `Manga` SQLite table definition in `database.db`, resolving fatal `no such column: status` crashes during library queries, metadata caching, and catalog enrichment with watch/read progress.
-- **Android Cloudflare Bypass Cookie Retention:** Fixed an issue where the Discover/Browse catalog failed to load on Android with recurring 403 challenge loops by preventing in-memory cache eviction upon challenge resolution and reloading fresh clearance cookies from SQLite so retry requests successfully include valid `cf_clearance` cookies and User-Agent headers.
+- **Mapping & Manga Database Stability:** Fixed crashes during cloud mapping updates and library queries caused by missing database columns.
+- **Android Cloudflare Bypass Fix:** Fixed an issue where Discover failed to load on Android with repeated verification loops.
 
 # [11.2.0] - 2026-11-09
 
@@ -322,15 +401,8 @@
 
 ### Video Player & Streaming Fixes
 
-- **Anikoto & HLS Streaming Fix:** Resolved an issue where HLS streams (e.g., from Anikoto) failed to buffer or load in MPV due to demuxer segment restrictions and proxy URL routing.
-- **Enhanced Segment Streaming & Byte-Range Support:** Added `.ts` extension support and partial content byte-range handling (`206 Partial Content`) to the local stream proxy, enabling smooth segment buffering and seeking in MPV.
-- **MPV Demuxer & Header Hardening:** Configured MPV's libavformat demuxer (`allowed_extensions=ALL,allowed_segment_extensions=ALL`) and fixed comma escaping in HTTP header fields so providers with complex tokens or custom headers load without misparsing.
-- **Stream Clearance Retries:** Added automatic Cloudflare clearance retry handling to video segment proxy requests to reliably recover from transient 403/503 errors during playback.
-
-### Security & Dependency Updates
-
-- **Security Hardening:** Updated `@electron/get` to mitigate transitive `sprintf-js` prototype pollution vulnerabilities.
-- **Dependencies Bump:** Updated `vite` and frontend dependencies to their latest stable releases.
+- **Anikoto & Stream Buffering Fix:** Fixed an issue where streams (such as from Anikoto) failed to buffer or load in the Desktop player, adding smoother seeking and automatic recovery from temporary server blocks.
+- **Security & Stability Updates:** Updated internal dependencies to their latest stable versions.
 
 # [11.0.2] - 2026-10-16
 
@@ -364,40 +436,21 @@
 
 ### Downloader & Network Improvements
 
-- **Chromium `net::ERR_FAILED` Elimination:** Aligned downloader request headers directly with the stream proxy (`getMediaRequestHeaders`), stripping forbidden browser-internal headers (`sec-*`, `host`, `connection`, `origin` on GET) across `downloader.js` and `electronNetAdapter`.
-- **Domain Agnostic Cloudflare Bypass:** Removed legacy hardcoded domain checks (`owocdn`, `uwucdn`, `kwik`) in favor of generic referer-based Turnstile clearance bypass across `downloader.js` and `media.js`.
-- **Direct Video (.mp4) Downloads:** Added immediate pre-check in `DownloadsChecking` to bypass M3U8 text playlist extraction for direct binary video streams (`.mp4`, `.mkv`, `.webm`), preventing memory exhaustion and socket timeouts.
-- **Resilient Server Reachability Probing:** Improved download server selection in `queue.js` by preserving unverified candidate streams if reachability probes fail or encounter Cloudflare challenges, allowing the downloader's retry and bypass mechanisms to resolve them.
-- **Network Error Clearance Retries:** Enhanced downloader clearance retry logic to detect Chromium network errors (`net::ERR_*`) and automatically trigger clearance refresh.
-- **Dynamic Referer Propagation:** Added automatic referer propagation on variant playlist selection and segment retrieval to prevent 403 Forbidden errors on hosts requiring origin tracking.
-
-### Extension Icons & Namespace Scoping
-
-- **Scoped Extension Icons:** Extension icons are now downloaded and stored within `<RepoOwner>/<ExtensionName>.ico` scoped folders in `ScraperIcons`, eliminating icon collisions across different providers.
-- **Legacy Root Icon Cleanup:** Automatically cleans up obsolete root `.ico` files upon installing or updating scoped extensions.
-
-### Database & Network Stability
-
-- **IPv4 Fallback on Mapping Updater:** Enforced IPv4 socket connections in `mappingUpdater.js` to prevent IPv6 `connect ENETUNREACH` failures when syncing the mapping database from cloud servers.
+- **More Reliable Downloads:** Fixed network request errors and 403 blocks across video hosts, improved direct `.mp4`/`.mkv`/`.webm` video downloads, and added automatic Cloudflare retry handling when a server fails.
+- **Scoped Extension Icons:** Extension icons are now stored per-creator to prevent icon collisions across repositories, and obsolete icons are cleaned up automatically.
+- **Network Stability:** Improved connection reliability when syncing the mapping database from cloud servers.
 
 # [11.0.0] - 2026-10-14
 
 ### Decentralized Extensions & Multi-Repo Marketplace
 
-- **Decentralized Extension Repositories:** Anyone can now create, host, and maintain their own StrawVerse extensions repository on GitHub. Add third-party repositories via GitHub repo URL or direct `marketplace.json` link using the new **+ Add Repo** button in the Marketplace.
-- **Scoped Extension Namespaces:** Extensions are installed and loaded into scoped directories (`/Anime/<REPO_OWNER>/<EXTENSION>.js` and `/Manga/<REPO_OWNER>/<EXTENSION>.js`), allowing multiple creators to develop extensions for the same site without file collisions.
-- **Creator Badges & Repository Manager:** Extensions display `@repoOwner` badges (with official verification badges for `@TheYogMehta`). A dedicated **Repos** manager lets you inspect and remove added repositories.
+- **Decentralized Extension Repositories:** Anyone can create and host their own StrawVerse extensions repository on GitHub. Add third-party repositories via GitHub URL or direct manifest link using **+ Add Repo** in Extensions.
+- **Creator Scoping & Repository Manager:** Extensions from different creators stay separated without conflicts, display `@creator` badges, and can be inspected or removed from the **Repos** manager.
 
-### Extension Security Sandbox
+### Extension Security & Compatibility
 
-- **Static AST & Code Analysis:** Extensions undergo safety verification before download and installation. Any scraper attempting to access restricted Node.js modules or dangerous operations (`child_process`, `fs`, `worker_threads`, `cluster`, `process.exit`, etc.) is blocked.
-- **Runtime Module Interceptor:** Built-in module resolution blocks extensions from requiring unauthorized system libraries at runtime.
-
-### Core Architecture & Extension Decoupling
-
-- **Decoupled Extension Hooks:** Site-specific logic (such as integrity canary checks and mapping database reporting) has been extracted from the StrawVerse core into generic scraper hooks (`onInfoFetched`, `checkCanary`).
-- **Compatibility Verification:** Marketplace and scraper loader now verify `MinAppVersion` compatibility to ensure extensions match the running StrawVerse version.
-- **Legacy Extension Auto-Cleanup:** Automatically removes obsolete flat extension files from the root scraper directory to prevent duplicate provider loading.
+- **Extension Safety Checks:** Extensions are automatically checked for safety before installation and at runtime to block unauthorized system access.
+- **Compatibility & Cleanup:** Extensions now check minimum app version compatibility, and obsolete legacy extension files are cleaned up automatically.
 
 # [10.1.2] - 2026-10-07
 
@@ -504,54 +557,41 @@
 
 ### Downloader & Queue Management
 
-- **Segment Retry Schedule (10s -> 30s -> 60s):** Eliminated segment skipping and 0-byte dummy file creation. Segment downloads now retry on a strict 10s -> 30s -> 60s schedule.
-- **Error Popup & Queue Eviction:** If all retries fail, the download gracefully stops, presents an error popup to the user, and evicts the failed item from the queue to prevent corrupted video files.
-
-### Platform Stability & FFmpeg
-
-- **FFmpeg Platform Isolation:** Strictly isolated FFmpeg resolution logic—Desktop (Electron) resolves from `app.asar.unpacked`/`ffmpeg-static`, while Android (Capacitor) resolves from APK native `libffmpeg.so`.
+- **Reliable Segment Retries:** Eliminated segment skipping and empty dummy files; failed segments now retry on a 10s → 30s → 60s schedule.
+- **Error Popup & Queue Cleanup:** If all retries fail, the download stops cleanly, shows an error popup, and removes the failed item from the queue to prevent corrupted video files.
 
 # [9.1.4] - 2026-08-03
 
-fix(ffmpeg): FFmpeg binary resolution
+- Fixed video engine (FFmpeg) detection across Desktop and Android.
 
 # [9.1.3] - 2026-08-03
 
-### Downloads & Domain Concurrency
+### Downloads & Stability
 
-- **Crowdsourced Domain Concurrency (`mapping.db`):** Implemented server aggregation of client rate-limit telemetry into `mapping.db` (table #9 `domain_concurrency`). Client apps automatically receive optimal domain rules during mapping database updates.
-- **Kwik/AnimePahe Rate-Limit Fix:** Lowered default starting concurrency for `kwik.cx`/`animepahe` to 2 and added exponential backoff (up to 4 retries) on HTTP 429 errors in StreamProxy.
-
-### Core Backend & Stability
-
-- **Startup Race Condition Fix:** Resolved `Missing Provider!` error by adding scraper loading retry handling in `providerFetch`.
+- **Smarter Rate-Limit Handling:** Added automatic per-site download speed limits and lowered starting connections for AnimePahe/Kwik to prevent 429 rate-limit errors.
+- **Startup Fix:** Fixed a startup race condition that could show a `"Missing Provider!"` error.
 
 # [9.1.2] - 2026-08-03
 
 ### Video Player & Playback
 
-- **Saved Playback Speed:** Your preferred playback speed (1.25x, 1.5x, 2x, etc.) is now saved to local settings and automatically reapplied across episodes and new series in MPV player sessions.
-- **MPV Process Logging & Subtitle Fixes:** Subtitle tracks now load reliably with explicit `--sid` flags, process `stderr` output is logged for easier debugging, and script options are cleanly passed using `--script-opts-add=`.
-
-### Stream Proxy & Core Backend
-
-- **Stream Proxy & Range Header Support:** Refactored `/api/stream/segment` proxy to forward HTTP `Range` request headers and stream video data directly using Node streams, reducing memory overhead and resolving buffering/playback errors.
-- **Net Adapter Stream Handling:** Extended Electron net adapter in scraper utilities to handle `stream` response types via Node `Readable` streams.
+- **Saved Playback Speed:** Your preferred playback speed (1.25x, 1.5x, 2x, etc.) is now saved and automatically reapplied across episodes and new series in the Desktop player.
+- **Subtitle & Buffering Fixes:** Subtitle tracks now load reliably and smooth seeking/buffering is improved across streams.
 
 # [9.1.1] - 2026-08-03
 
 ### Anime Streaming & Video Playback
 
-- **Fixed Wrong Video Playing Bug**: Fixed a bug where clicking any anime episode kept playing the video from the last anime you watched because video link caching was mistakenly sharing one key for all videos.
+- **Fixed Wrong Video Playing Bug:** Fixed a bug where clicking any anime episode kept playing the video from the last anime you watched.
 
 ### Downloads & Library Management
 
-- **Adaptive Concurrency Auto-Scaler & AnimePahe Fix**: Added dynamic per-domain download concurrency auto-scaling with SQLite persistence. Fixes AnimePahe/Kwik segment download rate limiting (429) by automatically halving worker concurrency on rate-limits and stepping up on smooth download streaks.
+- **Adaptive Download Speed & AnimePahe Fix:** Added automatic per-site download speed scaling so AnimePahe/Kwik downloads recover smoothly from rate limits.
 
 ### Settings & UI Fixes
 
-- **Watch Together Settings Cleanup**: Removed unused Watch Together server settings section and configuration controls from the Settings panel.
-- **Image Cache Stats & Import Fix**: Resolved `ImageCacheManager is not defined` backend route error and added safe numeric fallback handling for image cache usage statistics (`MB` & file count display).
+- **Watch Together Settings Cleanup:** Removed unused Watch Together server settings from the Settings panel.
+- **Image Cache Stats Fix:** Fixed an error when displaying image cache size and file count in Settings.
 
 # [9.1.0] - 2026-08-03
 
@@ -560,7 +600,7 @@ fix(ffmpeg): FFmpeg binary resolution
 - **Native Video Player & Touch Gestures**: Added Picture-in-Picture (PiP) mode, double-tap to seek 10s backward/forward, vertical swipe gesture for brightness/volume control, and smooth timeline drag seeking.
 - **Offline Batch Downloads & Notifications**: Download full series or selected episodes directly to your device, with real-time download progress and error notifications.
 - **Gallery Auto-Hide**: Keeps app media assets and downloaded covers hidden from your device photo gallery.
-- **Capacitor Packaging Pipeline**: Configured Capacitor Android build scripts (`npm run package:android`) and automated release signing for production APK distribution (`StrawVerse-<version>.apk`).
+- **Signed Android APK Releases**: Added automated release signing and packaging for production Android APKs (`StrawVerse-<version>.apk`).
 
 ### Desktop (Electron)
 
@@ -713,12 +753,11 @@ updated watch together episode api with new one
 
 ### Stream Downloader & Subtitles
 
-- **AniNeko Subtitle Fixed**: Resolved a crash/ReferenceError (`subtitleData is not defined`) in the subtitle download fallback.
+- **AniNeko Subtitle Fixed:** Fixed a crash when downloading AniNeko subtitles.
 
 ### Library Catalog & Folder Operations
 
-- **Delete All Refactoring**: Refactored the "Delete All Downloads" button handler to dynamically collect all downloaded numbers and call the robust `/api/local/delete-multiple` endpoint.
-- **Robust Folder & Suffix Resolvers**: Patched `delete-episode` and `delete-multiple` routes to check for suffix-appended folder variations (e.g. `_sub`, `_dub`, `_hsub`), resolving folder-not-found failures.
+- **Delete All Downloads Fix:** Fixed **Delete All Downloads** and episode deletion for folders with `_sub`, `_dub`, or `_hsub` suffixes.
 
 # [7.4.3] - 2026-07-07
 
@@ -740,8 +779,8 @@ updated watch together episode api with new one
 - **Anikoto Subtitles**: Fixed subtitle download and extraction failing for Anikoto sources.
 - **AnimePahe Cookie Headers**: Fixed cookie headers not being sent correctly in AnimePahe scraper requests.
 - **Duplicate Download Folder Names**: Fixed download titles appending a redundant SubDub suffix when the title already ends with it.
-- **Download Performance Lag**: Throttled download progress updates to a maximum of once per 500ms, preventing an IPC message flood that caused severe frontend UI lag during downloads.
-- **Merged Subtitles Local Playback**: Fixed subtitles not playing in the internal player for local files when `mergeSubtitles` is enabled. Added on-the-fly subtitle extraction from the video file container.
+- **Download Performance Lag:** Fixed severe UI lag during active downloads by throttling progress updates.
+- **Merged Subtitles Local Playback:** Fixed subtitles not playing for local files when subtitle merging is enabled.
 
 ### Improvements
 
@@ -845,24 +884,16 @@ fixes: download queue freeze, animepahe scraper, library tagging, and player vol
 
 ### Performance & Idle CPU Optimizations
 
-- **Background Throttling**: Enabled Electron renderer background throttling (`backgroundThrottling: true`) and removed the disable renderer backgrounding switch to let Chromium release resources when minimized or backgrounded.
-- **Dynamic Power Save Blocker**: Refactored the power save blocker to activate dynamically only when download items are active in the queue, letting the system sleep at idle.
-- **Event-Driven Queue Worker**: Converted the continuous 1-second database polling loop into an event-driven model that wakes the queue processor only when items are added and shuts down fully on idle.
-- **Module Simplification**: Merged the queue worker (`queueWorker.js`) and queue manager (`queue.js`) into a single file to resolve circular dependencies and simplify function calls.
+- **Lower Idle CPU & Memory Usage:** Reduced background CPU and memory usage when minimized or idle, letting your computer sleep when no downloads are active.
 
 ### Audio & Player Engine Fixes
 
-- **AAC Audio Codec Remap**: Patched `MediaSource.prototype.addSourceBuffer` to transparently rewrite `mp4a.40.1` (AAC-Main) to `mp4a.40.5` (AAC-LC) to fix audio playback issues on specific platforms/environments.
-- **Kwik HLS Fragment Loader**: Integrated a custom Hls.js segment loader (`KwikFragmentLoader`) to reliably proxy, decrypt, and handle fragment streaming for Pahe/Kwik networks.
+- **Audio & Pahe/Kwik Streaming Fixes:** Fixed AAC audio playback issues and improved streaming reliability for Pahe/Kwik sources.
 
-### Database & Image Cache Migration
+### Storage & Cleanup
 
-- **Image Disk Cache Migration**: Migrated Base64-encoded image blobs from local SQLite tables to the disk cache, dropped the legacy `image` column, and ran database `VACUUM` to decrease database size.
-- **Watch/Read History Auto-Cleanup**: Automatically cleans up orphaned `WatchHistory` and `ReadHistory` database records when their related Anime/Manga items are deleted.
-
-### Bug Fixes
-
-- **Local Playback Path Fix**: Added a folder-name fallback inside local file-retrieval helpers in `Metadata.js` to resolve the path-null error when playing local downloaded anime.
+- **Smaller App Database & Auto-Cleanup:** Moved cached cover images to disk to shrink database size, and automatically cleans up orphaned watch/read history when titles are deleted.
+- **Local Playback Path Fix:** Fixed an error when playing locally downloaded anime.
 
 # [7.2.0] - 2026-06-28
 
@@ -871,7 +902,7 @@ fixes: download queue freeze, animepahe scraper, library tagging, and player vol
 - Implement disk-based image caching for external posters and metadata images.
 - Add startup cleanup to automatically purge orphaned files and cache records older than 6 days.
 - Add configurable image cache size limits (default 5 GB) with LRU (least-recently-used) eviction.
-- Migrate legacy Base64-encoded images from SQLite database to disk cache and run `VACUUM` to significantly reduce database size.
+- Move cached cover images to disk to shrink database size.
 
 ### Library Stats & History
 
@@ -923,55 +954,25 @@ fixes: download queue freeze, animepahe scraper, library tagging, and player vol
 - Split user and mapping databases, add mapping updater, and LiveChart schedules weekly.
 - Implement HLS segment retry backoff and empty fallback on failure.
 - Add Discord links, external link handling, and Release Notes settings tab.
-- Add custom "What's New" startup release notes modal integrated with Electron IPC and local SQLite database version tracking.
+- Add custom "What's New" startup release notes modal with version tracking.
 
 ### Discord RPC
 
 - Add Litterbox integration for temporary Discord status thumbnails.
 - Uploads Discord RPC thumbnails to Litterbox temporarily (expires in 1 hour).
-- Caches the uploaded URLs in the local SQLite database for 1 hour to prevent redundant uploads.
+- Caches the uploaded URLs locally for 1 hour to prevent redundant uploads.
 
 # [7.0.0] - 2026-06-05
 
-### Frontend Migration
+### Modern UI Overhaul
 
-- Migrated the entire frontend from server-side EJS templates and Vanilla JS/CSS to a component-based React + Vite single-page application.
-- Added components for Catalog, DownloadsTracker, InfoView, LogsView, MangaReader, Marketplace, SettingsView, Sidebar, and VideoPlayer.
-- Relocated public assets (fonts, images, icons) to `src/gui/public` to fit the Vite project structure.
+- **Brand New App Interface:** Completely rebuilt the app interface for faster navigation across Catalog, Downloads, Info, Manga Reader, Marketplace, Settings, and Video Player.
 
-### Database & Storage
+### Faster Storage & Local Tracking
 
-- Replaced the legacy JSON databases (`database.json`, `queue.json`) and the `simpl.db` dependency with Node's native SQLite (`node:sqlite`).
-- Created a robust database utility in `src/backend/utils/db.js` that automatically handles schema creation, dynamic updates, and data migrations.
-- Structured SQLite tables for Anime/Manga metadata, MAL/Manga trackers, application settings, downloading queue, cookies, and watch/read history.
-
-### Local Tracking & History
-
-- Added SQLite schemas (`WatchHistory`, `ReadHistory`) to track progress: episode/chapter number, duration, current time, time spent, completion status, and last activity timestamps.
-- Implemented route endpoints to save, retrieve, and update user watch/read progress in real-time.
-
-### MyAnimeList (MAL) Integration Updates
-
-- Updated the MAL utility (`src/backend/utils/mal.js`) to support both Anime and Manga tracking, list fetching, and item addition.
-- Migrated MAL OAuth/PKCE tokens and settings storage from JSON files to the SQLite `Settings` table.
-- Implemented synced tracking logic using local SQLite tables (`MyAnimeList`, `MyMangaList`) to store user list items and query MAL lists.
-
-### Backend & Routing Refactoring
-
-- Redesigned backend routes (`src/backend/routes.js`) to act as a RESTful JSON API instead of template-rendering routes.
-- Updated endpoints to interface with the SQLite DB for queries (e.g., retrieving settings, logs, tracking items, and managing downloading queues).
-
-### Network & Bypass Updates
-
-- Introduced a proxy headers manager (`src/backend/utils/proxyHeaders.js`) to handle referer and cookie injection for scraping and downloads.
-- Improved scrapper and downloader logic to bypass Cloudflare protection reliably.
-
-### Build & Configuration
-
-- Added a root "build" script to trigger the frontend production build.
-- Configured custom desktop mime types and protocol handlers (`strawverse://` deep-linking).
-- Updated electron-builder exclusion rules to omit source development files (e.g. `src/gui/src/`) from the production package build.
-- Upgraded multiple core dependencies in `src/package.json`.
+- **Faster Library & History:** Upgraded local storage for faster loading and added real-time watch/read progress tracking (episode/chapter number, watch time, completion status, and last activity).
+- **Improved MyAnimeList (MAL) Support:** Added full Anime and Manga tracking, list fetching, and automatic local syncing.
+- **Improved Bypass & Desktop Packaging:** Improved Cloudflare bypass reliability and added custom `strawverse://` deep-linking support.
 
 # [6.0.1] - 2026-05-31
 
@@ -993,7 +994,7 @@ fixes: download queue freeze, animepahe scraper, library tagging, and player vol
 # [5.0.3] - 2025-06-24
 
 - Added Changelogs
-- Removed Rabbit.js
+- Removed unused legacy dependencies
 
 # [5.0.2] - 2025-06-24
 
