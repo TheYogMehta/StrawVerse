@@ -23,6 +23,11 @@ import {
 } from "lucide-react";
 import { swalSuccess, swalError, swalConfirm } from "../../utils/swal";
 import AppIconRows from "./AppIconRows";
+import ThemePresetPicker from "./ThemePresetPicker";
+import {
+  PRESET_THEMES,
+  getPresetById,
+} from "../../design-system/themes/presets";
 import { isMobileApp } from "../../utils/nativeBridge";
 import {
   apiPost,
@@ -124,72 +129,6 @@ const PREVIEW_SAMPLE_CARDS = [
   { id: 4, title: "fullmetal alchemist: brotherhood" },
   { id: 5, title: "Demon Slayer: Kimetsu no Yaiba Hashira Training Arc" },
   { id: 6, title: "KochiKame: Tokyo Beat Cops" },
-];
-
-const PRESET_THEMES = [
-  {
-    id: "default",
-    name: "Midnight Obsidian",
-    primary: "#8b5cf6",
-    secondary: "#3b82f6",
-    sidebarActive: "#ec4899",
-    text: "#f3f4f6",
-    bg: "#0f0d19",
-  },
-  {
-    id: "cyberpunk",
-    name: "Cyberpunk Neon",
-    primary: "#06b6d4",
-    secondary: "#f43f5e",
-    sidebarActive: "#eab308",
-    text: "#e2f8ff",
-    bg: "#070b19",
-  },
-  {
-    id: "emerald",
-    name: "Emerald Forest",
-    primary: "#10b981",
-    secondary: "#34d399",
-    sidebarActive: "#fbbf24",
-    text: "#e6f9f3",
-    bg: "#051a14",
-  },
-  {
-    id: "sunset",
-    name: "Sunset Romance",
-    primary: "#ff6b6b",
-    secondary: "#ffa502",
-    sidebarActive: "#ff4757",
-    text: "#ffeef2",
-    bg: "#1e0a1c",
-  },
-  {
-    id: "crimson",
-    name: "Crimson Blood",
-    primary: "#e11d48",
-    secondary: "#9333ea",
-    sidebarActive: "#f43f5e",
-    text: "#ffe8eb",
-    bg: "#180509",
-  },
-  {
-    id: "cosmic",
-    name: "Cosmic",
-    primary: "#22d3ee",
-    secondary: "#8b5cf6",
-    sidebarActive: "#f472b6",
-    text: "#eef6ff",
-    bg: "#02040c",
-  },
-  {
-    id: "daylight",
-    name: "Clean Daylight",
-    primary: "#6750a4",
-    secondary: "#2563eb",
-    sidebarActive: "#7c3aed",
-    text: "#111827",
-    bg: "#f5f4f8",
-  },
 ];
 
 const DEFAULT_SUBTITLE_PROVIDERS = "SourceSubtitles";
@@ -311,12 +250,17 @@ export default function SettingsView({
   const [updateErrorMsg, setUpdateErrorMsg] = useState("");
 
   const handleSelectThemePreset = (theme) => {
+    const nextTranslucency =
+      typeof theme.defaultTranslucency === "number"
+        ? theme.defaultTranslucency
+        : 100;
     setThemePreset(theme.id);
     setThemeAccentColor(theme.primary);
     setThemeSecondaryColor(theme.secondary);
     setThemeSidebarColor(theme.sidebarActive);
     setThemeTextColor(theme.text);
     setThemeBgColor(theme.bg);
+    setGlassTranslucency(nextTranslucency);
     applyThemeVars({
       themePreset: theme.id,
       themeAccentColor: theme.primary,
@@ -324,6 +268,7 @@ export default function SettingsView({
       themeSidebarColor: theme.sidebarActive,
       themeTextColor: theme.text,
       themeBgColor: theme.bg,
+      glassTranslucency: nextTranslucency,
     });
   };
 
@@ -1601,7 +1546,11 @@ export default function SettingsView({
         const compactLongVal = Boolean(s.compactLongSeriesNames);
         const columnsVal = s.catalogColumns || "auto";
         const cardMaxHeightVal = s.catalogCardMaxHeight || "auto";
-        const presetVal = s.themePreset || "default";
+        const rawPreset = s.themePreset || "default";
+        const presetVal =
+          rawPreset === "custom" || getPresetById(rawPreset)
+            ? rawPreset
+            : "default";
         const accentVal = s.themeAccentColor || "#8b5cf6";
         const secVal = s.themeSecondaryColor || s.themeSubColor || "#3b82f6";
         const sidebarVal = s.themeSidebarColor || "#ec4899";
@@ -2781,49 +2730,17 @@ export default function SettingsView({
                             Preset Themes
                           </div>
                           <div className="settings-row-hint">
-                            Select a pre-designed dark theme to transform accent
-                            highlights, secondary elements, sidebar icons, text,
-                            and background.
+                            Switch between full visual skins (Liquid Glass,
+                            Legacy Classic, Studio Matte, Paper Light, and
+                            AMOLED). Customizing any color below switches to
+                            Custom mode.
                           </div>
                         </div>
-                        <div className="theme-preset-grid">
-                          {PRESET_THEMES.map((theme) => (
-                            <button
-                              key={theme.id}
-                              type="button"
-                              className={`theme-preset-card ${themePreset === theme.id ? "active" : ""}`}
-                              onClick={() => handleSelectThemePreset(theme)}
-                            >
-                              <div className="theme-preset-swatches">
-                                <span
-                                  style={{ backgroundColor: theme.primary }}
-                                  title="Primary Accent"
-                                />
-                                <span
-                                  style={{ backgroundColor: theme.secondary }}
-                                  title="Secondary Accent"
-                                />
-                                <span
-                                  style={{
-                                    backgroundColor: theme.sidebarActive,
-                                  }}
-                                  title="Sidebar Active"
-                                />
-                                <span
-                                  style={{ backgroundColor: theme.text }}
-                                  title="Text Color"
-                                />
-                                <span
-                                  style={{ backgroundColor: theme.bg }}
-                                  title="Background"
-                                />
-                              </div>
-                              <span className="theme-preset-name">
-                                {theme.name}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
+                        <ThemePresetPicker
+                          presets={PRESET_THEMES}
+                          activePresetId={themePreset}
+                          onSelectPreset={handleSelectThemePreset}
+                        />
                       </div>
 
                       <SettingsRow
