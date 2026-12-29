@@ -1,4 +1,5 @@
 import { Play, X } from "lucide-react";
+import { ToastSurface } from "../ui/toast";
 
 export default function RecentHistory({
   type,
@@ -60,7 +61,7 @@ export default function RecentHistory({
           return (
             <div
               key={`${item.media_id}-${item.season || 1}-${item.number}`}
-              className="continue-card glass-panel"
+              className="continue-card"
               onClick={() =>
                 onSelectMedia(
                   item.media_id,
@@ -73,85 +74,92 @@ export default function RecentHistory({
                 )
               }
             >
-              <div className="continue-img-container">
-                <button
-                  className="continue-dismiss-btn"
-                  title={`Hide from Continue ${type === "Manga" ? "Reading" : "Watching"}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDismissHistory(item);
-                  }}
-                >
-                  <X size={14} />
-                </button>
-                {(() => {
-                  const localSrc =
-                    item.local_image ||
-                    (item.image &&
-                    (item.image.includes("/api/image") ||
-                      item.image.startsWith("file://"))
-                      ? item.image
-                      : null);
-                  const malSrc = item.mal_image;
-                  const scraperSrc = item.scraper_image;
-                  const defaultSrc =
-                    item.fallback_image || "/images/image-404.png";
-                  const primarySrc =
-                    localSrc || malSrc || scraperSrc || defaultSrc;
+              <ToastSurface className="discover-toast-surface">
+                <div className="continue-img-container">
+                  <button
+                    className="continue-dismiss-btn"
+                    title={`Hide from Continue ${type === "Manga" ? "Reading" : "Watching"}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDismissHistory(item);
+                    }}
+                  >
+                    <X size={14} />
+                  </button>
+                  {(() => {
+                    const localSrc =
+                      item.local_image ||
+                      (item.image &&
+                      (item.image.includes("/api/image") ||
+                        item.image.startsWith("file://"))
+                        ? item.image
+                        : null);
+                    const malSrc = item.mal_image;
+                    const scraperSrc = item.scraper_image;
+                    const defaultSrc =
+                      item.fallback_image || "/images/image-404.png";
+                    const primarySrc =
+                      localSrc || malSrc || scraperSrc || defaultSrc;
 
-                  return (
-                    <img
-                      src={primarySrc}
-                      alt={item.title}
-                      className="continue-img"
-                      onError={(e) => {
-                        const currentSrc = e.target.src;
-                        const fallbacks = [
-                          localSrc,
-                          malSrc,
-                          scraperSrc,
-                          defaultSrc,
-                        ].filter(Boolean);
-                        const nextSrc = fallbacks.find(
-                          (src) =>
-                            src &&
-                            currentSrc !== src &&
-                            currentSrc !== window.location.origin + src,
-                        );
-                        if (nextSrc) {
-                          e.target.src = nextSrc;
-                        } else {
-                          e.target.onerror = null;
-                          e.target.src = defaultSrc;
-                        }
-                      }}
+                    return (
+                      <img
+                        src={primarySrc}
+                        alt={item.title}
+                        className="continue-img"
+                        onError={(e) => {
+                          const currentSrc = e.target.src;
+                          const fallbacks = [
+                            localSrc,
+                            malSrc,
+                            scraperSrc,
+                            defaultSrc,
+                          ].filter(Boolean);
+                          const nextSrc = fallbacks.find(
+                            (src) =>
+                              src &&
+                              currentSrc !== src &&
+                              currentSrc !== window.location.origin + src,
+                          );
+                          if (nextSrc) {
+                            e.target.src = nextSrc;
+                          } else {
+                            e.target.onerror = null;
+                            e.target.src = defaultSrc;
+                          }
+                        }}
+                      />
+                    );
+                  })()}
+                  <div className="continue-play-overlay">
+                    <Play size={28} className="continue-play-icon" />
+                  </div>
+                  <div className="continue-progress-container">
+                    <div
+                      className="continue-progress-bar"
+                      style={{ width: `${progress}%` }}
                     />
-                  );
-                })()}
-                <div className="continue-play-overlay">
-                  <Play size={28} className="continue-play-icon" />
+                  </div>
                 </div>
-                <div className="continue-progress-container">
-                  <div
-                    className="continue-progress-bar"
-                    style={{ width: `${progress}%` }}
-                  />
+                <div className="continue-info">
+                  <span className="continue-number">
+                    {type === "Manga"
+                      ? `Chapter ${nextNum}`
+                      : item.is_single_movie
+                        ? "Movie"
+                        : type === "Movies" ||
+                            item.type === "Movies" ||
+                            (item.season && item.season > 1)
+                          ? `Season ${nextSeason} Ep ${nextNum}`
+                          : `Episode ${nextNum}`}
+                  </span>
+                  <h4
+                    className="card-title discover-toast-title continue-title"
+                    title={item.title}
+                  >
+                    {item.title}
+                  </h4>
                 </div>
-              </div>
-              <div className="continue-info">
-                <span className="continue-number">
-                  {type === "Manga"
-                    ? `Chapter ${nextNum}`
-                    : item.is_single_movie
-                      ? "Movie"
-                      : (type === "Movies" || item.type === "Movies" || (item.season && item.season > 1))
-                        ? `Season ${nextSeason} Ep ${nextNum}`
-                        : `Episode ${nextNum}`}
-                </span>
-                <h4 className="continue-title" title={item.title}>
-                  {item.title}
-                </h4>
-              </div>
+              </ToastSurface>
             </div>
           );
         })}

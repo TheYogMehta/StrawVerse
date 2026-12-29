@@ -155,7 +155,10 @@ export function Button({
         <LiquiGlass
           {...BUTTON_GLASS}
           {...glass}
-          contentClassName={glassButtonContentVariants({ variant, size })}
+          contentClassName={cn(
+            glassButtonContentVariants({ variant, size }),
+            glass?.contentClassName,
+          )}
         />
       }
     />

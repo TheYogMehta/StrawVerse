@@ -124,20 +124,17 @@
 .search-form {
   display: flex;
   align-items: center;
-  background-color: var(--bg-secondary);
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  overflow: hidden;
+  background-color: transparent;
+  border-radius: 0;
+  border: none;
+  overflow: visible;
   width: 340px;
   max-width: 100%;
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
 }
 
 .search-form:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .search-input {
@@ -592,16 +589,16 @@ html[style*="--catalog-card-max-height"] .img-container img {
 }
 
 .media-card {
-  background: var(--bg-secondary);
-  border: 1px solid var(--border);
+  background: transparent;
+  border: none;
   cursor: pointer;
   user-select: none;
-  overflow: hidden;
-  contain: content;
+  overflow: visible;
+  contain: none;
   position: relative;
   display: flex;
   flex-direction: column;
-  border-radius: 12px;
+  border-radius: 18px;
   height: 100%;
   container-type: inline-size;
   container-name: media-card;
@@ -693,12 +690,6 @@ html[style*="--catalog-columns: 12"] .img-container {
   }
 }
 
-@media (hover: hover) {
-  .media-card:hover {
-    border-color: rgba(255, 255, 255, 0.2);
-  }
-}
-
 .media-card.is-reorderable {
   cursor: grab;
 }
@@ -747,15 +738,15 @@ html[style*="--catalog-columns: 12"] .img-container {
 }
 
 .indicator-badge {
-  position: absolute;
-  top: var(--corner-offset, 4px);
-  left: var(--corner-offset, 4px);
+  position: relative;
   background-color: rgba(15, 15, 20, 0.85);
   color: #fff;
-  font-size: var(--badge-font-size, 11px);
+  font-size: clamp(7px, 4.2cqw, 12.5px);
   font-weight: 700;
-  padding: var(--badge-padding-v, 4px) var(--badge-padding-h, 8px);
-  border-radius: 20px;
+  height: 5%;
+  min-height: 0;
+  padding: 0 clamp(4px, 2.2cqw, 9px);
+  border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.15);
   display: inline-flex;
   align-items: center;
@@ -769,10 +760,10 @@ html[style*="--catalog-columns: 12"] .img-container {
 }
 
 .indicator-badge svg {
-  width: var(--badge-icon-size, 12px);
-  height: var(--badge-icon-size, 12px);
-  max-width: var(--badge-icon-size, 12px);
-  max-height: var(--badge-icon-size, 12px);
+  height: 60%;
+  width: auto;
+  max-height: 60%;
+  max-width: none;
   flex-shrink: 0;
   display: block;
 }
@@ -783,18 +774,20 @@ html[style*="--catalog-columns: 12"] .img-container {
 
 .card-badges-container {
   position: absolute;
-  top: var(--corner-offset, 4px);
-  left: var(--corner-offset, 4px);
+  inset: 0;
+  padding-left: var(--corner-offset, 4px);
+  padding-right: var(--corner-offset, 4px);
   display: flex;
   flex-direction: column;
   gap: 3px;
   align-items: flex-start;
+  justify-content: flex-start;
   z-index: 2;
-  max-width: calc(
-    100% - (var(--corner-offset, 4px) * 2) - (var(--card-btn-size, 24px) * 2) -
-      var(--action-gap, 4px) - 4px
-  );
   pointer-events: none;
+}
+
+.card-badges-container > :first-child {
+  margin-top: var(--corner-offset, 4px);
 }
 
 .card-badges-container .indicator-badge {
@@ -828,13 +821,46 @@ html[style*="--catalog-columns: 12"] .img-container {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 
-.card-info {
-  padding: 12px 14px 16px 14px;
+/* Unified Liqui Toast Card Layout (Home, Discover, Filters) */
+.discover-toast-surface {
+  height: 100%;
+}
+
+.discover-toast-header {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  flex-grow: 1;
-  justify-content: space-between;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 2px 2px 0 2px;
+}
+
+.discover-toast-title {
+  font-size: var(--catalog-title-font-size, 13px);
+  font-weight: 700;
+  letter-spacing: -0.005em;
+  line-height: 1.35;
+  max-height: calc(1.35em * var(--catalog-title-lines, 2));
+  color: var(--lq-text, var(--text-main));
+  width: 100%;
+}
+
+html[data-compact-long-titles="true"] .discover-toast-title {
+  font-size: calc(var(--catalog-title-font-size, 13px) * 2);
+  line-height: 1.2;
+  max-height: calc(1.2em * var(--catalog-title-lines, 2));
+}
+
+html[data-compact-long-titles="true"] .indicator-badge {
+  height: 10%;
+  font-size: clamp(10px, 7.6cqw, 22px);
+  padding: 0 clamp(6px, 3.6cqw, 14px);
+}
+
+html[data-compact-long-titles="true"] .card-top-actions .card-tag-btn.card-liqui-btn {
+  height: 10%;
+}
+
+.discover-toast-image {
+  border-radius: 10px;
 }
 
 .card-title {
@@ -1249,10 +1275,11 @@ html[style*="--catalog-columns: 12"] .img-container {
   width: 220px;
   flex-shrink: 0;
   cursor: pointer;
-  border-radius: 12px;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  transition: var(--transition);
+  border-radius: 18px;
+  overflow: visible;
+  background: transparent;
+  border: none;
+  transition: transform 0.15s ease;
   display: flex;
   flex-direction: column;
 }
@@ -1260,8 +1287,6 @@ html[style*="--catalog-columns: 12"] .img-container {
 @media (hover: hover) {
   .continue-card:hover {
     transform: translateY(-4px);
-    border-color: var(--accent);
-    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
   }
 
   .continue-card:hover .continue-play-overlay {
@@ -1282,6 +1307,7 @@ html[style*="--catalog-columns: 12"] .img-container {
   width: 100%;
   height: 124px;
   overflow: hidden;
+  border-radius: 10px;
   background-color: var(--bg-tertiary);
 }
 
@@ -1331,11 +1357,10 @@ html[style*="--catalog-columns: 12"] .img-container {
 }
 
 .continue-info {
-  padding: 12px;
+  padding: 2px 2px 0 2px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  background-color: rgba(22, 24, 31, 0.5);
+  gap: 2px;
   flex-grow: 1;
 }
 
@@ -1986,12 +2011,19 @@ html[style*="--catalog-columns: 12"] .img-container {
 
 .card-top-actions {
   position: absolute;
-  top: var(--corner-offset, 4px);
-  right: var(--corner-offset, 4px);
+  inset: 0;
+  padding-right: var(--corner-offset, 4px);
   z-index: 10;
   display: flex;
-  align-items: center;
+  justify-content: flex-end;
+  align-items: flex-start;
   gap: var(--action-gap, 4px);
+  pointer-events: none;
+}
+
+.card-top-actions > * {
+  pointer-events: auto;
+  margin-top: var(--corner-offset, 4px);
 }
 
 .card-top-actions .card-remove-btn,
@@ -1999,6 +2031,31 @@ html[style*="--catalog-columns: 12"] .img-container {
   position: static;
   opacity: 1;
   transform: scale(1);
+}
+
+.card-top-actions .card-tag-btn.card-liqui-btn {
+  height: 5%;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 10px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  overflow: visible;
+}
+
+.card-top-actions .card-tag-btn.card-liqui-btn svg {
+  height: 62%;
+  width: auto;
+  max-height: 62%;
+  max-width: none;
+  display: block;
 }
 
 .media-card:hover .card-top-actions .card-tag-btn,

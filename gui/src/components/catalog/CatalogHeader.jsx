@@ -1,6 +1,6 @@
 import { Download, Search, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Field, FieldControl } from "@/components/ui/field";
 import Dropdown from "../common/Dropdown";
 
 export default function CatalogHeader({
@@ -59,20 +59,21 @@ export default function CatalogHeader({
       <div className="header-search-section">
         <div className="search-and-filter-wrapper flex items-center gap-2">
           <form onSubmit={onSearchSubmit} className="search-form flex items-center gap-2">
-            <Input
-              type="text"
-              placeholder={
-                provider === "mal" && catalogSource?.startsWith("unique:")
-                  ? `Search unmapped ${type.toLowerCase()}...`
-                  : type === "Movies"
-                    ? "Search Movies & Series..."
-                    : `Search ${type}...`
-              }
-              value={searchQuery}
-              onChange={(e) => onSearchQueryChange(e.target.value)}
-              start={<Search size={16} className="opacity-65" />}
-              className="min-w-[240px] flex-1"
-            />
+            <Field className="min-w-[240px] flex-1">
+              <FieldControl
+                type="text"
+                placeholder={
+                  provider === "mal" && catalogSource?.startsWith("unique:")
+                    ? `Search unmapped ${type.toLowerCase()}...`
+                    : type === "Movies"
+                      ? "Search Movies & Series..."
+                      : `Search ${type}...`
+                }
+                value={searchQuery}
+                onChange={(e) => onSearchQueryChange(e.target.value)}
+                start={<Search size={16} className="opacity-65" />}
+              />
+            </Field>
           </form>
           {showFilterToggle && onToggleFilter && (
             <Button

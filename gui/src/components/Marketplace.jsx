@@ -15,6 +15,15 @@ import Swal from "sweetalert2";
 import { swalSuccess, swalError, swalConfirm } from "../utils/swal";
 import Dropdown from "./common/Dropdown";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogActions,
+} from "@/components/ui/dialog";
+import { Field, FieldControl, FieldError } from "@/components/ui/field";
+import { openConfirmDialog } from "./custom/confirmDialogStore";
 import "./css/Marketplace.css";
 
 export default function Marketplace({ initialType }) {
@@ -408,60 +417,73 @@ export default function Marketplace({ initialType }) {
     }
   };
 
-  const handleAddRepository = async () => {
-    const { value: url } = await Swal.fire({
-      background: "var(--bg-secondary)",
-      color: "var(--text-main)",
-      title: "Add Extension Repository",
-      html: `
-        <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 12px; line-height: 1.5;">
-          Enter a GitHub repository link or a direct raw URL to <code>marketplace.json</code>.
-          Extensions will be installed under <code>/${activeType}/&lt;OWNER&gt;/</code>.
-        </p>
-      `,
-      input: "url",
-      inputPlaceholder: "https://github.com/username/my-strawverse-extensions",
-      showCancelButton: true,
-      confirmButtonText: "Add Repository",
-      confirmButtonColor: "var(--accent)",
-      cancelButtonColor: "var(--bg-tertiary)",
-      inputValidator: (value) => {
-        if (!value || !value.trim()) {
-          return "Please enter a valid repository URL!";
-        }
-      },
-    });
+  const [showAddRepoDialog, setShowAddRepoDialog] = useState(false);
+  const [newRepoUrl, setNewRepoUrl] = useState("");
+  const [newRepoError, setNewRepoError] = useState("");
+  const [addingRepo, setAddingRepo] = useState(false);
 
-    if (url) {
-      try {
-        setLoading(true);
-        let res = null;
-        if (window.sharedStateAPI && window.sharedStateAPI.addExtensionRepo) {
-          res = await window.sharedStateAPI.addExtensionRepo(url.trim());
-        } else {
-          const resp = await fetch("/api/marketplace/repos", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ url: url.trim() }),
-          });
-          res = await resp.json();
-          if (res.error) throw new Error(res.error);
-        }
+  const handleAddRepository = () => {
+    setNewRepoUrl("");
+    setNewRepoError("");
+    setShowAddRepoDialog(true);
+  };
 
-        if (res && res.success) {
-          swalSuccess(
-            "Repository Added!",
-            `Successfully loaded extensions from @${res.repo?.owner || "creator"}.`,
-          );
-          fetchMarketplace();
-        } else {
-          swalError("Failed to Add Repository", res?.error || "Unknown error");
-        }
-      } catch (err) {
-        swalError("Failed to Add Repository", err.message);
-      } finally {
-        setLoading(false);
+  const handleSubmitAddRepository = async (e) => {
+    if (e) e.preventDefault();
+    const trimmed = newRepoUrl.trim();
+    if (!trimmed) {
+      setNewRepoError("Please enter a valid repository URL!");
+      return;
+    }
+
+    setNewRepoError("");
+    setAddingRepo(true);
+    try {
+      setLoading(true);
+      let res = null;
+      if (window.sharedStateAPI && window.sharedStateAPI.addExtensionRepo) {
+        res = await window.sharedStateAPI.addExtensionRepo(trimmed);
+      } else {
+        const resp = await fetch("/api/marketplace/repos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: trimmed }),
+        });
+        res = await resp.json();
+        if (res.error) throw new Error(res.error);
       }
+
+      setShowAddRepoDialog(false);
+      if (res && res.success) {
+        openConfirmDialog({
+          title: "Repository Added!",
+          text: `Successfully loaded extensions from @${res.repo?.owner || "creator"}.`,
+          confirmText: "OK",
+          cancelText: null,
+          variant: "glass",
+        });
+        fetchMarketplace();
+      } else {
+        openConfirmDialog({
+          title: "Failed to Add Repository",
+          text: res?.error || "Unknown error",
+          confirmText: "OK",
+          cancelText: null,
+          variant: "danger",
+        });
+      }
+    } catch (err) {
+      setShowAddRepoDialog(false);
+      openConfirmDialog({
+        title: "Failed to Add Repository",
+        text: err.message,
+        confirmText: "OK",
+        cancelText: null,
+        variant: "danger",
+      });
+    } finally {
+      setAddingRepo(false);
+      setLoading(false);
     }
   };
 
@@ -1034,6 +1056,58 @@ export default function Marketplace({ initialType }) {
           </div>
         </div>
       )}
+
+      <Dialog
+        open={showAddRepoDialog}
+        onOpenChange={(open) => {
+          if (!addingRepo) setShowAddRepoDialog(open);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogTitle>Add Extension Repository</DialogTitle>
+          <DialogDescription>
+            Enter a GitHub repository link or a direct raw URL to{" "}
+            <code>marketplace.json</code>. Extensions will be installed under{" "}
+            <code>/{activeType}/&lt;OWNER&gt;/</code>.
+          </DialogDescription>
+          <form onSubmit={handleSubmitAddRepository} className="mt-4">
+            <Field invalid={Boolean(newRepoError)}>
+              <FieldControl
+                type="url"
+                placeholder="https://github.com/username/my-strawverse-extensions"
+                value={newRepoUrl}
+                onChange={(e) => {
+                  setNewRepoUrl(e.target.value);
+                  if (newRepoError) setNewRepoError("");
+                }}
+                autoFocus
+                disabled={addingRepo}
+              />
+              {newRepoError && <FieldError>{newRepoError}</FieldError>}
+            </Field>
+            <DialogActions>
+              <Button
+                type="button"
+                variant="glass"
+                size="sm"
+                disabled={addingRepo}
+                onClick={() => setShowAddRepoDialog(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="accent"
+                size="sm"
+                disabled={addingRepo}
+                onClick={handleSubmitAddRepository}
+              >
+                {addingRepo ? "Adding..." : "Add Repository"}
+              </Button>
+            </DialogActions>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

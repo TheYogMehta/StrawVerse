@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { apiPost, formatProviderLabel } from "../utils/common";
 import { swalError, swalSuccess } from "../utils/swal";
+import { Button } from "@/components/ui/button";
 import "./css/Catalog.css";
 import "./css/ScheduleView.css";
 
@@ -277,27 +278,31 @@ export default function ScheduleView({ onSelectMedia }) {
     >
       <div className="catalog-sticky-top">
         <header className="catalog-header">
-        <div className="header-left-section">
-          <div className="header-title-group">
-            <h1 className="catalog-title">Schedule</h1>
-            <div className="discover-sub-tabs">
-              <button
-                type="button"
-                onClick={() => setTab("autocheck")}
-                className={`discover-sub-tab ${tab === "autocheck" ? "active" : ""}`}
-              >
-                Auto-Check Queue ({autoCheck.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab("upcoming")}
-                className={`discover-sub-tab ${tab === "upcoming" ? "active" : ""}`}
-              >
-                Airing Schedule ({upcoming.length})
-              </button>
+          <div className="header-left-section">
+            <div className="header-title-group">
+              <h1 className="catalog-title">Schedule</h1>
             </div>
           </div>
-        </div>
+          <div className="header-search-section schedule-header-actions">
+            <div className="flex w-full flex-wrap items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant={tab === "autocheck" ? "accent" : "glass"}
+                size="sm"
+                onClick={() => setTab("autocheck")}
+              >
+                Auto-Check Queue ({autoCheck.length})
+              </Button>
+              <Button
+                type="button"
+                variant={tab === "upcoming" ? "accent" : "glass"}
+                size="sm"
+                onClick={() => setTab("upcoming")}
+              >
+                Airing Schedule ({upcoming.length})
+              </Button>
+            </div>
+          </div>
         </header>
       </div>
 

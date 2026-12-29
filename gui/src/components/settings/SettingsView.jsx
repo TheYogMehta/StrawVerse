@@ -286,6 +286,7 @@ export default function SettingsView({
   const [mangaReaderWidth, setMangaReaderWidth] = useState(800);
   const [catalogTitleFontSize, setCatalogTitleFontSize] = useState(14);
   const [catalogTitleLines, setCatalogTitleLines] = useState(2);
+  const [compactLongSeriesNames, setCompactLongSeriesNames] = useState(false);
   const [catalogColumns, setCatalogColumns] = useState("auto");
   const [catalogCardMaxHeight, setCatalogCardMaxHeight] = useState("auto");
   const [themePreset, setThemePreset] = useState("default");
@@ -358,6 +359,12 @@ export default function SettingsView({
     const lines = parseInt(val, 10) || 2;
     setCatalogTitleLines(lines);
     applyThemeVars({ catalogTitleLines: lines });
+  };
+
+  const handleCompactLongSeriesNamesChange = (checked) => {
+    const enabled = Boolean(checked);
+    setCompactLongSeriesNames(enabled);
+    applyThemeVars({ compactLongSeriesNames: enabled });
   };
 
   const handleCatalogColumnsChange = (val) => {
@@ -1506,6 +1513,7 @@ export default function SettingsView({
           s.catalogTitleLines !== undefined
             ? parseInt(s.catalogTitleLines, 10)
             : 2;
+        const compactLongVal = Boolean(s.compactLongSeriesNames);
         const columnsVal = s.catalogColumns || "auto";
         const cardMaxHeightVal = s.catalogCardMaxHeight || "auto";
         const presetVal = s.themePreset || "default";
@@ -1517,6 +1525,7 @@ export default function SettingsView({
 
         setCatalogTitleFontSize(fontSizeVal);
         setCatalogTitleLines(linesVal);
+        setCompactLongSeriesNames(compactLongVal);
         setCatalogColumns(columnsVal);
         setCatalogCardMaxHeight(cardMaxHeightVal);
         setThemePreset(presetVal);
@@ -1831,6 +1840,11 @@ export default function SettingsView({
         : 2)
     )
       dirty.catalogTitleLines = catalogTitleLines;
+    if (
+      Boolean(compactLongSeriesNames) !==
+      Boolean(settings.compactLongSeriesNames)
+    )
+      dirty.compactLongSeriesNames = Boolean(compactLongSeriesNames);
     if (catalogColumns !== (settings.catalogColumns || "auto"))
       dirty.catalogColumns = catalogColumns;
     if (catalogCardMaxHeight !== (settings.catalogCardMaxHeight || "auto"))
@@ -2010,6 +2024,8 @@ export default function SettingsView({
         (settings.catalogTitleLines !== undefined
           ? parseInt(settings.catalogTitleLines, 10)
           : 2) ||
+      Boolean(compactLongSeriesNames) !==
+        Boolean(settings.compactLongSeriesNames) ||
       catalogColumns !== (settings.catalogColumns || "auto") ||
       catalogCardMaxHeight !== (settings.catalogCardMaxHeight || "auto") ||
       themePreset !== (settings.themePreset || "default") ||
@@ -2081,6 +2097,7 @@ export default function SettingsView({
     mangaReaderWidth,
     catalogTitleFontSize,
     catalogTitleLines,
+    compactLongSeriesNames,
     catalogColumns,
     catalogCardMaxHeight,
     themePreset,
@@ -2433,6 +2450,16 @@ export default function SettingsView({
                       { value: "4", label: "4 Lines" },
                     ]}
                     minWidth={200}
+                  />
+                </SettingsRow>
+
+                <SettingsRow
+                  label="BIG Discovery"
+                  desc="Tries to shorten long titles and makes titles, the + button, and episode badges 2× the normal size"
+                >
+                  <Switch
+                    checked={Boolean(compactLongSeriesNames)}
+                    onCheckedChange={handleCompactLongSeriesNamesChange}
                   />
                 </SettingsRow>
 

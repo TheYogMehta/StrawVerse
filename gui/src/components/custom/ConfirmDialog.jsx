@@ -49,14 +49,16 @@ export function ConfirmDialogHost() {
           </AlertDialogDescription>
         ) : null}
         <AlertDialogActions>
-          <Button
-            type="button"
-            variant="glass"
-            size="sm"
-            onClick={() => settleConfirmDialog(false)}
-          >
-            {state.cancelText || "Cancel"}
-          </Button>
+          {state.cancelText ? (
+            <Button
+              type="button"
+              variant="glass"
+              size="sm"
+              onClick={() => settleConfirmDialog(false)}
+            >
+              {state.cancelText}
+            </Button>
+          ) : null}
           <Button
             type="button"
             variant={state.variant || "danger"}

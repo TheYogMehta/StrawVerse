@@ -8,6 +8,7 @@
 
 .market-header {
   margin-bottom: 16px;
+  width: 100%;
 }
 
 .market-header-row {
@@ -15,6 +16,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  width: 100%;
 }
 
 .market-title {
@@ -356,7 +358,9 @@
 .market-header-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 10px;
+  margin-left: auto;
 }
 
 .market-card-title-row {

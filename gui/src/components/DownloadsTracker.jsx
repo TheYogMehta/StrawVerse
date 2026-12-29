@@ -174,9 +174,16 @@ export default function DownloadsTracker() {
   };
 
   const activeEpids = new Set(activeTasks.map((task) => String(task.epid)));
-  const downloadedItems = subgenItems.filter(
+  const completedDownloadItems = subgenItems.filter(
     (item) =>
       item.downloadState === "completed" && !activeEpids.has(item.epid),
+  );
+  const activeSubtitleItems = completedDownloadItems.filter(
+    (item) =>
+      !["done", "fallback_used", "failed"].includes(item.subGen?.phase),
+  );
+  const historySubtitleItems = completedDownloadItems.filter((item) =>
+    ["done", "failed"].includes(item.subGen?.phase),
   );
 
   return (
@@ -372,11 +379,42 @@ export default function DownloadsTracker() {
         </div>
       )}
 
-      {downloadedItems.length > 0 && (
+      {activeSubtitleItems.length > 0 && (
         <section className="queue-section">
-          <h2 className="queue-title">Subtitles ({downloadedItems.length})</h2>
+          <h2 className="queue-title">
+            Subtitles ({activeSubtitleItems.length})
+          </h2>
           <div className="queue-list">
-            {downloadedItems.map((item) => (
+            {activeSubtitleItems.map((item) => (
+              <div key={item.epid} className="active-panel glass-panel">
+                <div className="active-header">
+                  <span className="active-caption">
+                    {item.season != null ? `S${item.season} ` : ""}
+                    {item.epNum !== "" ? `EP ${item.epNum} ` : ""}
+                    {item.title}
+                  </span>
+                  <span className="active-percentage">{item.downloadPct}%</span>
+                </div>
+                <div className="progress-bg">
+                  <div
+                    className="progress-fill"
+                    style={{ width: `${item.downloadPct}%` }}
+                  />
+                </div>
+                <SubtitleProgress item={item} />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {historySubtitleItems.length > 0 && (
+        <section className="queue-section">
+          <h2 className="queue-title">
+            History ({historySubtitleItems.length})
+          </h2>
+          <div className="queue-list">
+            {historySubtitleItems.map((item) => (
               <div key={item.epid} className="active-panel glass-panel">
                 <div className="active-header">
                   <span className="active-caption">

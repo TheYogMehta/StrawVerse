@@ -16,6 +16,8 @@ import {
   SearchX,
   EyeOff,
 } from "lucide-react";
+import { ToastSurface } from "../ui/toast";
+import { Button } from "../ui/button";
 
 const getProxiedImageUrl = (url, item) => {
   if (!url) return "/images/image-404.png";
@@ -72,6 +74,44 @@ export default function CatalogGrid({
 }) {
   const [loadingStatusText, setLoadingStatusText] = useState("");
   const [pageInput, setPageInput] = useState(String(currentPage || 1));
+  const [compactLongTitles, setCompactLongTitles] = useState(() =>
+    typeof document !== "undefined"
+      ? document.documentElement.getAttribute("data-compact-long-titles") ===
+        "true"
+      : false,
+  );
+
+  useEffect(() => {
+    const onCompactChange = (e) => {
+      if (typeof e?.detail?.enabled === "boolean") {
+        setCompactLongTitles(e.detail.enabled);
+      } else {
+        setCompactLongTitles(
+          document.documentElement.getAttribute("data-compact-long-titles") ===
+            "true",
+        );
+      }
+    };
+    window.addEventListener(
+      "strawverse-compact-titles-change",
+      onCompactChange,
+    );
+    return () =>
+      window.removeEventListener(
+        "strawverse-compact-titles-change",
+        onCompactChange,
+      );
+  }, []);
+
+  const getDisplayTitle = (rawTitle) => {
+    const t = String(rawTitle || "");
+    if (!compactLongTitles || t.length <= 32) return t;
+    const colonIdx = t.indexOf(":");
+    if (colonIdx > 0) {
+      return t.slice(0, colonIdx).trim();
+    }
+    return t;
+  };
 
   useEffect(() => {
     setPageInput(String(currentPage || 1));
@@ -147,6 +187,199 @@ export default function CatalogGrid({
     );
   }
 
+  const renderCardImage = (item) => (
+    <div className="img-container discover-toast-image">
+      <img
+        src={getProxiedImageUrl(
+          item.mal_image || item.image || item.scraper_image,
+          item,
+        )}
+        alt={item.title}
+        className="media-img"
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        onError={(e) => {
+          e.target.onerror = null;
+          e.target.src = "/images/image-404.png";
+        }}
+      />
+
+      <div className="card-top-actions">
+        {(() => {
+          const tagInfo = getItemTagInfo ? getItemTagInfo(item) : null;
+          const tags = tagInfo?.tags || [];
+          const isTagged = tags.length > 0;
+
+          return (
+            <Button
+              variant={isTagged ? "accent" : "glass"}
+              size="sm"
+              glass={{
+                radius: 10,
+                blur: 1,
+                refraction: 45,
+                bezel: 10,
+                contentClassName:
+                  "!px-2 !py-0 !gap-0 h-full flex items-center justify-center",
+              }}
+              className={`card-tag-btn card-liqui-btn ${isTagged ? "is-tagged" : ""}`}
+              title={
+                isTagged
+                  ? `Tagged: ${tags.join(", ")} (Click to edit tag)`
+                  : "Add tag to Library"
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onOpenTagModal) onOpenTagModal(e, item);
+              }}
+            >
+              {isTagged ? <Bookmark className="bookmark-icon" /> : <Plus />}
+            </Button>
+          );
+        })()}
+
+        {provider !== "local" && onToggleHidden && (
+          <button
+            className="card-tag-btn"
+            title={isHiddenView ? "Unhide from Filters" : "Hide from Filters"}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleHidden(item);
+            }}
+          >
+            {isHiddenView ? <Eye size={14} /> : <EyeOff size={14} />}
+          </button>
+        )}
+
+        {provider === "local" && handleRemoveFromLibrary && (
+          <button
+            className="card-remove-btn"
+            title="Remove from Library"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleRemoveFromLibrary(item);
+            }}
+          >
+            <X size={14} />
+          </button>
+        )}
+      </div>
+
+      {/* Indicator badges for downloaded, schedule, watched progress, or completed */}
+      <div className="card-badges-container">
+        {item.Downloaded &&
+          item.Downloaded.length > 0 &&
+          (() => {
+            const isSingleMovieCard =
+              type === "Movies" &&
+              (item.isSingleMovie === true ||
+                (item.isSingleMovie !== false &&
+                  String(item.type || "").toLowerCase() === "movie" &&
+                  item.Downloaded.length === 1));
+            const unit = type === "Manga" ? "Chs" : "Eps";
+            const have = item.Downloaded.length;
+            const total = Number(item.totalEpisodes) || 0;
+            const allDownloaded = total > 0 && have >= total;
+            return (
+              <div
+                className="indicator-badge"
+                title={
+                  allDownloaded
+                    ? `All ${total} ${unit.toLowerCase()} downloaded`
+                    : total > 0
+                      ? `${have} of ${total} ${unit.toLowerCase()} downloaded`
+                      : `${have} ${unit.toLowerCase()} downloaded`
+                }
+              >
+                {allDownloaded ? (
+                  <CheckCircle size={12} className="u-style-16" />
+                ) : (
+                  <Download size={12} className="u-style-16" />
+                )}
+                {isSingleMovieCard
+                  ? "Movie"
+                  : total > 0
+                    ? `${Math.min(have, total)}/${total} ${unit}`
+                    : `${have} ${unit}`}
+              </div>
+            );
+          })()}
+
+        {item.nextEpisodeIn && (
+          <div
+            className="indicator-badge schedule-badge"
+            title="Next release countdown"
+          >
+            <Film size={12} className="u-style-16" />
+            {item.nextEpisodeIn}
+          </div>
+        )}
+
+        {(() => {
+          const isSingleMovieCard =
+            type === "Movies" &&
+            (item.isSingleMovie === true ||
+              String(item.type || "").toLowerCase() === "movie");
+
+          if (item.isCompleted || item.malStatus === "completed") {
+            return (
+              <div
+                className="indicator-badge completed-badge"
+                title={
+                  isSingleMovieCard
+                    ? "Watched"
+                    : `Completed${
+                        item.watched
+                          ? ` (${type === "Manga" ? "Ch " : "Ep "}${item.watched}${item.totalEpisodes ? `/${item.totalEpisodes}` : ""})`
+                          : ""
+                      }`
+                }
+              >
+                <CheckCircle size={12} className="u-style-16" />
+                {isSingleMovieCard
+                  ? "Watched"
+                  : `Completed${
+                      item.watched > 0
+                        ? ` (${item.totalEpisodes > 0 ? `${item.watched}/${item.totalEpisodes}` : `${type === "Manga" ? "Ch " : "Ep "}${item.watched}`})`
+                        : ""
+                    }`}
+              </div>
+            );
+          }
+          if (
+            item.watched !== undefined &&
+            item.watched !== null &&
+            item.watched > 0
+          ) {
+            return (
+              <div
+                className="indicator-badge watched-badge"
+                title={
+                  isSingleMovieCard
+                    ? "In Progress"
+                    : `${type === "Manga" ? "Read" : "Watched"}: ${type === "Manga" ? "Ch " : "Ep "}${item.watched}${item.totalEpisodes ? `/${item.totalEpisodes}` : ""}`
+                }
+              >
+                {type === "Manga" ? (
+                  <BookOpen size={12} className="u-style-16" />
+                ) : (
+                  <Eye size={12} className="u-style-16" />
+                )}
+                {isSingleMovieCard
+                  ? "In Progress"
+                  : item.totalEpisodes > 0
+                    ? `${item.watched}/${item.totalEpisodes}`
+                    : `${type === "Manga" ? "Ch " : "Ep "}${item.watched}`}
+              </div>
+            );
+          }
+          return null;
+        })()}
+      </div>
+    </div>
+  );
+
   return (
     <div className="content-container">
       {infiniteScroll && loadedPageStart > 1 && (
@@ -189,199 +422,26 @@ export default function CatalogGrid({
             onTouchMove={canReorder ? handleTouchMove : undefined}
             onTouchEnd={canReorder ? handleTouchEnd : undefined}
             onClick={() => handleMediaClick(item)}
-            className={`media-card ${canReorder ? "is-reorderable" : ""} ${canReorder && draggedIndex === index ? "is-dragging" : ""} ${canReorder && dragOverIndex === index ? "is-drag-over" : ""}`}
-            title={canReorder ? "Hold & drag to reorder title" : undefined}
+            className={`media-card discover-toast-card ${canReorder ? "is-reorderable" : ""} ${canReorder && draggedIndex === index ? "is-dragging" : ""} ${canReorder && dragOverIndex === index ? "is-drag-over" : ""}`}
+            title={
+              canReorder
+                ? "Hold & drag to reorder title"
+                : compactLongTitles
+                  ? item.title
+                  : undefined
+            }
           >
-            <div className="img-container">
-              <img
-                src={getProxiedImageUrl(
-                  item.mal_image || item.image || item.scraper_image,
-                  item,
-                )}
-                alt={item.title}
-                className="media-img"
-                loading="lazy"
-                decoding="async"
-                draggable={false}
-                onError={(e) => {
-                  e.target.onerror = null;
-                  e.target.src = "/images/image-404.png";
-                }}
-              />
-
-              <div className="card-top-actions">
-                {(() => {
-                  const tagInfo = getItemTagInfo ? getItemTagInfo(item) : null;
-                  const tags = tagInfo?.tags || [];
-                  const isTagged = tags.length > 0;
-
-                  return (
-                    <button
-                      className={`card-tag-btn ${isTagged ? "is-tagged" : ""}`}
-                      title={
-                        isTagged
-                          ? `Tagged: ${tags.join(", ")} (Click to edit tag)`
-                          : "Add tag to Library"
-                      }
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (onOpenTagModal) onOpenTagModal(e, item);
-                      }}
-                    >
-                      {isTagged ? (
-                        <Bookmark size={14} className="bookmark-icon" />
-                      ) : (
-                        <Plus size={14} />
-                      )}
-                    </button>
-                  );
-                })()}
-
-                {provider !== "local" && onToggleHidden && (
-                  <button
-                    className="card-tag-btn"
-                    title={
-                      isHiddenView ? "Unhide from Filters" : "Hide from Filters"
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleHidden(item);
-                    }}
-                  >
-                    {isHiddenView ? <Eye size={14} /> : <EyeOff size={14} />}
-                  </button>
-                )}
-
-                {provider === "local" && handleRemoveFromLibrary && (
-                  <button
-                    className="card-remove-btn"
-                    title="Remove from Library"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleRemoveFromLibrary(item);
-                    }}
-                  >
-                    <X size={14} />
-                  </button>
-                )}
+            <ToastSurface className="discover-toast-surface">
+              {renderCardImage(item)}
+              <div className="discover-toast-header">
+                <h4
+                  className="card-title discover-toast-title"
+                  title={item.title}
+                >
+                  {getDisplayTitle(item.title)}
+                </h4>
               </div>
-
-              {/* Indicator badges for downloaded, schedule, watched progress, or completed */}
-              <div className="card-badges-container">
-                {item.Downloaded &&
-                  item.Downloaded.length > 0 &&
-                  (() => {
-                    const isSingleMovieCard =
-                      type === "Movies" &&
-                      (item.isSingleMovie === true ||
-                        (item.isSingleMovie !== false &&
-                          String(item.type || "").toLowerCase() === "movie" &&
-                          item.Downloaded.length === 1));
-                    const unit = type === "Manga" ? "Chs" : "Eps";
-                    const have = item.Downloaded.length;
-                    const total = Number(item.totalEpisodes) || 0;
-                    const allDownloaded = total > 0 && have >= total;
-                    return (
-                      <div
-                        className="indicator-badge"
-                        title={
-                          allDownloaded
-                            ? `All ${total} ${unit.toLowerCase()} downloaded`
-                            : total > 0
-                              ? `${have} of ${total} ${unit.toLowerCase()} downloaded`
-                              : `${have} ${unit.toLowerCase()} downloaded`
-                        }
-                      >
-                        {allDownloaded ? (
-                          <CheckCircle size={12} className="u-style-16" />
-                        ) : (
-                          <Download size={12} className="u-style-16" />
-                        )}
-                        {isSingleMovieCard
-                          ? "Movie"
-                          : total > 0
-                            ? `${Math.min(have, total)}/${total} ${unit}`
-                            : `${have} ${unit}`}
-                      </div>
-                    );
-                  })()}
-
-                {item.nextEpisodeIn && (
-                  <div
-                    className="indicator-badge schedule-badge"
-                    title="Next release countdown"
-                  >
-                    <Film size={12} className="u-style-16" />
-                    {item.nextEpisodeIn}
-                  </div>
-                )}
-
-                {(() => {
-                  const isSingleMovieCard =
-                    type === "Movies" &&
-                    (item.isSingleMovie === true ||
-                      String(item.type || "").toLowerCase() === "movie");
-
-                  if (item.isCompleted || item.malStatus === "completed") {
-                    return (
-                      <div
-                        className="indicator-badge completed-badge"
-                        title={
-                          isSingleMovieCard
-                            ? "Watched"
-                            : `Completed${
-                                item.watched
-                                  ? ` (${type === "Manga" ? "Ch " : "Ep "}${item.watched}${item.totalEpisodes ? `/${item.totalEpisodes}` : ""})`
-                                  : ""
-                              }`
-                        }
-                      >
-                        <CheckCircle size={12} className="u-style-16" />
-                        {isSingleMovieCard
-                          ? "Watched"
-                          : `Completed${
-                              item.watched > 0
-                                ? ` (${item.totalEpisodes > 0 ? `${item.watched}/${item.totalEpisodes}` : `${type === "Manga" ? "Ch " : "Ep "}${item.watched}`})`
-                                : ""
-                            }`}
-                      </div>
-                    );
-                  }
-                  if (
-                    item.watched !== undefined &&
-                    item.watched !== null &&
-                    item.watched > 0
-                  ) {
-                    return (
-                      <div
-                        className="indicator-badge watched-badge"
-                        title={
-                          isSingleMovieCard
-                            ? "In Progress"
-                            : `${type === "Manga" ? "Read" : "Watched"}: ${type === "Manga" ? "Ch " : "Ep "}${item.watched}${item.totalEpisodes ? `/${item.totalEpisodes}` : ""}`
-                        }
-                      >
-                        {type === "Manga" ? (
-                          <BookOpen size={12} className="u-style-16" />
-                        ) : (
-                          <Eye size={12} className="u-style-16" />
-                        )}
-                        {isSingleMovieCard
-                          ? "In Progress"
-                          : item.totalEpisodes > 0
-                            ? `${item.watched}/${item.totalEpisodes}`
-                            : `${type === "Manga" ? "Ch " : "Ep "}${item.watched}`}
-                      </div>
-                    );
-                  }
-                  return null;
-                })()}
-              </div>
-            </div>
-
-            <div className="card-info">
-              <h4 className="card-title">{item.title}</h4>
-            </div>
+            </ToastSurface>
           </div>
         ))}
       </div>
