@@ -659,8 +659,8 @@ async function applySyncResponseInternal(data) {
           }
         }
 
-        // Update sync_versions for this table
-        if (timestamp != null) {
+        // Update sync_versions for this table only once all paginated chunks are applied
+        if (timestamp != null && !tableData.hasMore) {
           const rowCountRes = await mappingQueryOne(
             `SELECT COUNT(*) as count FROM "${tbl}"`,
           );
@@ -1040,17 +1040,68 @@ async function runCheckForMappingUpdates(force = false) {
   const animeTitlesReq = mainTables.anime_titles;
   delete mainTables.anime_titles;
 
+  for (const tbl of Object.keys(mainTables)) {
+    mainTables[tbl] = { ...mainTables[tbl], supportsPagination: true };
+  }
+
+  // Collect installed extension versions (using higher of installed or already-notified version)
+  const installedExtensions = {};
+  try {
+    const addProviders = (mapObj, mediaType) => {
+      if (!mapObj || typeof mapObj !== "object") return;
+      for (const p of Object.values(mapObj)) {
+        if (!p || !p.name) continue;
+        const key = `${mediaType}:${String(p.name).toLowerCase()}`;
+        if (!installedExtensions[key]) {
+          installedExtensions[key] = String(p.version || "1.0.0");
+        }
+      }
+    };
+    addProviders(global.Anime_providers, "anime");
+    addProviders(global.Manga_providers, "manga");
+
+    const { getAvailableExtensionUpdates } = require("./settings");
+    const savedUpdates = await getAvailableExtensionUpdates();
+    const isNewerVer = (aStr, bStr) => {
+      const a = String(aStr || "0").split(".").map((n) => parseInt(n, 10) || 0);
+      const b = String(bStr || "0").split(".").map((n) => parseInt(n, 10) || 0);
+      for (let i = 0; i < Math.max(a.length, b.length); i++) {
+        if ((a[i] || 0) > (b[i] || 0)) return true;
+        if ((a[i] || 0) < (b[i] || 0)) return false;
+      }
+      return false;
+    };
+    for (const upd of savedUpdates) {
+      const key = `${upd.mediaType}:${String(upd.extId || upd.extName || "").toLowerCase()}`;
+      if (installedExtensions[key] && isNewerVer(upd.version, installedExtensions[key])) {
+        installedExtensions[key] = String(upd.version);
+      }
+    }
+  } catch (_) {}
+
   try {
     const res = await fetchSyncViaWs(
       {
         tables: mainTables,
         unmapped: reqUnmapped,
+        installedExtensions,
       },
       osName,
       30000,
     );
 
     if (res.data) {
+      if (Array.isArray(res.data.extensionUpdates) && res.data.extensionUpdates.length > 0) {
+        try {
+          const { saveAvailableExtensionUpdates } = require("./settings");
+          await saveAvailableExtensionUpdates(res.data.extensionUpdates);
+          logger.info(
+            `[mappingUpdater] Stored ${res.data.extensionUpdates.length} available extension update(s) (no auto-install).`,
+          );
+        } catch (extErr) {
+          logger.warn(`[mappingUpdater] Failed saving extension updates: ${extErr.message}`);
+        }
+      }
       if (
         res.data.upToDate &&
         (!res.data.tables || Object.keys(res.data.tables).length === 0)
@@ -1058,6 +1109,36 @@ async function runCheckForMappingUpdates(force = false) {
         logger.info("[mappingUpdater] Mapping database is already up to date.");
       } else {
         const changed = await applySyncResponse(res.data);
+
+        // Drain any remaining paginated snapshot/delta pages
+        if (res.data.tables) {
+          for (const [tbl, tData] of Object.entries(res.data.tables)) {
+            let hasMore = Boolean(tData?.hasMore);
+            let nextOffset = Number(tData?.nextOffset) || 0;
+            while (hasMore) {
+              const pageRes = await fetchSyncViaWs(
+                {
+                  tables: {
+                    [tbl]: {
+                      ...(mainTables[tbl] || { timestamp: 0, count: 0 }),
+                      offset: nextOffset,
+                      supportsPagination: true,
+                    },
+                  },
+                  unmapped: {},
+                },
+                osName,
+                30000,
+              );
+              if (!pageRes?.data?.tables?.[tbl]) break;
+              await applySyncResponse(pageRes.data);
+              const pageData = pageRes.data.tables[tbl];
+              hasMore = Boolean(pageData.hasMore);
+              nextOffset = Number(pageData.nextOffset) || 0;
+            }
+          }
+        }
+
         if (changed) {
           logger.info(
             "[mappingUpdater] Mapping database sync completed successfully.",

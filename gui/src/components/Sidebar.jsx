@@ -33,6 +33,7 @@ export default function Sidebar({
   isCollapsed,
   toggleCollapse,
   developerMode: _developerMode = false,
+  extensionUpdateCount = 0,
 }) {
   const [viewportWidth, setViewportWidth] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth : 1024,
@@ -343,6 +344,26 @@ export default function Sidebar({
                   />
                   {!isCollapsed && (
                     <span className="m3-label-large truncate">{item.label}</span>
+                  )}
+                  {item.id === "marketplace" && extensionUpdateCount > 0 && (
+                    <span
+                      style={{
+                        marginLeft: isCollapsed ? 0 : "auto",
+                        minWidth: "18px",
+                        height: "18px",
+                        padding: "0 5px",
+                        borderRadius: "999px",
+                        background: "var(--accent, #6366f1)",
+                        color: "#fff",
+                        fontSize: "11px",
+                        fontWeight: 700,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      {extensionUpdateCount}
+                    </span>
                   )}
                 </button>
               );

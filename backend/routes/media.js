@@ -5994,12 +5994,18 @@ router.get("/api/image", async (req, res) => {
 
     async function fetchImageBuffer(url) {
       const resolvedHeaders = getHeaders(url);
+      const hubHeaders = String(url || "").includes(
+        "strawverse.theyogmehta.online/api/extensions/",
+      )
+        ? { "x-strawverse-client": "StrawVerse-App" }
+        : {};
       const options = {
         responseType: "arraybuffer",
         skipBypass: true,
         timeout: 12000,
         headers: {
           ...resolvedHeaders,
+          ...hubHeaders,
           Accept:
             resolvedHeaders.Accept ||
             "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",

@@ -30,6 +30,7 @@ const ALLOWED_IPC_CHANNELS = new Set([
   "download-complete",
   "download-error",
   "extention-updated",
+  "extension-updates-changed",
   "update-not-available",
   "update-download-progress",
   "update-error",

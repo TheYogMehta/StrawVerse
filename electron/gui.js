@@ -442,6 +442,7 @@ function mergeCookie(headers, dbCookieStr) {
 // the app running in the tray. Downloads and episode checks run in this process, and the
 // interface's memory is freed until the window is opened again.
 let tray = null;
+let trayMenu = null;
 let inBackground = false;
 let watchTogetherInRoom = false;
 let pendingWatchTogetherLink = null;
@@ -468,6 +469,7 @@ function showMainWindow() {
       if (tray) {
         tray.destroy();
         tray = null;
+        trayMenu = null;
       }
     }
     if (global.win.isMinimized()) global.win.restore();
@@ -479,6 +481,7 @@ function showMainWindow() {
   if (tray) {
     tray.destroy();
     tray = null;
+    trayMenu = null;
   }
   createWindow();
 }
@@ -487,15 +490,23 @@ function goToBackground(win) {
   if (!win || win.isDestroyed() || quitting) return;
   inBackground = true;
   if (!tray) {
-    tray = new Tray(appIcon.trayImage());
+    const img = appIcon.trayImage();
+    tray = new Tray(img);
     tray.setToolTip("StrawVerse (running in the background)");
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: "Open StrawVerse", click: showMainWindow },
-        { type: "separator" },
-        { label: "Quit", click: () => app.quit() },
-      ]),
-    );
+    trayMenu = Menu.buildFromTemplate([
+      { label: "Open StrawVerse", click: showMainWindow },
+      { type: "separator" },
+      { label: "Quit", click: () => app.quit() },
+    ]);
+    tray.setContextMenu(trayMenu);
+    if (process.platform === "linux") {
+      // Re-apply after GLib/D-Bus StatusNotifierItem finishes registering
+      setTimeout(() => {
+        if (tray && !tray.isDestroyed() && trayMenu) {
+          tray.setContextMenu(trayMenu);
+        }
+      }, 200);
+    }
     tray.on("click", showMainWindow);
   }
   // A Watch Together room lives in the window, so it only hides (with the mic off).

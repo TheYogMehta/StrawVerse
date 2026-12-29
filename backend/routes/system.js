@@ -272,6 +272,17 @@ router.delete("/api/marketplace/repos/:identifier", async (req, res) => {
   }
 });
 
+// Available extension updates count & list
+router.get("/api/extensions/available-updates", async (_req, res) => {
+  try {
+    const { getAvailableExtensionUpdates } = require("../utils/settings");
+    const updates = await getAvailableExtensionUpdates();
+    res.json({ ok: true, count: updates.length, updates });
+  } catch (err) {
+    res.status(500).json({ ok: false, count: 0, updates: [], error: err.message });
+  }
+});
+
 // Extensions API (Add / Delete / Reload)
 router.post("/api/extensions", async (req, res) => {
   try {

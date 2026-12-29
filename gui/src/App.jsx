@@ -91,6 +91,7 @@ export default function App() {
   };
 
   const [missingExtensions, setMissingExtensions] = useState([]);
+  const [extensionUpdateCount, setExtensionUpdateCount] = useState(0);
   const [missingBannerDismissed, setMissingBannerDismissed] = useState(false);
   const [showMissingExtsModal, setShowMissingExtsModal] = useState(false);
   const [watchPrompt, setWatchPrompt] = useState(null);
@@ -349,8 +350,22 @@ export default function App() {
 
     const missingTimer = setTimeout(checkMissingExtensions, 3000);
 
+    fetch("/api/extensions/available-updates")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (typeof data?.count === "number") {
+          setExtensionUpdateCount(data.count);
+        }
+      })
+      .catch(() => {});
+
     // Listen to MAL connection events from main thread
     if (window.sharedStateAPI && window.sharedStateAPI.on) {
+      window.sharedStateAPI.on("extension-updates-changed", (data) => {
+        if (typeof data?.count === "number") {
+          setExtensionUpdateCount(data.count);
+        }
+      });
       window.sharedStateAPI.on("cloud-sync-missing-extensions", (data) => {
         if (Array.isArray(data?.extensions) && data.extensions.length > 0) {
           setMissingExtensions(data.extensions);
@@ -910,9 +925,15 @@ export default function App() {
       {!isReading && (
         <Sidebar
           currentView={current.view}
+          extensionUpdateCount={extensionUpdateCount}
           setView={(view) => {
             if (view === "watch-together") {
               setShowWatchTogether((prev) => !prev);
+              return;
+            }
+            if (view === "marketplace") {
+              cancelObsoleteNativeRequests();
+              navigateTo("marketplace", { type: contentType || "Anime" });
               return;
             }
             cancelObsoleteNativeRequests();

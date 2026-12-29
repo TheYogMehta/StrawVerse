@@ -23,8 +23,11 @@ function registerSubGenerator({ settingfetch, settingupdate, logger }) {
     return manager.getStatus();
   };
 
-  handle("subgen:getStatus", () => manager.getStatus());
-  handle("subgen:getLogs", () => manager.logs);
+  ipcMain.handle("subgen:getStatus", async () => {
+    const enabled = Boolean((await settingfetch())?.enableSubGenerator);
+    return { ...manager.getStatus(), enabled };
+  });
+  ipcMain.handle("subgen:getLogs", () => manager.logs || []);
   handle(
     "subgen:install",
     withStatus((options) =>

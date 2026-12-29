@@ -28,6 +28,9 @@ import "./css/Marketplace.css";
 
 export default function Marketplace({ initialType }) {
   const [activeType, setActiveType] = useState(initialType || "Anime");
+  useEffect(() => {
+    if (initialType) setActiveType(initialType);
+  }, [initialType]);
   const [extensions, setExtensions] = useState([]);
   const [repos, setRepos] = useState([]);
   const [selectedRepoFilter, setSelectedRepoFilter] = useState("all");
@@ -393,7 +396,7 @@ export default function Marketplace({ initialType }) {
           activeType,
           provider.name,
           provider.repoOwner || "TheYogMehta",
-          provider.repoBaseUrl,
+          provider.codeUrl || provider.repoBaseUrl,
           provider.MinAppVersion,
         );
       } else {
@@ -669,52 +672,6 @@ export default function Marketplace({ initialType }) {
                 className="header-type-dropdown"
                 minWidth={160}
               />
-
-              <Button
-                type="button"
-                variant="accent"
-                size="sm"
-                onClick={handleAddRepository}
-                title="Add a custom extension repository"
-              >
-                <Plus size={15} />
-                <span>Add Repo</span>
-              </Button>
-
-              <Button
-                type="button"
-                variant="glass"
-                size="sm"
-                onClick={() => setShowRepoModal(true)}
-                title="Manage extension repositories"
-              >
-                <FolderGit2 size={15} />
-                <span>Repos ({repos.length})</span>
-              </Button>
-
-              {repos.length > 1 && (
-                <Dropdown
-                  value={selectedRepoFilter}
-                  onChange={(val) => setSelectedRepoFilter(val)}
-                  options={[
-                    {
-                      value: "all",
-                      label: `All Repositories (${repos.length})`,
-                    },
-                    ...repos.map((r) => {
-                      const val = r.id || `${r.owner}/${r.name}`;
-                      const label = r.name
-                        ? `${r.owner}/${r.name}`
-                        : `@${r.owner}`;
-                      return {
-                        value: val,
-                        label: `${label}${r.isDefault ? " (Official)" : ""}`,
-                      };
-                    }),
-                  ]}
-                  minWidth={190}
-                />
-              )}
             </div>
           </div>
         </header>
@@ -782,6 +739,19 @@ export default function Marketplace({ initialType }) {
                             ? `${provider.repoOwner}/${provider.repoName}`
                             : `@${provider.repoOwner || "TheYogMehta"}`}
                         </span>
+                        {provider.verified === false && (
+                          <span
+                            className="market-repo-badge"
+                            style={{
+                              background: "rgba(239, 68, 68, 0.16)",
+                              color: "#fca5a5",
+                              border: "1px solid rgba(239, 68, 68, 0.35)",
+                            }}
+                            title="Unreviewed third-party repo — install at your own risk"
+                          >
+                            Unverified
+                          </span>
+                        )}
                       </div>
                       <span className="market-version">
                         v{provider.version}
@@ -939,175 +909,6 @@ export default function Marketplace({ initialType }) {
           )}
         </div>
       )}
-
-      {/* Repositories Modal */}
-      {showRepoModal && (
-        <div
-          className="repo-modal-backdrop"
-          onClick={() => setShowRepoModal(false)}
-        >
-          <div
-            className="repo-modal-content"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="repo-modal-header">
-              <h2>Extension Repositories</h2>
-              <button
-                onClick={() => setShowRepoModal(false)}
-                className="btn-remove-repo"
-                title="Close"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            <div className="repo-modal-body">
-              {repos.length === 0 ? (
-                <div
-                  style={{
-                    textAlign: "center",
-                    padding: "30px 20px",
-                    color: "var(--text-muted)",
-                  }}
-                >
-                  <p style={{ fontWeight: 600, fontSize: "14px" }}>
-                    No extension repositories active.
-                  </p>
-                  <p style={{ fontSize: "12px", marginTop: "6px" }}>
-                    Add a custom GitHub repository or restore the official
-                    repository below.
-                  </p>
-                </div>
-              ) : (
-                repos.map((repo) => {
-                  const repoKey =
-                    repo.id || repo.url || `${repo.owner}/${repo.name}`;
-                  const repoLabel = repo.name
-                    ? `${repo.owner}/${repo.name}`
-                    : `@${repo.owner}`;
-                  return (
-                    <div key={repoKey} className="repo-item-card">
-                      <div className="repo-item-info">
-                        <div className="repo-item-title-row">
-                          <span className="repo-item-owner">{repoLabel}</span>
-                          {repo.isDefault ? (
-                            <span className="market-repo-badge official">
-                              Official
-                            </span>
-                          ) : (
-                            <span className="market-repo-badge">Custom</span>
-                          )}
-                        </div>
-                        <span className="repo-item-url" title={repo.url}>
-                          {repo.url}
-                        </span>
-                      </div>
-
-                      <button
-                        onClick={() => handleRemoveRepository(repo)}
-                        className="btn-remove-repo"
-                        title={`Remove ${repo.isDefault ? "official" : "custom"} repository`}
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            <div
-              className="repo-modal-footer"
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                flexWrap: "wrap",
-                gap: "10px",
-              }}
-            >
-              {!repos.some((r) => r.isDefault) ? (
-                <Button
-                  type="button"
-                  variant="glass"
-                  size="sm"
-                  onClick={handleRestoreDefaultRepository}
-                  title="Add back the official StrawVerse extensions repository"
-                >
-                  <RotateCcw size={14} />
-                  <span>Restore Official Repo</span>
-                </Button>
-              ) : (
-                <div />
-              )}
-              <Button
-                type="button"
-                variant="accent"
-                size="sm"
-                onClick={() => {
-                  setShowRepoModal(false);
-                  handleAddRepository();
-                }}
-              >
-                <Plus size={14} />
-                <span>Add Another Repository</span>
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <Dialog
-        open={showAddRepoDialog}
-        onOpenChange={(open) => {
-          if (!addingRepo) setShowAddRepoDialog(open);
-        }}
-      >
-        <DialogContent className="max-w-md">
-          <DialogTitle>Add Extension Repository</DialogTitle>
-          <DialogDescription>
-            Enter a GitHub repository link or a direct raw URL to{" "}
-            <code>marketplace.json</code>. Extensions will be installed under{" "}
-            <code>/{activeType}/&lt;OWNER&gt;/</code>.
-          </DialogDescription>
-          <form onSubmit={handleSubmitAddRepository} className="mt-4">
-            <Field invalid={Boolean(newRepoError)}>
-              <FieldControl
-                type="url"
-                placeholder="https://github.com/username/my-strawverse-extensions"
-                value={newRepoUrl}
-                onChange={(e) => {
-                  setNewRepoUrl(e.target.value);
-                  if (newRepoError) setNewRepoError("");
-                }}
-                autoFocus
-                disabled={addingRepo}
-              />
-              {newRepoError && <FieldError>{newRepoError}</FieldError>}
-            </Field>
-            <DialogActions>
-              <Button
-                type="button"
-                variant="glass"
-                size="sm"
-                disabled={addingRepo}
-                onClick={() => setShowAddRepoDialog(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="accent"
-                size="sm"
-                disabled={addingRepo}
-                onClick={handleSubmitAddRepository}
-              >
-                {addingRepo ? "Adding..." : "Add Repository"}
-              </Button>
-            </DialogActions>
-          </form>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
