@@ -287,8 +287,13 @@ jobs:
           echo "app version: HTTP $status, $version (package $expected)"
           [ "$status" = 200 ] && [ "$version" = "$expected" ] || fail "/api/version answers $version, not the app's $expected"
 
-          # anikoto: its search page answers without a Cloudflare check (pahe gets a Cloudflare challenge)
-          status=$(api -X POST -d '{"args":["add","Anime","anikoto","TheYogMehta"]}' "$base/api/extensions")
+          # anikoto: its search page answers without a Cloudflare check (pahe gets a Cloudflare challenge).
+          # Installed from where the Marketplace lists it (the Hub), as the GUI does: the old GitHub repo is gone.
+          status=$(api "$base/api/marketplace?type=Anime")
+          code_url=$(field 'next(i["codeUrl"] for i in d["items"] if i.get("name") == "anikoto" and i.get("codeUrl"))')
+          echo "marketplace: HTTP $status, anikoto listed: $([ "$code_url" != "?" ] && echo yes || echo no)"
+          [ "$status" = 200 ] && [ "$code_url" != "?" ] || fail "anikoto is not in the Marketplace"
+          status=$(api -X POST -d "{\"args\":[\"add\",\"Anime\",\"anikoto\",\"TheYogMehta\",\"$code_url\"]}" "$base/api/extensions")
           result=$(field 'd.get("result", {}).get("type")')
           echo "install anikoto: HTTP $status, $result"
           [ "$status" = 200 ] && [ "$result" = success ] \
