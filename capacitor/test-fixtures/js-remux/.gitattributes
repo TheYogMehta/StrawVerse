@@ -1,0 +1,2 @@
+# Byte-exact fixtures (the SRT keeps its BOM and CRLF)
+* -text

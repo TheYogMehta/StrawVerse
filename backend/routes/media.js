@@ -43,6 +43,11 @@ const {
 const ImageCacheManager = require("../utils/ImageCacheManager");
 const { getHeaders } = require("../utils/proxyHeaders");
 const {
+  addSubtitleRenditions,
+  subtitlePlaylist,
+  toWebVtt,
+} = require("../utils/ios/hlsSubtitles");
+const {
   resolveMalIdFromMapping,
   getLinkedProvidersForMalId,
   getBestProviderForMalId,
@@ -6263,6 +6268,46 @@ function fetchViaHttp2(
   });
 }
 
+// iOS: an AES-128 key with no IV gets an explicit IV before each segment, as Android's KwikDataSource
+// does: the number in a segment-N name, else the segment's media sequence number. Fixes hangs on seek.
+function rewriteKwikIv(m3u8Text) {
+  const lines = String(m3u8Text).split("\n");
+  const out = [];
+  let sequence = 0;
+  let key = null;
+  lines.forEach((line, i) => {
+    const t = line.trim();
+    const seq = /^#EXT-X-MEDIA-SEQUENCE:(\d+)/.exec(t);
+    if (seq) sequence = Number(seq[1]);
+    if (t.startsWith("#EXT-X-KEY:")) {
+      key = /METHOD=AES-128/.test(t) && !/[:,]IV=/i.test(t) ? t : null;
+      if (key) return; // written again before each segment
+    } else if (key && t.startsWith("#EXTINF")) {
+      let uri = "";
+      for (let j = i + 1; j < lines.length && !uri; j++) {
+        const next = lines[j].trim();
+        if (next && !next.startsWith("#")) uri = next;
+      }
+      const named = /segment-(\d+)/.exec(uri);
+      const iv = Number(named ? named[1] : sequence).toString(16).padStart(32, "0");
+      out.push(`${key},IV=0x${iv}`);
+    } else if (t && !t.startsWith("#")) {
+      sequence++;
+    }
+    out.push(line);
+  });
+  return out.join("\n");
+}
+
+const jsonList = (text) => {
+  try {
+    const list = JSON.parse(text);
+    return Array.isArray(list) ? list : [];
+  } catch (_) {
+    return [];
+  }
+};
+
 // Proxy for m3u8 playlist
 router.get("/api/stream/m3u8", async (req, res) => {
   const url = req.query.url;
@@ -6321,6 +6366,14 @@ router.get("/api/stream/m3u8", async (req, res) => {
         .status(502)
         .send("Upstream returned invalid playlist manifest");
     }
+    // iOS: AVPlayer gets Kwik's IVs spelled out, and side-loaded subtitles (?subs=) as renditions
+    const ios = process.platform === "ios";
+    if (ios) data = rewriteKwikIv(data);
+    const iosSubs = ios ? jsonList(req.query.subs) : [];
+    const subOptions = {
+      referer: customReferer,
+      preferredLanguages: jsonList(req.query.subLangs),
+    };
     const base = url.substring(0, url.lastIndexOf("/") + 1);
     const resolveM3u8Uri = (rawUri) => {
       if (!rawUri) return rawUri;
@@ -6336,6 +6389,16 @@ router.get("/api/stream/m3u8", async (req, res) => {
       : "";
     const segProxy = `http://127.0.0.1:${global.PORT}/api/stream/segment.ts?url=`;
     const m3u8Proxy = `http://127.0.0.1:${global.PORT}/api/stream/m3u8?url=`;
+
+    if (iosSubs.length && !/^\s*#EXT-X-STREAM-INF:/m.test(data)) {
+      res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+      return res.send(
+        addSubtitleRenditions(data, iosSubs, `http://127.0.0.1:${global.PORT}`, {
+          ...subOptions,
+          variantUri: `${m3u8Proxy}${encodeURIComponent(url)}${refParam}`,
+        }),
+      );
+    }
 
     const regHost = (targetAbs) => {
       if (
@@ -6383,11 +6446,60 @@ router.get("/api/stream/m3u8", async (req, res) => {
       .join("\n");
 
     res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
-    res.send(manifest);
+    res.send(
+      iosSubs.length
+        ? addSubtitleRenditions(manifest, iosSubs, `http://127.0.0.1:${global.PORT}`, subOptions)
+        : manifest,
+    );
   } catch (err) {
     logger.error(`[StreamProxy] m3u8 error: ${err.message}`);
     res.status(502).send(err.message);
   }
+});
+
+// iOS: a side-loaded subtitle as WebVTT (subs.vtt), and as the one-segment playlist an HLS rendition
+// needs (subs.m3u8). A subtitle that can't be fetched is an empty track, so it never stops playback.
+const subtitleCache = new Map();
+function fetchSubtitle(src, referer) {
+  const key = `${src}\n${referer || ""}`;
+  if (!subtitleCache.has(key)) {
+    if (subtitleCache.size >= 8) subtitleCache.delete(subtitleCache.keys().next().value);
+    const headers = getHeaders(src);
+    if (referer) headers.Referer = referer;
+    const vtt = global.axios
+      .get(src, { headers, responseType: "text", timeout: 15000 })
+      .then((resp) => {
+        const text = toWebVtt(String(resp.data ?? ""));
+        if (!text) throw new Error("not a subtitle file");
+        return text;
+      });
+    vtt.catch(() => subtitleCache.delete(key));
+    subtitleCache.set(key, vtt);
+  }
+  return subtitleCache.get(key);
+}
+
+router.get(["/api/stream/subs.m3u8", "/api/stream/subs.vtt"], async (req, res) => {
+  if (process.platform !== "ios") return res.status(404).send("Not found");
+  const { src, referer } = req.query;
+  if (typeof src !== "string" || !/^https?:\/\//i.test(src)) {
+    return res.status(400).send("No subtitle URL");
+  }
+  let vtt;
+  try {
+    vtt = await fetchSubtitle(src, typeof referer === "string" ? referer : "");
+  } catch (err) {
+    logger.warn(`[StreamProxy] subtitle unavailable: ${err.response?.status || err.code || "not a subtitle"}`);
+    vtt = "WEBVTT\n";
+  }
+  if (req.path.endsWith(".vtt")) {
+    res.setHeader("Content-Type", "text/vtt; charset=utf-8");
+    return res.send(vtt);
+  }
+  const refParam = typeof referer === "string" && referer ? `&referer=${encodeURIComponent(referer)}` : "";
+  const vttUri = `http://127.0.0.1:${global.PORT}/api/stream/subs.vtt?src=${encodeURIComponent(src)}${refParam}`;
+  res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+  res.send(subtitlePlaylist(vttUri, vtt));
 });
 
 // Proxy for m3u8 video segment

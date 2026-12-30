@@ -191,6 +191,16 @@ test("ffmpeg/binary: resolveFfmpegBinary prioritizes custom Desktop path and ign
   }
 });
 
+test("ffmpeg/binary: resolveFfmpegBinary refuses on iOS without spawning", async () => {
+  ffmpeg.invalidateBinaryCache();
+  const spawnStub = () => assert.fail("must not spawn on iOS");
+  await assert.rejects(
+    ffmpeg.resolveFfmpegBinary({ forceRefresh: true, android: false, platform: "ios", spawnImpl: spawnStub }),
+    /not available on iOS/,
+  );
+  ffmpeg.invalidateBinaryCache();
+});
+
 test("ffmpeg/binary: platform encoder candidate order and resolveActiveEncoder behavior", () => {
   assert.deepStrictEqual(
     ffmpeg.getCandidateEncodersForPlatform({ platform: "darwin", android: false }),

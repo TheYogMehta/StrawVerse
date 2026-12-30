@@ -1718,12 +1718,16 @@ async function getSourceById(type, baseDir, id, number, subdub, season = null) {
     const parentDir = path.dirname(finalPath);
     const subtitlesDir = path.join(parentDir, `subs`);
     let subtitleFiles = [];
+    // iOS converts ASS/SSA to WebVTT for its player (routes/media.js subs.vtt)
+    const isSidecar = (file) =>
+      isSubtitleFile(file) ||
+      (process.platform === "ios" && /\.(ass|ssa)$/i.test(file));
 
     if (fs.existsSync(subtitlesDir)) {
       subtitleFiles = fs
         .readdirSync(subtitlesDir)
         .filter((file) => {
-          const isSub = isSubtitleFile(file);
+          const isSub = isSidecar(file);
           if (!isSub) return false;
           const match = file.match(/^(?:ep)?(\d+(?:\.\d+)?)/i);
           if (match) {
@@ -1755,7 +1759,7 @@ async function getSourceById(type, baseDir, id, number, subdub, season = null) {
         const siblingSubs = fs
           .readdirSync(parentDir)
           .filter((file) => {
-            if (!isSubtitleFile(file)) return false;
+            if (!isSidecar(file)) return false;
             return file.startsWith(videoBaseName);
           })
           .map((subtitle) => {

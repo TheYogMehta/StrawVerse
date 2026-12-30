@@ -1,4 +1,4 @@
-import { createAndroidWatchTogether } from "./watchTogether/androidBridge";
+import { createAndroidWatchTogether } from "./watchTogether/androidBridge.js";
 const routeMap = {
   "get-shared-state": { path: "/api/state/history", method: "GET" },
   "set-shared-state": { path: "/api/state/history", method: "POST" },
@@ -95,7 +95,14 @@ async function dispatchNativeRequest(data) {
     plugin
       .cancelNativeRequests?.({ requestIds: [String(data.requestId)] })
       .catch(() => {});
-    complete(false, null, `Native request timeout for ${data.url}`);
+    complete(
+      false,
+      null,
+      // iOS: the URL may hold the user's search
+      window.Capacitor?.getPlatform?.() === "ios"
+        ? "Native request timeout"
+        : `Native request timeout for ${data.url}`,
+    );
   }, NATIVE_REQUEST_TIMEOUT_MS);
   inFlightNativeRequests.set(data.requestId, { timeout, complete });
 
@@ -405,3 +412,6 @@ if (typeof window !== "undefined" && !window.sharedStateAPI) {
 
 export const isMobileApp = () =>
   typeof window !== "undefined" && window.__STRAWVERSE_MOBILE__ === true;
+
+export const isIOSApp = () =>
+  typeof window !== "undefined" && window.Capacitor?.getPlatform?.() === "ios";

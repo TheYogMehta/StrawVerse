@@ -10,6 +10,9 @@
     "allowMixedContent": true,
     "webContentsDebuggingEnabled": false
   },
+  "ios": {
+    "webContentsDebuggingEnabled": false
+  },
   "plugins": {
     "CapacitorNodeJS": {
       "nodeDir": "nodejs"

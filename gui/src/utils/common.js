@@ -45,6 +45,16 @@ function hexToRgba(hex, alpha = 1, fallback = null) {
   return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${alpha})`;
 }
 
+// The first view: Home, or on iOS the view the Debug build's UI test hook set (CloudflareBypassPlugin.swift)
+export function startView() {
+  return (
+    (window.Capacitor?.getPlatform?.() === "ios" && window.__STRAWVERSE_UITEST_VIEW__) || {
+      view: "home",
+      params: {},
+    }
+  );
+}
+
 export function applyThemeVars(s = {}) {
   const root = document.documentElement;
   if (!root) return;

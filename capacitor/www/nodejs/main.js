@@ -54,6 +54,23 @@ if (typeof globalThis.Intl === "undefined" || typeof Intl === "undefined") {
   if (typeof global !== "undefined") global.Intl = _Intl;
 }
 
+const isIOS = process.platform === "ios";
+let iosServerReady = false;
+// nodejs-mobile on iOS has no WebAssembly, which Node's own fetch (undici) needs.
+if (isIOS && typeof WebAssembly === "undefined") {
+  require("../nodejs-ios/fetch-shim").installFetch(globalThis);
+}
+
+// iOS: until the server is up, a crash goes to the start page as boot-error. The bridge is
+// required here rather than read from `channel`, so this works even if main.js threw before that.
+function sendIosBootError(err) {
+  try {
+    require("bridge").channel.send("boot-error", {
+      message: String(err?.message || err),
+    });
+  } catch (_) {}
+}
+
 if (!process.env.NODEJS_MOBILE_DATA_DIR && process.env.DATADIR) {
   process.env.NODEJS_MOBILE_DATA_DIR = process.env.DATADIR;
 }
@@ -73,7 +90,14 @@ const Module = require("module");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
-os.homedir = () => "/data/data/app.strawverse.android/files";
+if (!isIOS) os.homedir = () => "/data/data/app.strawverse.android/files";
+// iOS has no ffmpeg: downloads remux in JS (backend/utils/ffmpeg/remux.js), in a worker thread.
+// bundle-backend.mjs --ios writes the worker's bundle next to main.bundle.js.
+if (isIOS) {
+  global.__strawverseJsRemux = require("../nodejs-ios/js-remux-worker").createJsRemuxHook(
+    path.join(__dirname, "js-remux-worker.bundle.js"),
+  );
+}
 
 process.on("uncaughtException", (err) => {
   if (err && (err.code === "EIO" || err.code === "EPIPE")) return;
@@ -81,6 +105,7 @@ process.on("uncaughtException", (err) => {
     "[android-node fatal] UncaughtException:",
     err?.stack || err?.message || err,
   );
+  if (isIOS && !iosServerReady) sendIosBootError(err);
 });
 
 process.on("unhandledRejection", (reason) => {
@@ -94,9 +119,13 @@ const axios = require("axios");
 const got = require("got");
 const PORT = 9545;
 global.PORT = PORT;
+// iOS: 127.0.0.1 only; Android: 0.0.0.0 (nodejs-ios/listen-host.js)
+const LISTEN_HOST = require("../nodejs-ios/listen-host").listenHost();
 
 const sseClients = new Set();
 let pendingBypassRequest = null;
+// iOS: when each domain's verification sheet was last closed; the waits for its cookie end then
+const cfCancelledAt = new Map();
 const activeBypasses = new Map();
 let PageHistory = [];
 global.pendingRequests = new Map();
@@ -152,6 +181,33 @@ function normalizeHostname(value) {
   return value.startsWith("www.") ? value.slice(4) : value;
 }
 
+// iOS: within a minute of a domain's passed check, a challenged request opens no new sheet: it is retried once
+// with the new clearance, or fails with a clear error (nodejs-ios/cf-route.js). The first error per check shows
+// as a toast in the GUI (App.jsx).
+const cfRoute = isIOS ? require("../nodejs-ios/cf-route") : null;
+const cfGuard = isIOS ? cfRoute.createVerificationGuard() : null;
+function cfVerdict(config) {
+  let domain;
+  try {
+    domain = normalizeHostname(new URL(config.url).hostname).toLowerCase();
+  } catch (_) {
+    return "sheet";
+  }
+  const error = cfGuard.decide(domain, {
+    retried: !!config._retry,
+    cookie: cfRoute.cookieHeader(config.headers),
+  });
+  if (!(error instanceof Error)) return error;
+  console.log("[ios] Cloudflare: still blocked after the check");
+  if (error.notify)
+    broadcast("mal-sync-notification", {
+      title: "Verification",
+      body: error.message,
+      icon: "error",
+    });
+  return error;
+}
+
 const originalResolve = Module._resolveFilename;
 Module._resolveFilename = function (request, ...rest) {
   if (request === "cheerio" || request === "axios" || request === "got") {
@@ -175,6 +231,8 @@ try {
 } catch (_) {
   channel = null;
 }
+// iOS: the app container's home isn't writable; the data folder is.
+if (isIOS && getDataPath) os.homedir = getDataPath;
 
 function applyDefaultPaths() {
   let base = null;
@@ -238,12 +296,15 @@ async function boot() {
   booted = true;
 
   applyDefaultPaths();
-  process.env.PLATFORM = "android";
+  process.env.PLATFORM = isIOS ? "ios" : "android";
 
-  global.__sendToNative = (channelName, data) => {
-    broadcast(channelName, data);
-    if (channel) channel.send(channelName, data);
-  };
+  // Android's native side follows these events (download foreground service); iOS has no use for them.
+  if (!isIOS) {
+    global.__sendToNative = (channelName, data) => {
+      broadcast(channelName, data);
+      if (channel) channel.send(channelName, data);
+    };
+  }
 
   global.PORT = PORT;
 
@@ -267,12 +328,18 @@ async function boot() {
 
   const { logger } = require("../../../backend/utils/AppLogger");
   logger.info(
-    "[android] Booting StrawVerse backend (sqlite backend: native Java bridge)",
+    isIOS
+      ? "[ios] Booting StrawVerse backend (sqlite backend: Swift bridge)"
+      : "[android] Booting StrawVerse backend (sqlite backend: native Java bridge)",
   );
 
   const { initDatabase, run } = require("../../../backend/utils/db");
   await initDatabase();
-  logger.info("[android] Database initialized via Java bridge");
+  logger.info(
+    isIOS
+      ? "[ios] Database initialized via Swift bridge"
+      : "[android] Database initialized via Java bridge",
+  );
 
   try {
     await run(
@@ -351,7 +418,13 @@ async function boot() {
         const reqTimeout = config.bridgeTimeout || 10000;
         const timeout = setTimeout(() => {
           broadcast("native-cancel", { requestIds: [requestId] });
-          finish(reject, new Error(`Native request timeout for ${config.url}`));
+          finish(
+            reject,
+            new Error(
+              // iOS: the URL may hold the user's search
+              isIOS ? "Native request timeout" : `Native request timeout for ${config.url}`,
+            ),
+          );
         }, reqTimeout);
 
         global.pendingRequests.set(requestId, {
@@ -368,6 +441,8 @@ async function boot() {
           body: config.data || null,
         });
       });
+
+    // iOS: only Cloudflare hosts take this path (nativeAxiosAdapter, nodejs-ios/cf-route.js)
 
     if (channel) {
       channel.addListener("native-response", (data) => {
@@ -393,6 +468,22 @@ async function boot() {
           !config.url.startsWith("https://"))
       ) {
         return defaultAdapter(config);
+      }
+      // iOS: through the app with the verification sheet's cookies, or from Node; the app gets the whole URL
+      if (isIOS) {
+        const url = axios.getUri(config);
+        const decision = cfRoute.iosDecision(
+          { ...config, url },
+          {
+            bridgeAttached: sseClients.size > 0,
+            background: !!global.__isBackgroundDownload?.(),
+          },
+        );
+        const routeLine = cfRoute.routeLine({ ...config, url }, decision);
+        if (routeLine) console.log(routeLine);
+        if (decision.route !== "native") return defaultAdapter(config);
+        config.url = url;
+        config.params = undefined;
       }
       if (
         (config.strawverseDirectHttp === true ||
@@ -443,6 +534,23 @@ async function boot() {
             config: config,
             request: {},
           };
+          if (isIOS) {
+            axiosResponse.strawverseNative = true;
+            axiosResponse.strawverseVia = res.via;
+            const answerLine = cfRoute.answerLine(
+              config,
+              {
+                status: res.status,
+                headers: parsedHeaders,
+                protocol: res.protocol,
+                clearanceFromSheet: res.clearanceFromSheet,
+                via: res.via,
+                browser: res.browser,
+              },
+              isCloudflareChallenge(axiosResponse),
+            );
+            if (answerLine) console.log(answerLine);
+          }
 
           if (res.status >= 200 && res.status < 300) {
             return axiosResponse;
@@ -455,6 +563,10 @@ async function boot() {
             throw error;
           }
         } catch (err) {
+          if (isIOS) {
+            if (!err.response) console.warn("[ios] Native request failed, sending it from Node");
+            return cfRoute.afterNativeFailure(err, () => defaultAdapter(config));
+          }
           console.warn(
             `[nativeAxiosAdapter] Native request failed for ${config.url} (${err.message}). Falling back to Node default HTTP adapter...`,
           );
@@ -573,6 +685,25 @@ async function boot() {
           (config?.headers?.get && config.headers.get("referer")) ||
           "";
 
+        // iOS: challenged within a minute of its check: no new sheet, which would only pass and close again
+        if (isIOS && config && isCloudflareChallenge(response)) {
+          const verdict = cfVerdict(config);
+          if (verdict instanceof Error) return Promise.reject(verdict);
+          if (verdict === "retry") {
+            // Sent before it had the new clearance: once more with it
+            config._retry = true;
+            const headers =
+              typeof config.headers?.toJSON === "function"
+                ? config.headers.toJSON()
+                : { ...(config.headers || {}) };
+            for (const key of Object.keys(headers)) {
+              if (/^(cookie|user-agent)$/i.test(key)) delete headers[key];
+            }
+            config.headers = { ...headers, ...getHeaders(config.url, config.method) };
+            return global.axios(config);
+          }
+        }
+
         if (
           response &&
           (response.status === 403 || response.status === 503) &&
@@ -582,13 +713,17 @@ async function boot() {
           shouldBypassUrl(config.url, reqReferer, response)
         ) {
           config._retry = true;
-          console.log(
-            `[android] Cloudflare challenge (status: ${response.status}) for ${config.url}. Retrying with bypass...`,
-          );
-          console.log(
-            `[android] Initial request headers:`,
-            JSON.stringify(config.headers || {}),
-          );
+          // iOS: no URLs with queries or cookie headers in the log
+          if (isIOS) console.log("[ios] Cloudflare challenge: asking for the check");
+          if (!isIOS)
+            console.log(
+              `[android] Cloudflare challenge (status: ${response.status}) for ${config.url}. Retrying with bypass...`,
+            );
+          if (!isIOS)
+            console.log(
+              `[android] Initial request headers:`,
+              JSON.stringify(config.headers || {}),
+            );
           try {
             const referer =
               config.headers?.Referer || config.headers?.referer || "";
@@ -598,10 +733,11 @@ async function boot() {
               "";
             await global.cloudflarebypass(config.url, true, referer, ua);
             const newHeaders = getHeaders(config.url, config.method);
-            console.log(
-              `[android] Freshly fetched bypass headers:`,
-              JSON.stringify(newHeaders),
-            );
+            if (!isIOS)
+              console.log(
+                `[android] Freshly fetched bypass headers:`,
+                JSON.stringify(newHeaders),
+              );
             const retryHeaders =
               typeof config.headers?.toJSON === "function"
                 ? config.headers.toJSON()
@@ -616,10 +752,11 @@ async function boot() {
               ...retryHeaders,
               ...newHeaders,
             };
-            console.log(
-              `[android] Final retry request headers:`,
-              JSON.stringify(config.headers),
-            );
+            if (!isIOS)
+              console.log(
+                `[android] Final retry request headers:`,
+                JSON.stringify(config.headers),
+              );
             return global.axios(config);
           } catch (bypassErr) {
             return Promise.reject(bypassErr);
@@ -653,9 +790,12 @@ async function boot() {
   global.cloudflarebypass = async (targetUrl, silent, referer, userAgent) => {
     if (!targetUrl) return;
     const domain = normalizeHostname(new URL(targetUrl).hostname).toLowerCase();
+    // iOS: its check passed within the minute; the caller retries with the new clearance (the interceptor decides then)
+    if (isIOS && cfGuard.recentlyPassed(domain)) return true;
     if (activeBypasses.has(domain)) return activeBypasses.get(domain);
 
     const bypassPromise = (async () => {
+      const started = Date.now();
       try {
         await dbRun(
           "DELETE FROM cookie WHERE id IN (?, ?) OR ((name IN ('cf_clearance', 'cf_user_agent') OR name LIKE 'sec-ch-ua%') AND LTRIM(?, '.') = LTRIM(domain, '.'))",
@@ -673,6 +813,8 @@ async function boot() {
       try {
         for (let i = 0; i < 120; i++) {
           await new Promise((resolve) => setTimeout(resolve, 1000));
+          if (isIOS && (cfCancelledAt.get(domain) || 0) >= started)
+            throw new Error("Cloudflare verification cancelled");
           const row = await queryOne(
             "SELECT value FROM cookie WHERE id = ? OR (name = 'cf_clearance' AND LTRIM(?, '.') = LTRIM(domain, '.')) ORDER BY CAST(expirationDate AS REAL) DESC LIMIT 1",
             [`${domain}-cf_clearance`, domain],
@@ -704,7 +846,6 @@ async function boot() {
         activeBypasses.delete(domain);
     }
   };
-
   const express = require("express");
   const appExpress = express();
 
@@ -741,6 +882,7 @@ async function boot() {
   const isAllowedOrigin = (origin) => {
     if (!origin) return true;
     return (
+      (isIOS && origin === "capacitor://localhost") ||
       origin === "http://localhost" ||
       origin === "http://127.0.0.1" ||
       origin === `http://localhost:${PORT}` ||
@@ -943,6 +1085,18 @@ async function boot() {
       if (numL < numC) return false;
     }
     return false;
+  }
+
+  if (isIOS) {
+    // APK updates are Android only.
+    router.use(
+      ["/api/update/check", "/api/update/download", "/api/update/install"],
+      (_req, res) =>
+        res.json({
+          ok: true,
+          result: { success: false, error: "Updates are not available on iOS" },
+        }),
+    );
   }
 
   router.get("/api/update/check", async (req, res) => {
@@ -1185,6 +1339,7 @@ async function boot() {
   });
 
   router.post("/api/cf-bypass", async (req, res) => {
+    const started = Date.now();
     try {
       const [targetUrl, referer, userAgent] = req.body.args || [];
       if (!targetUrl)
@@ -1196,6 +1351,12 @@ async function boot() {
 
       for (let i = 0; i < 15; i++) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
+        if (isIOS && (cfCancelledAt.get(domain) || 0) >= started) {
+          return res.json({
+            ok: true,
+            result: { ok: false, success: false, reason: "cancelled" },
+          });
+        }
         const row = await queryOne(
           "SELECT value, expirationDate, local_saved_at FROM cookie WHERE id = ? OR (name = 'cf_clearance' AND LTRIM(?, '.') = LTRIM(domain, '.')) ORDER BY CAST(expirationDate AS REAL) DESC LIMIT 1",
           [`${domain}-cf_clearance`, domain],
@@ -1219,6 +1380,60 @@ async function boot() {
     }
   });
 
+  if (isIOS) {
+    // The verification sheet was closed (CloudflareBypassPlugin.swift)
+    router.post("/api/cf-bypass/cancel", (req, res) => {
+      try {
+        const domain = normalizeHostname(
+          new URL(req.body.args?.[0]).hostname,
+        ).toLowerCase();
+        cfCancelledAt.set(domain, Date.now());
+        res.json({ ok: true, result: { ok: true } });
+      } catch (_) {
+        res.status(400).json({ ok: false, error: "A URL is required" });
+      }
+    });
+  }
+
+  // CI only (VerificationUITests): the backend's own GET of a URL, answered with its status, whether it went
+  // through the app and how (via), or its error. A second argument is a stream Referer to store for the URL's host
+  // for this request only (memory only; removed afterwards). Only Debug builds set STRAWVERSE_SELFTEST_ALLOWED (NodeJSPlugin.swift).
+  if (isIOS && process.env.STRAWVERSE_SELFTEST_ALLOWED === "1") {
+    router.post("/api/cf-bypass/probe", async (req, res) => {
+      try {
+        const url = String(req.body.args?.[0]);
+        // PlayerUITests' stream on 127.0.0.1 left a stream Referer for the host (PlayerController's default);
+        // without it (in memory and in the database, which the check reloads) the probe goes out with the page's own
+        // origin, as a provider's API request does
+        const parts = new URL(url).hostname.split(".");
+        const domains = parts.map((_, i) => parts.slice(i).join("."));
+        domains.forEach((domain) => delete global.proxyRefererCache?.[domain]);
+        await dbRun(`DELETE FROM StreamReferer WHERE domain IN (${domains.map(() => "?").join(", ")})`, domains);
+        const referer = req.body.args?.[1];
+        if (referer) global.proxyRefererCache[domains[0]] = String(referer);
+        let response;
+        try {
+          response = await global.axios.get(url);
+        } finally {
+          if (referer) delete global.proxyRefererCache[domains[0]];
+        }
+        res.json({
+          ok: true,
+          result: {
+            status: response.status,
+            native: response.strawverseNative === true,
+            via: response.strawverseVia,
+          },
+        });
+      } catch (e) {
+        res.json({
+          ok: true,
+          result: { status: e.response?.status || 0, error: e.message },
+        });
+      }
+    });
+  }
+
   router.post("/api/cf-bypass/save", async (req, res) => {
     try {
       const [targetUrl, cookieString, userAgent, clientHints] =
@@ -1230,6 +1445,7 @@ async function boot() {
       ).toLowerCase();
       const pairs = cookieString.split(";");
       let savedClearance = false;
+      let clearance = "";
 
       const expiry = Date.now() + 1000 * 60 * 60 * 24 * 30; // 30 days
       const upsertSql = `
@@ -1261,6 +1477,7 @@ async function boot() {
             Date.now().toString(),
           ]);
           savedClearance = true;
+          clearance = value;
           try {
             const proxyHeaders = require("../../../backend/utils/proxyHeaders");
             proxyHeaders.updateCache(
@@ -1369,6 +1586,7 @@ async function boot() {
         } catch (e) {}
       }
 
+      if (isIOS && savedClearance) cfGuard.passed(domain, clearance);
       res.json({ ok: true, result: { ok: savedClearance } });
     } catch (e) {
       res.status(500).json({ ok: false, error: e.message });
@@ -1602,15 +1820,41 @@ async function boot() {
   const guiDistPath = fs.existsSync(path.join(__dirname, "gui", "dist"))
     ? path.join(__dirname, "gui", "dist")
     : path.resolve(__dirname, "../../../gui/dist");
-  appExpress.use(express.static(guiDistPath));
+  appExpress.use(
+    express.static(guiDistPath, isIOS ? require("../nodejs-ios/static-options") : undefined),
+  );
 
   const routes = require("../../../backend/routes/index");
   appExpress.use(routes);
 
-  appExpress.listen(PORT, "0.0.0.0", () => {
-    logger.info(`[android] Express listening on port ${PORT} (0.0.0.0)`);
+  const expressServer = appExpress.listen(PORT, LISTEN_HOST, () => {
+    logger.info(
+      `[${isIOS ? "ios" : "android"}] Express listening on port ${PORT} (${LISTEN_HOST})`,
+    );
+    iosServerReady = true;
     if (channel) channel.send("server-ready", { port: PORT });
+    // CI only: the iOS job sets this to prove the worker and Mediabunny run inside the app.
+    // Only Debug builds set STRAWVERSE_SELFTEST_ALLOWED (NodeJSPlugin.swift), so Release never runs it.
+    if (
+      isIOS &&
+      process.env.STRAWVERSE_JS_REMUX_SELFTEST &&
+      process.env.STRAWVERSE_SELFTEST_ALLOWED === "1"
+    ) {
+      setTimeout(() => {
+        require("../nodejs-ios/js-remux-worker").selfTest(
+          global.__strawverseJsRemux,
+          process.env.STRAWVERSE_JS_REMUX_SELFTEST,
+        );
+      }, 5000);
+    }
   });
+  if (isIOS) {
+    require("../nodejs-ios/keep-listening").keepListening(
+      expressServer,
+      () => appExpress.listen(PORT, LISTEN_HOST),
+      { port: PORT },
+    );
+  }
 
   try {
     const { AniListLoadSession } = require("../../../backend/utils/anilist");
@@ -1621,9 +1865,27 @@ async function boot() {
     MangaBakaLoadSession().catch(() => {});
   } catch (_) {}
 
+  if (isIOS && getDataPath) {
+    const { createStagingOwners } = require("../../../backend/utils/ios/staleSweep");
+    global.__iosStagingOwners = createStagingOwners(
+      path.join(getDataPath(), "staging-owners.json"),
+    );
+  }
   try {
-    const { loadQueue } = require("../../../backend/utils/queue");
+    const { loadQueue, getQueue } = require("../../../backend/utils/queue");
     await loadQueue();
+    // iOS: staging files an app kill left in Documents; queued episodes keep theirs
+    if (global.__iosStagingOwners) {
+      const { sweepStaleStaging } = require("../../../backend/utils/ios/staleSweep");
+      const { getDownloadsFolder } = require("../../../backend/utils/DirectoryMaker");
+      const queued = (await getQueue()).map((item) => item.epid);
+      sweepStaleStaging(
+        getDownloadsFolder(),
+        global.__iosStagingOwners.ownedPaths(queued),
+      )
+        .then(({ removed }) => console.log(`[ios] stale sweep: ${removed} removed`))
+        .catch((e) => console.log(`[ios] stale sweep failed: ${e.code || "error"}`));
+    }
   } catch (queueErr) {
     logger.error(
       "[android] Failed to load download queue: " + queueErr.message,

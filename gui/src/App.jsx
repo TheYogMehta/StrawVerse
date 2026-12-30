@@ -47,10 +47,10 @@ const ViewLoading = () => (
   </div>
 );
 
-import { applyThemeVars } from "./utils/common";
+import { applyThemeVars, startView } from "./utils/common";
 
 export default function App() {
-  const [history, setHistory] = useState([{ view: "home", params: {} }]);
+  const [history, setHistory] = useState(() => [startView()]);
   const [contentType, setContentType] = useState("Anime");
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [malLoggedIn, setMalLoggedIn] = useState(false);

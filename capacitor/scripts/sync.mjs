@@ -5,6 +5,7 @@
  *   2. bundle-backend — esbuild bundles into main.bundle.js, cleans source
  *   3. copy-missing-assets — ensures Android assets are up to date
  *   4. fetch-ffmpeg — downloads ffmpeg binary for Android
+ * With --ios the Android-only steps 3 and 4 are skipped.
  */
 
 import { execFileSync } from "node:child_process";
@@ -60,18 +61,19 @@ try {
   }
 } catch (_) {}
 
-const steps = [
-  "bundle-backend.mjs",
-  "copy-missing-assets.mjs",
-  "fetch-ffmpeg.mjs",
-];
+const steps = process.argv.includes("--ios")
+  ? ["bundle-backend.mjs"]
+  : ["bundle-backend.mjs", "copy-missing-assets.mjs", "fetch-ffmpeg.mjs"];
 
 const passArgs = process.argv.slice(2);
 
 for (const script of steps) {
   const scriptPath = path.join(__dirname, script);
   console.log(`\n▶ Running ${script}...\n`);
-  const extraArgs = script === "fetch-ffmpeg.mjs" ? passArgs : [];
+  const extraArgs =
+    script === "fetch-ffmpeg.mjs" || script === "bundle-backend.mjs"
+      ? passArgs
+      : [];
   execFileSync("node", [scriptPath, ...extraArgs], {
     cwd: path.resolve(__dirname, ".."),
     stdio: "inherit",

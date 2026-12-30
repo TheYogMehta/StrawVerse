@@ -23,6 +23,9 @@ function showError(message) {
 retryEl.addEventListener("click", () => window.location.reload());
 
 let navigated = false;
+// iOS: once the engine reported why it failed, the health timeout must not replace that message.
+let bootFailed = false;
+const isIOS = window.Capacitor?.getPlatform?.() === "ios";
 function navigate() {
   if (navigated) return;
   navigated = true;
@@ -59,6 +62,7 @@ async function main() {
       const message =
         (event && event.args && event.args[0] && event.args[0].message) ||
         "Unknown engine error";
+      bootFailed = true;
       showError(`Engine failed to start: ${message}`);
     });
 
@@ -68,7 +72,7 @@ async function main() {
     waitForHealth(healthTimeout).then((healthy) => {
       if (healthy) {
         navigate();
-      } else if (!navigated) {
+      } else if (!navigated && !(isIOS && bootFailed)) {
         showError(
           "The local server did not respond in time. Please retry, or reinstall the app if this keeps happening.",
         );

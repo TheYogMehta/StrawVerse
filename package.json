@@ -17,7 +17,7 @@
     "build:android": "npm run sync:android && cd capacitor/android && ./gradlew assembleRelease",
     "lint": "npm run lint --prefix gui",
     "lint:fix": "npm run lint --prefix gui -- --fix",
-    "test": "node --require ./backend/utils/testSetup.js --test backend/utils/*.test.js electron/watchTogether.test.js gui/src/utils/watchTogether/*.test.js gui/src/utils/themePreset.test.js electron/cli.test.js electron/cli-menu.test.js",
+    "test": "node --require ./backend/utils/testSetup.js --test backend/utils/*.test.js electron/watchTogether.test.js gui/src/utils/watchTogether/*.test.js gui/src/utils/themePreset.test.js gui/src/utils/startView.test.js electron/cli.test.js electron/cli-menu.test.js capacitor/www/nodejs-ios/bridge.test.js capacitor/www/nodejs-ios/fetch-shim.test.js capacitor/www/nodejs-ios/keep-listening.test.js capacitor/www/nodejs-ios/cf-route.test.js capacitor/www/nodejs-ios/static-options.test.js capacitor/www/nodejs-ios/listen-host.test.js capacitor/www/nodejs-ios/js-remux.test.js capacitor/www/nodejs-ios/js-remux-worker.test.js capacitor/www/nodejs-ios/no-icu-text-decoder.test.js backend/utils/ffmpeg/remux.ios.test.js backend/utils/ios/hlsSubtitles.test.js backend/utils/ios/staleSweep.test.js gui/src/utils/nativeBridge.test.js backend/routes/kwikIv.ios.test.js capacitor/ios/scripts/altstore-source.test.js && node --jitless --test capacitor/www/nodejs-ios/js-remux.test.js capacitor/www/nodejs-ios/js-remux-worker.test.js capacitor/www/nodejs-ios/no-icu-text-decoder.test.js",
     "test:watch": "node --require ./backend/utils/testSetup.js --test --watch backend/utils/*.test.js electron/watchTogether.test.js gui/src/utils/watchTogether/*.test.js gui/src/utils/themePreset.test.js",
     "release": "bash release.sh"
   }
