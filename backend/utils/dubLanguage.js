@@ -23,6 +23,16 @@ function normalizeLanguage(value) {
   return CODE_BY_NAME[v] || "";
 }
 
+// The language a source carries: a known name or code as its code, any other 2-3 letter code as is.
+// "multi" (a multi-audio master) and missing tags carry none.
+function sourceLanguage(source) {
+  const raw = source?.language || source?.lang;
+  const code = normalizeLanguage(raw);
+  if (code) return code;
+  const v = String(raw || "").trim().toLowerCase();
+  return /^[a-z]{2,3}$/.test(v) && v !== "mul" && v !== "und" ? v : "";
+}
+
 function languageOrder({ choice, preferred, fallback } = {}) {
   const fallbacks = Array.isArray(fallback) ? fallback : [fallback];
   const order = [];
@@ -40,12 +50,13 @@ function joinNames(codes) {
 
 function pickDubLanguage(sources, order) {
   const list = Array.isArray(sources) ? sources : [];
-  const tagged = list.filter((s) => normalizeLanguage(s?.language || s?.lang));
-  if (!tagged.length) return { sources, language: null, available: [] };
+  const tagged = list.filter((s) => sourceLanguage(s));
+  // No tags, or the user chose no language at all: as before
+  if (!tagged.length || !order?.length) return { sources, language: null, available: [] };
 
   const available = [];
   for (const s of tagged) {
-    const code = normalizeLanguage(s.language || s.lang);
+    const code = sourceLanguage(s);
     if (!available.includes(code)) available.push(code);
   }
   const language = (order || []).find((code) => available.includes(code));
@@ -53,7 +64,7 @@ function pickDubLanguage(sources, order) {
     return { sources: [], language: null, available, message: `Not available in ${joinNames(order || [])}` };
   }
   return {
-    sources: tagged.filter((s) => normalizeLanguage(s.language || s.lang) === language),
+    sources: tagged.filter((s) => sourceLanguage(s) === language),
     language,
     available,
   };
@@ -63,20 +74,21 @@ function pickDubLanguage(sources, order) {
 function applyDubLanguage(result, order) {
   if (!result || typeof result !== "object") return result;
   const top = pickDubLanguage(result.sources, order);
-  const dub = Array.isArray(result.dub?.sources) ? pickDubLanguage(result.dub.sources, order) : null;
+  const dubList = Array.isArray(result.dub) ? result.dub : result.dub?.sources;
+  const dub = Array.isArray(dubList) ? pickDubLanguage(dubList, order) : null;
   const tagged = (p) => p && (p.language || p.message);
   if (!tagged(top) && !tagged(dub)) return result;
 
   const picked = tagged(top) ? top : dub;
   const out = { ...result, dubLanguage: picked.language, dubLanguages: picked.available };
   if (tagged(top)) out.sources = top.sources;
-  if (tagged(dub)) out.dub = { ...result.dub, sources: dub.sources };
+  if (tagged(dub)) out.dub = Array.isArray(result.dub) ? dub.sources : { ...result.dub, sources: dub.sources };
   if (picked.message) out.message = picked.message;
   return out;
 }
 
 // The language picked on the episode page, until the app restarts (a Map keeps insertion order: oldest first)
-const MAX_CHOICES = 500;
+const MAX_CHOICES = 5000;
 const choices = new Map();
 
 function setEpisodeChoice(provider, episodeId, language) {

@@ -1158,6 +1158,8 @@ async function downloadEpisodeByQuality(
     // same EP number, and retry sources once with the fresh episode id.
     if (
       (!sourcesList || sourcesList.length === 0) &&
+      // An episode without the user's dub languages is not a stale id
+      !(Array.isArray(sourcesArray?.dubLanguages) && !sourcesArray.dubLanguage) &&
       malid &&
       episodeNumber !== undefined &&
       episodeNumber !== null

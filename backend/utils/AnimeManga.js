@@ -301,7 +301,9 @@ async function fetchEpisodeSources(provider, episodeId, category = null) {
         preferred: config?.DubLanguage,
         fallback: config?.DubFallback ?? ["hi", "en"],
       });
-    } catch (_) {}
+    } catch (_) {
+      dubOrder = ["hi", "en"];
+    }
   }
 
   const cacheKey = CreateHashKey(
@@ -322,7 +324,7 @@ async function fetchEpisodeSources(provider, episodeId, category = null) {
     sources = await provider.provider.fetchEpisodeSources(
       cleanEpisodeId,
       category,
-      { languages: dubOrder },
+      ...(isDub ? [{ languages: dubOrder }] : []),
     );
     if (sources) {
       cache.set(cacheKey, sources, 60);

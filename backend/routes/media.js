@@ -43,7 +43,7 @@ const {
 const ImageCacheManager = require("../utils/ImageCacheManager");
 const { getHeaders } = require("../utils/proxyHeaders");
 const { tmdbList, tmdbInfo, isTmdbId } = require("../utils/tmdb");
-const { setEpisodeChoice } = require("../utils/dubLanguage");
+const { setEpisodeChoice, getEpisodeChoice } = require("../utils/dubLanguage");
 const {
   addSubtitleRenditions,
   subtitlePlaylist,
@@ -5613,10 +5613,22 @@ router.post("/api/dub-language/choice", async (req, res) => {
     const name = Animeprovider?.provider_name;
     if (!name) return res.status(400).json({ error: true, message: "Unknown provider" });
     // The same id fetchEpisodeSources looks up: without a -sub/-dub suffix
-    for (const id of [].concat(episodeIds).slice(0, 2000)) {
+    for (const id of [].concat(episodeIds).slice(0, 5000)) {
       setEpisodeChoice(name, String(id ?? "").replace(/-(sub|dub|hsub|both)$/, ""), language);
     }
     res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: true, message: err.message });
+  }
+});
+
+// The dub language picked for an episode ("" when none), so the episode page shows the real choice
+router.get("/api/dub-language/choice", async (req, res) => {
+  try {
+    const Animeprovider = await providerFetch("Anime", req.query.provider || null);
+    const name = Animeprovider?.provider_name;
+    const id = String(req.query.episodeId || "").replace(/-(sub|dub|hsub|both)$/, "");
+    res.json({ language: name && id ? getEpisodeChoice(name, id) : "" });
   } catch (err) {
     res.status(500).json({ error: true, message: err.message });
   }

@@ -59,15 +59,15 @@ test("when none of the languages is there, nothing plays and the message says wh
   assert.strictEqual(picked.message, "Not available in Tamil, Hindi or English");
 });
 
-test("the per-episode choice is kept per provider and episode, and the oldest goes past 500", () => {
+test("the per-episode choice is kept per provider and episode, and the oldest goes past 5000", () => {
   setEpisodeChoice("piratexplay", "show-1x1", "ta");
   assert.strictEqual(getEpisodeChoice("piratexplay", "show-1x1"), "ta");
   assert.strictEqual(getEpisodeChoice("other", "show-1x1"), "");
   setEpisodeChoice("piratexplay", "show-1x1", "");
   assert.strictEqual(getEpisodeChoice("piratexplay", "show-1x1"), "");
-  for (let i = 0; i <= 500; i++) setEpisodeChoice("p", `ep-${i}`, "hi");
+  for (let i = 0; i <= 5000; i++) setEpisodeChoice("p", `ep-${i}`, "hi");
   assert.strictEqual(getEpisodeChoice("p", "ep-0"), "");
-  assert.strictEqual(getEpisodeChoice("p", "ep-500"), "hi");
+  assert.strictEqual(getEpisodeChoice("p", "ep-5000"), "hi");
 });
 
 test("an extension's result gets the chosen language's sources, in a copy, with what was available", () => {
@@ -97,4 +97,29 @@ test("no wanted language: no sources and the message", () => {
   const out = applyDubLanguage({ sources: [src("ja")] }, ["ta", "hi", "en"]);
   assert.deepStrictEqual(out.sources, []);
   assert.strictEqual(out.message, "Not available in Tamil, Hindi or English");
+});
+
+test("with no languages chosen at all, nothing is filtered", () => {
+  const sources = [src("hi"), src("ta")];
+  const picked = pickDubLanguage(sources, []);
+  assert.strictEqual(picked.sources, sources);
+  assert.strictEqual(picked.message, undefined);
+  const result = { sources };
+  assert.strictEqual(applyDubLanguage(result, []), result);
+});
+
+test("a language the app has no name for still counts as a language, so it is not played instead", () => {
+  const picked = pickDubLanguage([src("ko")], ["ta", "hi", "en"]);
+  assert.deepStrictEqual(picked.sources, []);
+  assert.deepStrictEqual(picked.available, ["ko"]);
+  assert.strictEqual(picked.message, "Not available in Tamil, Hindi or English");
+  // A multi-audio master names no single language: it stays untagged
+  const multi = [src("multi")];
+  assert.strictEqual(pickDubLanguage(multi, ["hi"]).sources, multi);
+});
+
+test("a dub list given as a plain array is picked too", () => {
+  const out = applyDubLanguage({ dub: [src("en"), src("hi")] }, ["hi"]);
+  assert.deepStrictEqual(out.dub.map((s) => s.language), ["hi"]);
+  assert.strictEqual(out.dubLanguage, "hi");
 });

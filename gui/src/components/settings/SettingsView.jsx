@@ -3840,7 +3840,8 @@ export default function SettingsView({
                             onChange={(value) => {
                               const next = [dubFallback[0] || "", dubFallback[1] || ""];
                               next[i] = value;
-                              setDubFallback(next.filter(Boolean));
+                              // Empty slots are kept so the other stays put (the backend skips them)
+                              setDubFallback(next);
                             }}
                             options={DUB_LANGUAGE_OPTIONS}
                             minWidth={130}

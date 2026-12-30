@@ -426,15 +426,27 @@ export default function InfoView({
     .map((ep) => ep?.id)
     .filter(Boolean)
     .join("\n");
-  // Tells the backend, which every player and download asks; also clears a choice left from an earlier visit
+  const firstEpisodeId = episodeIdsKey.split("\n")[0];
+  // The backend keeps the choice (every player and download asks it): show what it has when the page opens
   useEffect(() => {
-    if (!dubLanguageOptions.length || !details?.provider || !episodeIdsKey) return;
+    if (!dubLanguageOptions.length || !details?.provider || !firstEpisodeId) return;
+    const query = new URLSearchParams({ provider: details.provider, episodeId: firstEpisodeId });
+    fetch(`/api/dub-language/choice?${query}`)
+      .then((r) => r.json())
+      .then((d) => setDubChoice(d?.language || ""))
+      .catch(() => {});
+  }, [dubLanguageOptions.length, details?.provider, firstEpisodeId]);
+  const postDubChoice = (language) =>
     apiPost("/api/dub-language/choice", {
-      provider: details.provider,
+      provider: details?.provider,
       episodeIds: episodeIdsKey.split("\n"),
-      language: dubChoice,
+      language,
     }).catch(() => {});
-  }, [dubChoice, dubLanguageOptions.length, details?.provider, episodeIdsKey]);
+  // A picked language also covers episodes loaded later (next page, another season)
+  useEffect(() => {
+    if (!dubChoice || !details?.provider || !episodeIdsKey) return;
+    postDubChoice(dubChoice);
+  }, [dubChoice, details?.provider, episodeIdsKey]);
   const [rangeInput, setRangeInput] = useState("");
   const [lastClickedId, setLastClickedId] = useState(null);
   const [isRangeInputInvalid, setIsRangeInputInvalid] = useState(false);
@@ -6441,7 +6453,11 @@ export default function InfoView({
               {dubSelect === "dub" && dubLanguageOptions.length > 0 && (
                 <Dropdown
                   value={dubChoice}
-                  onChange={setDubChoice}
+                  onChange={(language) => {
+                    setDubChoice(language);
+                    // Back to Default: clear it (the effect above only sends a picked language)
+                    if (!language) postDubChoice("");
+                  }}
                   options={dubLanguageOptions}
                   className="u-style-46"
                   triggerClassName="u-style-44"
