@@ -1331,7 +1331,10 @@ export default function Catalog({
     ) {
       return `/api/list/${type}/${source}`;
     }
-    if (source === "tmdb" || (type === "Movies" && (!source || source === "mal"))) {
+    if (
+      source === "tmdb" ||
+      (type === "Movies" && (!source || source === "mal"))
+    ) {
       return `/api/list/${type}/tmdb`;
     }
     return `/api/list/${type}/mal`;
@@ -1565,7 +1568,7 @@ export default function Catalog({
           ) {
             const clampedPage = resData.totalPages;
             setCurrentPage(clampedPage);
-            fetchData(clampedPage, currentFilters, query, null);
+            fetchData(clampedPage, currentFilters, activeSearch, null);
             return;
           }
           setFetchedPages({ [page]: sortedResults });

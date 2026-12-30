@@ -34,6 +34,7 @@ import {
   getMalStatusLabel,
   formatProviderLabel,
   isSingleMovieDetails,
+  scoreTitleMatch,
 } from "../utils/common";
 import Dropdown from "./common/Dropdown";
 import { Button } from "@/components/ui/button";
@@ -517,29 +518,6 @@ export default function InfoView({
     });
   };
 
-  const scoreTitleMatch = (candidateTitle, targetQuery) => {
-    const norm = (s) =>
-      String(s || "")
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-    const a = norm(candidateTitle);
-    const b = norm(targetQuery);
-    if (!a || !b) return 0;
-    if (a === b) return 100;
-    if (a.startsWith(b) || b.startsWith(a)) return 85;
-    if (a.includes(b) || b.includes(a)) return 70;
-    const wordsA = new Set(a.split(" ").filter((w) => w.length > 1));
-    const wordsB = b.split(" ").filter((w) => w.length > 1);
-    if (wordsB.length === 0) return 0;
-    let hits = 0;
-    for (const w of wordsB) {
-      if (wordsA.has(w)) hits++;
-    }
-    return Math.round((hits / wordsB.length) * 60);
-  };
-
   const runAggregatedSearch = async (
     query,
     itemMediaType,
@@ -872,23 +850,31 @@ export default function InfoView({
     }
   }, [parseActiveTasksData, stopPollingDownloads]);
 
+  const detailsRef = useRef(details);
+  useEffect(() => {
+    detailsRef.current = details;
+  }, [details]);
+
   useEffect(() => {
     fetchDownloadsState();
 
     const isTaskForCurrent = (t) => {
       if (!t) return false;
+      const curDetails = detailsRef.current;
       const tTitle = t.Title || t.title;
       const matchesTitle =
         tTitle &&
-        details?.title &&
-        tTitle.trim().toLowerCase() === details.title.trim().toLowerCase();
+        curDetails?.title &&
+        tTitle.trim().toLowerCase() === curDetails.title.trim().toLowerCase();
       const matchesId = t.id && id && String(t.id) === String(id);
       const matchesMalid =
-        t.malid && details?.malid && String(t.malid) === String(details.malid);
+        t.malid &&
+        curDetails?.malid &&
+        String(t.malid) === String(curDetails.malid);
       const matchesEpid =
         t.epid &&
         (String(t.epid).includes(String(id)) ||
-          String(t.epid).includes(String(details?.id)));
+          (curDetails?.id && String(t.epid).includes(String(curDetails.id))));
       return !!(matchesId || matchesMalid || matchesTitle || matchesEpid);
     };
 
@@ -5199,7 +5185,9 @@ export default function InfoView({
                         </ListboxItem>
                       </ListboxGroup>
 
-                      {(canSwitchMovie || validLinked.length > 1 || activeProv) && (
+                      {(canSwitchMovie ||
+                        validLinked.length > 1 ||
+                        activeProv) && (
                         <ListboxGroup>
                           <ListboxGroupLabel>Source Provider</ListboxGroupLabel>
                           {canSwitchMovie
@@ -5343,7 +5331,10 @@ export default function InfoView({
                               <SelectTrigger className="w-full justify-between gap-2">
                                 <span className="flex min-w-0 flex-1 items-center gap-2 truncate">
                                   {isSwitchingProvider ? (
-                                    <Loader2 size={15} className="spin shrink-0" />
+                                    <Loader2
+                                      size={15}
+                                      className="spin shrink-0"
+                                    />
                                   ) : (
                                     getProviderIcon(activeProv) && (
                                       <img

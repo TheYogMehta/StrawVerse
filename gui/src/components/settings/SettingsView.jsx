@@ -3,7 +3,6 @@ import { useState, useEffect, useRef } from "react";
 import Swal from "sweetalert2";
 import {
   Loader2,
-  LogOut,
   CheckCircle,
   Trash2,
   Link as LinkIcon,
@@ -28,8 +27,6 @@ import {
   apiPost,
   applyThemeVars,
   isReservedTag,
-  MAL_STATUSES,
-  getMalStatusLabel,
   formatProviderLabel,
 } from "../../utils/common";
 import SettingsRow from "./SettingsRow";
@@ -780,76 +777,6 @@ export default function SettingsView({
     }
   };
 
-  const renderLibraryPathsControl = (type, paths) => (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-        width: "100%",
-        maxWidth: 460,
-      }}
-    >
-      {paths.length === 0 ? (
-        <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
-          Reading from Download Location (default)
-        </span>
-      ) : (
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          {paths.map((p, idx) => (
-            <div
-              key={`${p}-${idx}`}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                padding: "6px 10px",
-                borderRadius: 8,
-                background: "rgba(255,255,255,0.04)",
-                border: "1px solid var(--border, rgba(255,255,255,0.1))",
-              }}
-            >
-              <FolderOpen size={14} style={{ flexShrink: 0, opacity: 0.7 }} />
-              <span
-                style={{
-                  flex: 1,
-                  fontSize: 12.5,
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                }}
-                title={p}
-              >
-                {p}
-              </span>
-              <button
-                type="button"
-                className="tag-delete-btn"
-                onClick={() => handleRemoveLibraryPath(type, idx)}
-                title="Remove library path"
-                aria-label="Remove library path"
-              >
-                <Trash2 size={14} />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-      <div>
-        <Button
-          type="button"
-          variant="glass"
-          size="sm"
-          onClick={() => handleAddLibraryPath(type)}
-          disabled={browsingFolder}
-        >
-          <Plus size={14} />
-          {browsingFolder ? "Browsing..." : "Add Library Path"}
-        </Button>
-      </div>
-    </div>
-  );
-
   useEffect(() => {
     if (!window.sharedStateAPI || !window.sharedStateAPI.on) return;
 
@@ -1178,7 +1105,7 @@ export default function SettingsView({
   };
 
   const handleAddTagFolder = async (tagName) => {
-    let chosenPath = "";
+    let chosenPath;
     if (window.sharedStateAPI?.selectDirectory && !isMobileApp()) {
       try {
         const result = await window.sharedStateAPI.selectDirectory("");
@@ -1580,12 +1507,16 @@ export default function SettingsView({
     fetchSettings();
     fetchCacheStats();
 
+    let unsubMal = null;
     if (window.sharedStateAPI && window.sharedStateAPI.on) {
-      window.sharedStateAPI.on("mal", (data) => {
+      unsubMal = window.sharedStateAPI.on("mal", (data) => {
         setMalLoggedIn(data?.LoggedIn || false);
         fetchSettings();
       });
     }
+    return () => {
+      if (typeof unsubMal === "function") unsubMal();
+    };
   }, []);
 
   const handleDeleteHistory = async (type, id, title, number) => {
@@ -3097,7 +3028,9 @@ export default function SettingsView({
                       desc="Where new anime episodes are saved. Takes effect for new downloads. Custom paths download anime files directly inside without creating an extra Anime subfolder."
                     >
                       {isIOSApp() ? (
-                        <span className="settings-row-hint">Files › StrawVerse</span>
+                        <span className="settings-row-hint">
+                          Files › StrawVerse
+                        </span>
                       ) : (
                         <div className="download-location-picker">
                           <input
@@ -3353,7 +3286,9 @@ export default function SettingsView({
                       desc="Where new manga chapters are saved (.cbz archives). Takes effect for new downloads. Custom paths download manga files directly inside without creating an extra Manga subfolder."
                     >
                       {isIOSApp() ? (
-                        <span className="settings-row-hint">Files › StrawVerse</span>
+                        <span className="settings-row-hint">
+                          Files › StrawVerse
+                        </span>
                       ) : (
                         <div className="download-location-picker">
                           <input
@@ -3475,7 +3410,9 @@ export default function SettingsView({
                       desc="Where downloaded movies and series are saved. Custom paths download video files directly inside without creating an extra MoviesSeries subfolder."
                     >
                       {isIOSApp() ? (
-                        <span className="settings-row-hint">Files › StrawVerse</span>
+                        <span className="settings-row-hint">
+                          Files › StrawVerse
+                        </span>
                       ) : (
                         <div className="download-location-picker">
                           <input

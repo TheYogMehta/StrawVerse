@@ -1029,15 +1029,37 @@ async function pullDelta(since = lastPullTs) {
     repos = [],
     extensions = [],
   } = res.data || {};
-  for (const r of repos) await applyRemoteRepo(r);
-  for (const ext of extensions) await applyRemoteExtension(ext);
-  for (const l of lists) await applyRemoteList(l);
-  for (const lib of library) await applyRemoteLibrary(lib);
-  for (const w of watched) await applyRemoteWatched(w);
+  const hasDesktopTx = Boolean(
+    global.db && typeof global.db.exec === "function" && !isMobileEnv,
+  );
+  if (hasDesktopTx) {
+    try {
+      global.db.exec("BEGIN IMMEDIATE");
+    } catch (_) {}
+  }
+  try {
+    for (const r of repos) await applyRemoteRepo(r);
+    for (const ext of extensions) await applyRemoteExtension(ext);
+    for (const l of lists) await applyRemoteList(l);
+    for (const lib of library) await applyRemoteLibrary(lib);
+    for (const w of watched) await applyRemoteWatched(w);
 
-  if (serverTime) {
-    lastPullTs = serverTime;
-    await setSetting(SETTINGS_LAST_PULL, String(serverTime));
+    if (serverTime) {
+      lastPullTs = serverTime;
+      await setSetting(SETTINGS_LAST_PULL, String(serverTime));
+    }
+    if (hasDesktopTx) {
+      try {
+        global.db.exec("COMMIT");
+      } catch (_) {}
+    }
+  } catch (err) {
+    if (hasDesktopTx) {
+      try {
+        global.db.exec("ROLLBACK");
+      } catch (_) {}
+    }
+    throw err;
   }
 
   if (

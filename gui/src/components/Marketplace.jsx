@@ -1,18 +1,7 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-hooks/exhaustive-deps */
 import { useState, useEffect, useRef } from "react";
-import {
-  Loader2,
-  Download,
-  ShieldAlert,
-  Plus,
-  FolderGit2,
-  Trash2,
-  X,
-  RotateCcw,
-  ChevronDown,
-} from "lucide-react";
-import Swal from "sweetalert2";
-import { swalSuccess, swalError, swalConfirm } from "../utils/swal";
+import { Loader2, Download, ShieldAlert } from "lucide-react";
+import { swalError, swalConfirm } from "../utils/swal";
 import Dropdown from "./common/Dropdown";
 import { Button } from "@/components/ui/button";
 import {
@@ -52,7 +41,6 @@ export default function Marketplace({ initialType }) {
   const [appVersion, setAppVersion] = useState("11.0.4");
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState(null);
-  const [showRepoModal, setShowRepoModal] = useState(false);
   const activeTabRef = useRef(activeType);
 
   const fetchMarketplace = async (targetType = activeType) => {
@@ -481,12 +469,6 @@ export default function Marketplace({ initialType }) {
   const [newRepoError, setNewRepoError] = useState("");
   const [addingRepo, setAddingRepo] = useState(false);
 
-  const handleAddRepository = () => {
-    setNewRepoUrl("");
-    setNewRepoError("");
-    setShowAddRepoDialog(true);
-  };
-
   const handleSubmitAddRepository = async (e) => {
     if (e) e.preventDefault();
     const trimmed = newRepoUrl.trim();
@@ -542,83 +524,6 @@ export default function Marketplace({ initialType }) {
       });
     } finally {
       setAddingRepo(false);
-      setLoading(false);
-    }
-  };
-
-  const handleRemoveRepository = async (repo) => {
-    const repoIdentifier =
-      repo.id ||
-      repo.url ||
-      (repo.name ? `${repo.owner}/${repo.name}` : repo.owner);
-    const repoDisplayName = repo.name
-      ? `${repo.owner}/${repo.name}`
-      : `@${repo.owner}`;
-
-    const confirm = await swalConfirm(
-      "Remove Repository?",
-      `Do you want to remove ${repoDisplayName}? Installed extensions from this repository will remain on your device.`,
-      "Remove",
-    );
-    if (!confirm.isConfirmed) return;
-
-    try {
-      setLoading(true);
-      let res = null;
-      if (window.sharedStateAPI && window.sharedStateAPI.removeExtensionRepo) {
-        res = await window.sharedStateAPI.removeExtensionRepo(repoIdentifier);
-      } else {
-        const resp = await fetch(
-          `/api/marketplace/repos?id=${encodeURIComponent(repoIdentifier)}`,
-          {
-            method: "DELETE",
-          },
-        );
-        res = await resp.json();
-        if (res.error) throw new Error(res.error);
-      }
-
-      if (res && res.success) {
-        swalSuccess(
-          "Repository Removed",
-          `Repository ${repoDisplayName} was removed from your marketplace.`,
-        );
-        fetchMarketplace();
-      }
-    } catch (err) {
-      swalError("Failed to Remove Repository", err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleRestoreDefaultRepository = async () => {
-    try {
-      setLoading(true);
-      let res = null;
-      if (
-        window.sharedStateAPI &&
-        window.sharedStateAPI.restoreDefaultExtensionRepo
-      ) {
-        res = await window.sharedStateAPI.restoreDefaultExtensionRepo();
-      } else {
-        const resp = await fetch("/api/marketplace/repos/restore-default", {
-          method: "POST",
-        });
-        res = await resp.json();
-        if (res.error) throw new Error(res.error);
-      }
-
-      if (res && res.success) {
-        swalSuccess(
-          "Official Repository Restored",
-          "Official StrawVerse extensions repository has been added back.",
-        );
-        fetchMarketplace();
-      }
-    } catch (err) {
-      swalError("Failed to Restore Repository", err.message);
-    } finally {
       setLoading(false);
     }
   };

@@ -153,9 +153,9 @@ router.post("/api/logger", async (req, res) => {
 });
 
 // Get image cache stats
-router.get("/api/cache/stats", (req, res) => {
+router.get("/api/cache/stats", async (req, res) => {
   try {
-    const stats = ImageCacheManager.getCacheStats();
+    const stats = await ImageCacheManager.getCacheStats();
     res.json(stats);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -279,7 +279,9 @@ router.get("/api/extensions/available-updates", async (_req, res) => {
     const updates = await getAvailableExtensionUpdates();
     res.json({ ok: true, count: updates.length, updates });
   } catch (err) {
-    res.status(500).json({ ok: false, count: 0, updates: [], error: err.message });
+    res
+      .status(500)
+      .json({ ok: false, count: 0, updates: [], error: err.message });
   }
 });
 

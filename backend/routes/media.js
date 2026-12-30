@@ -5843,7 +5843,7 @@ router.post("/api/read", async (req, res) => {
 
     if (isLocal) {
       if (SourcesData?.filepath && fs.existsSync(SourcesData.filepath)) {
-        const zipData = fs.readFileSync(SourcesData.filepath);
+        const zipData = await fs.promises.readFile(SourcesData.filepath);
         const zip = await JSZip.loadAsync(zipData);
 
         const pages = await Promise.all(
@@ -7052,4 +7052,6 @@ router.get("/api/mapping/search/:type", async (req, res) => {
   }
 });
 
+router.getAllowedMediaBases = getAllowedMediaBases;
+router.isPathInsideBases = isPathInsideBases;
 module.exports = router;

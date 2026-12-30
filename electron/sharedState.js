@@ -5,13 +5,11 @@ const backendDir = fs.existsSync(path.join(__dirname, "backend"))
   ? path.join(__dirname, "backend")
   : path.join(__dirname, "..", "backend");
 
-const { UpdateDiscordRPC } = require(path.join(backendDir, "utils", "discord"));
 const {
   HandleExtensions,
   settingfetch,
   settingupdate,
   getScraperIconsPath,
-  getExtensionRepos,
   addExtensionRepo,
   removeExtensionRepo,
   restoreDefaultExtensionRepo,
@@ -22,31 +20,7 @@ const { getEffectiveLogDir } = require(
 );
 const { MalCreateUrl } = require(path.join(backendDir, "utils", "mal"));
 
-let PageHistory = [];
-let OldRpcStatus = null;
-
 function registerSharedStateHandlers() {
-  ipcMain.handle("get-shared-state", () => {
-    return PageHistory;
-  });
-
-  ipcMain.handle("set-shared-state", (event, newPageHistory) => {
-    PageHistory = newPageHistory;
-    if (OldRpcStatus) {
-      UpdateDiscordRPC();
-      OldRpcStatus = null;
-    }
-    return PageHistory;
-  });
-
-  ipcMain.handle("update-discordrpc", (event, AnimeName, Episode) => {
-    const NewRpcStatus = `${AnimeName}${Episode}`;
-    if (OldRpcStatus !== NewRpcStatus) {
-      OldRpcStatus = NewRpcStatus;
-      UpdateDiscordRPC(AnimeName, Episode, "Anime");
-    }
-  });
-
   ipcMain.handle(
     "extensions",
     async (
@@ -71,10 +45,6 @@ function registerSharedStateHandlers() {
 
   ipcMain.handle("get-marketplace", async (event, activeType) => {
     return await fetchAggregatedMarketplace(activeType);
-  });
-
-  ipcMain.handle("get-extension-repos", async () => {
-    return getExtensionRepos();
   });
 
   ipcMain.handle("add-extension-repo", async (event, url) => {

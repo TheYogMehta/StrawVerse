@@ -1605,12 +1605,17 @@ export default function MangaReader({
     setActivePage(1); // Reset active page state on chapter change
     lastTickTimeRef.current = Date.now();
 
+    let cancelled = false;
+    const controller = new AbortController();
+
     const loadProgress = async () => {
       try {
         const res = await fetch(
           `/api/history/progress?mediaId=${encodeURIComponent(id)}&type=Manga`,
+          { signal: controller.signal },
         );
         const progressData = await res.json();
+        if (cancelled) return;
 
         const chNum =
           sortedChapters.find((c) => {
@@ -1645,11 +1650,17 @@ export default function MangaReader({
           }
         }
       } catch (err) {
-        console.error("Failed to load progress:", err);
+        if (err?.name !== "AbortError") {
+          console.error("Failed to load progress:", err);
+        }
       }
     };
 
     loadProgress();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
   }, [id, currentChapter]);
 
   // Periodic Save progress

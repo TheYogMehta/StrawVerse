@@ -4,29 +4,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ToastSurface } from "@/components/ui/toast";
-
-function scoreTitleMatch(candidateTitle, targetQuery) {
-  const norm = (s) =>
-    String(s || "")
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-  const a = norm(candidateTitle);
-  const b = norm(targetQuery);
-  if (!a || !b) return 0;
-  if (a === b) return 100;
-  if (a.startsWith(b) || b.startsWith(a)) return 85;
-  if (a.includes(b) || b.includes(a)) return 70;
-  const wordsA = new Set(a.split(" ").filter((w) => w.length > 1));
-  const wordsB = b.split(" ").filter((w) => w.length > 1);
-  if (wordsB.length === 0) return 0;
-  let hits = 0;
-  for (const w of wordsB) {
-    if (wordsA.has(w)) hits++;
-  }
-  return Math.round((hits / wordsB.length) * 60);
-}
+import { scoreTitleMatch } from "../utils/common";
 
 /**
  * Modal for searching a title across user-selectable installed providers.
@@ -191,7 +169,10 @@ export default function ProviderSearchModal({
           </button>
         </div>
 
-        <div className="mal-modal-search-bar flex items-center gap-2" style={{ position: "relative" }}>
+        <div
+          className="mal-modal-search-bar flex items-center gap-2"
+          style={{ position: "relative" }}
+        >
           <Input
             type="text"
             value={title}
@@ -304,7 +285,9 @@ export default function ProviderSearchModal({
                         }}
                       />
                       <div className="mal-modal-result-info">
-                        <div className="mal-modal-result-title">{res.title}</div>
+                        <div className="mal-modal-result-title">
+                          {res.title}
+                        </div>
                         <div className="mal-modal-result-meta">
                           <span
                             style={{

@@ -94,9 +94,10 @@ if (!isIOS) os.homedir = () => "/data/data/app.strawverse.android/files";
 // iOS has no ffmpeg: downloads remux in JS (backend/utils/ffmpeg/remux.js), in a worker thread.
 // bundle-backend.mjs --ios writes the worker's bundle next to main.bundle.js.
 if (isIOS) {
-  global.__strawverseJsRemux = require("../nodejs-ios/js-remux-worker").createJsRemuxHook(
-    path.join(__dirname, "js-remux-worker.bundle.js"),
-  );
+  global.__strawverseJsRemux =
+    require("../nodejs-ios/js-remux-worker").createJsRemuxHook(
+      path.join(__dirname, "js-remux-worker.bundle.js"),
+    );
 }
 
 process.on("uncaughtException", (err) => {
@@ -422,7 +423,9 @@ async function boot() {
             reject,
             new Error(
               // iOS: the URL may hold the user's search
-              isIOS ? "Native request timeout" : `Native request timeout for ${config.url}`,
+              isIOS
+                ? "Native request timeout"
+                : `Native request timeout for ${config.url}`,
             ),
           );
         }, reqTimeout);
@@ -564,8 +567,11 @@ async function boot() {
           }
         } catch (err) {
           if (isIOS) {
-            if (!err.response) console.warn("[ios] Native request failed, sending it from Node");
-            return cfRoute.afterNativeFailure(err, () => defaultAdapter(config));
+            if (!err.response)
+              console.warn("[ios] Native request failed, sending it from Node");
+            return cfRoute.afterNativeFailure(err, () =>
+              defaultAdapter(config),
+            );
           }
           console.warn(
             `[nativeAxiosAdapter] Native request failed for ${config.url} (${err.message}). Falling back to Node default HTTP adapter...`,
@@ -600,6 +606,8 @@ async function boot() {
           if (headers["Cookie"]) {
             const existingCookie =
               config.headers["cookie"] || config.headers["Cookie"];
+            delete config.headers["cookie"];
+            delete config.headers["Cookie"];
             if (existingCookie) {
               const existingCookieClean = existingCookie || "";
               if (!existingCookieClean.includes("cf_clearance=")) {
@@ -699,7 +707,10 @@ async function boot() {
             for (const key of Object.keys(headers)) {
               if (/^(cookie|user-agent)$/i.test(key)) delete headers[key];
             }
-            config.headers = { ...headers, ...getHeaders(config.url, config.method) };
+            config.headers = {
+              ...headers,
+              ...getHeaders(config.url, config.method),
+            };
             return global.axios(config);
           }
         }
@@ -714,7 +725,8 @@ async function boot() {
         ) {
           config._retry = true;
           // iOS: no URLs with queries or cookie headers in the log
-          if (isIOS) console.log("[ios] Cloudflare challenge: asking for the check");
+          if (isIOS)
+            console.log("[ios] Cloudflare challenge: asking for the check");
           if (!isIOS)
             console.log(
               `[android] Cloudflare challenge (status: ${response.status}) for ${config.url}. Retrying with bypass...`,
@@ -798,8 +810,8 @@ async function boot() {
       const started = Date.now();
       try {
         await dbRun(
-          "DELETE FROM cookie WHERE id IN (?, ?) OR ((name IN ('cf_clearance', 'cf_user_agent') OR name LIKE 'sec-ch-ua%') AND LTRIM(?, '.') = LTRIM(domain, '.'))",
-          [`${domain}-cf_clearance`, `${domain}-cf-user-agent`, domain],
+          "DELETE FROM cookie WHERE id IN (?, ?) OR ((name IN ('cf_clearance', 'cf_user_agent', 'user_agent') OR name LIKE 'sec-ch-ua%') AND LTRIM(?, '.') = LTRIM(domain, '.'))",
+          [`${domain}-cf_clearance`, `${domain}-cf_user_agent`, domain],
         );
         if (global.clearCookieCache) global.clearCookieCache(domain);
       } catch (e) {
@@ -1408,7 +1420,10 @@ async function boot() {
         const parts = new URL(url).hostname.split(".");
         const domains = parts.map((_, i) => parts.slice(i).join("."));
         domains.forEach((domain) => delete global.proxyRefererCache?.[domain]);
-        await dbRun(`DELETE FROM StreamReferer WHERE domain IN (${domains.map(() => "?").join(", ")})`, domains);
+        await dbRun(
+          `DELETE FROM StreamReferer WHERE domain IN (${domains.map(() => "?").join(", ")})`,
+          domains,
+        );
         const referer = req.body.args?.[1];
         if (referer) global.proxyRefererCache[domains[0]] = String(referer);
         let response;
@@ -1548,7 +1563,7 @@ async function boot() {
 
       if (userAgent) {
         await dbRun(upsertSql, [
-          `${domain}-user_agent`,
+          `${domain}-cf_user_agent`,
           userAgent,
           "user_agent",
           domain,
@@ -1821,7 +1836,10 @@ async function boot() {
     ? path.join(__dirname, "gui", "dist")
     : path.resolve(__dirname, "../../../gui/dist");
   appExpress.use(
-    express.static(guiDistPath, isIOS ? require("../nodejs-ios/static-options") : undefined),
+    express.static(
+      guiDistPath,
+      isIOS ? require("../nodejs-ios/static-options") : undefined,
+    ),
   );
 
   const routes = require("../../../backend/routes/index");
@@ -1866,7 +1884,9 @@ async function boot() {
   } catch (_) {}
 
   if (isIOS && getDataPath) {
-    const { createStagingOwners } = require("../../../backend/utils/ios/staleSweep");
+    const {
+      createStagingOwners,
+    } = require("../../../backend/utils/ios/staleSweep");
     global.__iosStagingOwners = createStagingOwners(
       path.join(getDataPath(), "staging-owners.json"),
     );
@@ -1876,15 +1896,23 @@ async function boot() {
     await loadQueue();
     // iOS: staging files an app kill left in Documents; queued episodes keep theirs
     if (global.__iosStagingOwners) {
-      const { sweepStaleStaging } = require("../../../backend/utils/ios/staleSweep");
-      const { getDownloadsFolder } = require("../../../backend/utils/DirectoryMaker");
+      const {
+        sweepStaleStaging,
+      } = require("../../../backend/utils/ios/staleSweep");
+      const {
+        getDownloadsFolder,
+      } = require("../../../backend/utils/DirectoryMaker");
       const queued = (await getQueue()).map((item) => item.epid);
       sweepStaleStaging(
         getDownloadsFolder(),
         global.__iosStagingOwners.ownedPaths(queued),
       )
-        .then(({ removed }) => console.log(`[ios] stale sweep: ${removed} removed`))
-        .catch((e) => console.log(`[ios] stale sweep failed: ${e.code || "error"}`));
+        .then(({ removed }) =>
+          console.log(`[ios] stale sweep: ${removed} removed`),
+        )
+        .catch((e) =>
+          console.log(`[ios] stale sweep failed: ${e.code || "error"}`),
+        );
     }
   } catch (queueErr) {
     logger.error(

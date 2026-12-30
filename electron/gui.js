@@ -64,7 +64,6 @@ const {
   Menu,
   globalShortcut,
   powerSaveBlocker,
-  dialog,
   Notification,
   ipcMain,
   protocol,
@@ -76,7 +75,6 @@ const { autoUpdater } = require("electron-updater");
 const { exec } = require("child_process");
 const express = require("express");
 const path = require("node:path");
-const net = require("net");
 const fs = require("fs");
 const os = require("os");
 const Module = require("module");
@@ -166,9 +164,15 @@ app.on("second-instance", (event, commandLine) => {
   }
 });
 
+let pendingProtocolUrl = null;
+
 app.on("open-url", (event, url) => {
   event.preventDefault();
   logger.info("[Protocol] open-url triggered: " + redactProtocolUrl(url));
+  if (!global.PORT) {
+    pendingProtocolUrl = url;
+    return;
+  }
   handleCustomProtocolUrl(url);
 });
 
@@ -217,9 +221,7 @@ const preloadPath = fs.existsSync(path.join(__dirname, "preload.js"))
 
 //  functions
 const { logger } = require(path.join(backendDir, "utils", "AppLogger"));
-const { getKeyValue, setKeyValue } = require(
-  path.join(backendDir, "utils", "db"),
-);
+const { getKeyValue } = require(path.join(backendDir, "utils", "db"));
 const { runStartupCleanup } = require(
   path.join(backendDir, "utils", "ImageCacheManager"),
 );
@@ -251,7 +253,7 @@ const {
 const { terminateAll: terminateFfmpeg } = require(
   path.join(backendDir, "utils", "ffmpeg"),
 );
-const { createScrapperWindow, ExitScrapperWindow } = require(
+const { ExitScrapperWindow } = require(
   path.join(backendDir, "utils", "scrapper"),
 );
 const { getHeaders } = require(path.join(backendDir, "utils", "proxyHeaders"));
@@ -747,73 +749,6 @@ const createWindow = () => {
     });
   };
 
-  ipcMain.removeHandler("ensure-cf-bypass");
-  ipcMain.handle(
-    "ensure-cf-bypass",
-    async (event, targetUrl, sourceReferer) => {
-      try {
-        if (!targetUrl) return { ok: true };
-        if (
-          targetUrl.startsWith("file:") ||
-          targetUrl.startsWith("data:") ||
-          targetUrl.startsWith("/")
-        ) {
-          return { ok: true };
-        }
-        const urlObj = new URL(targetUrl);
-        const hostname = urlObj.hostname.toLowerCase();
-        if (
-          hostname === "localhost" ||
-          hostname === "127.0.0.1" ||
-          !isBypassableUrl(targetUrl, sourceReferer)
-        ) {
-          return { ok: true };
-        }
-        const domain = getParentDomain(urlObj.hostname);
-        const explicitReferer = normalizeHttpOrigin(sourceReferer);
-        if (explicitReferer && global.setDynamicReferer) {
-          global.setDynamicReferer(urlObj.hostname, explicitReferer);
-          global.setFallbackReferer(explicitReferer);
-        }
-        const headers = getHeaders(targetUrl);
-        if (headers.Cookie && headers.Cookie.includes("cf_clearance")) {
-          return { ok: true };
-        }
-
-        const testOptions = {
-          method: "HEAD",
-          headers: { "User-Agent": headers["User-Agent"] || "" },
-        };
-        if (explicitReferer) {
-          testOptions.referrer = explicitReferer;
-          testOptions.referrerPolicy = "unsafe-url";
-        }
-        const testRes = await session.defaultSession
-          .fetch(targetUrl, testOptions)
-          .catch(() => null);
-        if (testRes && testRes.status !== 403 && testRes.status !== 503) {
-          return { ok: true };
-        }
-        if (!bypassingDomains.has(domain) && global.cloudflarebypass) {
-          bypassingDomains.add(domain);
-          await queueBypass(urlObj.origin + "/", domain, explicitReferer);
-        } else if (bypassingDomains.has(domain)) {
-          // Wait for existing bypass to finish
-          await new Promise((resolve) => {
-            const check = () => {
-              if (!bypassingDomains.has(domain) || !bypassRunning) resolve();
-              else setTimeout(check, 500);
-            };
-            setTimeout(check, 1000);
-          });
-        }
-        return { ok: true };
-      } catch (e) {
-        return { ok: false, error: e.message };
-      }
-    },
-  );
-
   global.win.webContents.on("will-navigate", (event, url) => {
     if (url.startsWith(`http://localhost:${global.PORT}`)) {
       return;
@@ -843,79 +778,6 @@ const createWindow = () => {
     if (input.control && input.key.toLowerCase() === "i") {
       event.preventDefault();
     }
-  });
-
-  ipcMain.removeHandler("check-whats-new");
-  ipcMain.handle("check-whats-new", async () => {
-    try {
-      const showWhatsNew = !!(await getKeyValue("Settings", "showWhatsNew"));
-
-      let changelogContent = "";
-      if (showWhatsNew) {
-        const changelogPath = path.resolve(__dirname, "..", "changelog.md");
-        if (fs.existsSync(changelogPath)) {
-          changelogContent = fs.readFileSync(changelogPath, "utf8");
-          const parts = changelogContent.split(
-            /(?:^|\n)#+\s*\[\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?\][^\n]*/,
-          );
-          if (parts.length > 1) {
-            const match = changelogContent.match(
-              /(?:^|\n)(#+\s*\[\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?\]\s*-\s*\d{4}-\d{2}-\d{2})/,
-            );
-            const versionHeader = match ? match[1].trim() : "# What's New";
-            changelogContent = `${versionHeader}\n\n${parts[1].trim()}`;
-          }
-        }
-        disableWhatsNew();
-      }
-
-      return {
-        showWhatsNew,
-        changelog: changelogContent,
-      };
-    } catch (err) {
-      logger.error("Failed to check whats new: " + err.message);
-      return { showWhatsNew: false, changelog: "" };
-    }
-  });
-
-  ipcMain.removeHandler("disable-whats-new");
-  ipcMain.handle("disable-whats-new", async () => {
-    try {
-      disableWhatsNew();
-      logger.info("IPC: disabled whats new pop up successfully");
-    } catch (err) {
-      logger.error("Failed to disable whats new: " + err.message);
-    }
-  });
-
-  ipcMain.removeAllListeners("marketplace");
-  ipcMain.on("marketplace", (event, AnimeManga) => {
-    if (global.marketplaceWin && !global.marketplaceWin.isDestroyed()) {
-      global.marketplaceWin.focus();
-      return;
-    }
-
-    global.marketplaceWin = new BrowserWindow({
-      width: 900,
-      height: 500,
-      parent: global.win,
-      modal: process.platform !== "linux",
-      title: "MarketPlace",
-      webPreferences: {
-        preload: preloadPath,
-        contextIsolation: true,
-        nodeIntegration: false,
-      },
-    });
-
-    global.marketplaceWin.on("closed", () => {
-      global.marketplaceWin = null;
-    });
-
-    global.marketplaceWin.loadURL(
-      `http://localhost:${global.PORT}/marketplace?type=${AnimeManga}`,
-    );
   });
 
   global.win.on("closed", async () => {
@@ -1085,6 +947,11 @@ app.whenReady().then(async () => {
 
   await patchModulePaths();
   await SettingsLoad();
+  if (pendingProtocolUrl) {
+    const queuedUrl = pendingProtocolUrl;
+    pendingProtocolUrl = null;
+    handleCustomProtocolUrl(queuedUrl);
+  }
   try {
     const { AniListLoadSession } = require(
       path.join(backendDir, "utils", "anilist"),
@@ -1187,14 +1054,12 @@ autoUpdater.on("update-available", (info) => {
 });
 
 autoUpdater.on("download-progress", (progress) => {
-  if (global.win) {
-    global.win.webContents.send("update-download-progress", {
-      percent: Math.round(progress.percent),
-      transferred: progress.transferred,
-      total: progress.total,
-      bytesPerSecond: progress.bytesPerSecond,
-    });
-  }
+  global.sendToRenderer("update-download-progress", {
+    percent: Math.round(progress.percent),
+    transferred: progress.transferred,
+    total: progress.total,
+    bytesPerSecond: progress.bytesPerSecond,
+  });
 });
 
 autoUpdater.on("error", (err) => {
@@ -1223,31 +1088,25 @@ autoUpdater.on("error", (err) => {
     logger.error("Error checking for updates:", err);
   }
 
-  if (global.win) {
-    global.win.webContents.send("update-error", {
-      message: isCodeSignError
-        ? "Auto-update failed due to macOS code signature verification (unsigned build). Please download the latest DMG release from GitHub."
-        : errMsg,
-      isCodeSignError: Boolean(isCodeSignError),
-      releaseUrl: "https://github.com/TheYogMehta/StrawVerse/releases/latest",
-    });
-  }
+  global.sendToRenderer("update-error", {
+    message: isCodeSignError
+      ? "Auto-update failed due to macOS code signature verification (unsigned build). Please download the latest DMG release from GitHub."
+      : errMsg,
+    isCodeSignError: Boolean(isCodeSignError),
+    releaseUrl: "https://github.com/TheYogMehta/StrawVerse/releases/latest",
+  });
 });
 
 autoUpdater.on("update-downloaded", () => {
   logger.info("Update downloaded.");
-  if (global.win) {
-    global.win.webContents.send("update-downloaded");
-  }
+  global.sendToRenderer("update-downloaded");
 });
 
 ipcMain.handle("check-for-update", async () => {
   if (!app.isPackaged) {
     return new Promise((resolve) => {
       setTimeout(() => {
-        if (global.win) {
-          global.win.webContents.send("update-not-available");
-        }
+        global.sendToRenderer("update-not-available");
         resolve({ success: true });
       }, 1500);
     });
@@ -1268,14 +1127,12 @@ ipcMain.handle("check-for-update", async () => {
           latestTag &&
           latestTag !== currentVer &&
           latestTag.localeCompare(currentVer, undefined, { numeric: true }) > 0;
-        if (global.win) {
-          if (isNewer) {
-            global.win.webContents.send("update-available", {
-              version: latestTag,
-            });
-          } else {
-            global.win.webContents.send("update-not-available");
-          }
+        if (isNewer) {
+          global.sendToRenderer("update-available", {
+            version: latestTag,
+          });
+        } else {
+          global.sendToRenderer("update-not-available");
         }
         return {
           success: true,
@@ -1283,22 +1140,17 @@ ipcMain.handle("check-for-update", async () => {
           fallback: true,
         };
       } catch (fbErr) {
-        if (global.win) {
-          global.win.webContents.send("update-error", {
-            message:
-              fbErr.message || "Update check unavailable for this build.",
-          });
-        }
+        global.sendToRenderer("update-error", {
+          message: fbErr.message || "Update check unavailable for this build.",
+        });
         return { success: false, error: fbErr.message };
       }
     }
     return { success: true, version: result?.updateInfo?.version };
   } catch (err) {
-    if (global.win) {
-      global.win.webContents.send("update-error", {
-        message: err.message,
-      });
-    }
+    global.sendToRenderer("update-error", {
+      message: err.message,
+    });
     return { success: false, error: err.message };
   }
 });
@@ -1336,44 +1188,42 @@ ipcMain.handle("install-update", () => {
   autoUpdater.quitAndInstall();
 });
 
+ipcMain.handle("check-whats-new", async () => {
+  try {
+    const showWhatsNew = !!(await getKeyValue("Settings", "showWhatsNew"));
+
+    let changelogContent = "";
+    if (showWhatsNew) {
+      const changelogPath = path.resolve(__dirname, "..", "changelog.md");
+      if (fs.existsSync(changelogPath)) {
+        changelogContent = fs.readFileSync(changelogPath, "utf8");
+        const parts = changelogContent.split(
+          /(?:^|\n)#+\s*\[\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?\][^\n]*/,
+        );
+        if (parts.length > 1) {
+          const match = changelogContent.match(
+            /(?:^|\n)(#+\s*\[\d+\.\d+\.\d+(?:-[a-zA-Z0-9.]+)?\]\s*-\s*\d{4}-\d{2}-\d{2})/,
+          );
+          const versionHeader = match ? match[1].trim() : "# What's New";
+          changelogContent = `${versionHeader}\n\n${parts[1].trim()}`;
+        }
+      }
+      disableWhatsNew();
+    }
+
+    return {
+      showWhatsNew,
+      changelog: changelogContent,
+    };
+  } catch (err) {
+    logger.error("Failed to check whats new: " + err.message);
+    return { showWhatsNew: false, changelog: "" };
+  }
+});
+
 ipcMain.handle("get-app-version", () => {
   return app.getVersion();
 });
-
-ipcMain.handle(
-  "open-local-path",
-  async (event, targetPath, openFolder = false) => {
-    try {
-      if (!targetPath || !fs.existsSync(targetPath)) {
-        return { success: false, error: "Path does not exist" };
-      }
-      const isDir = fs.statSync(targetPath).isDirectory();
-      if (openFolder || isDir) {
-        if (isDir) {
-          const err = await shell.openPath(targetPath);
-          return { success: !err, error: err };
-        } else {
-          try {
-            const shown = shell.showItemInFolder(targetPath);
-            if (!shown && process.platform === "linux") {
-              const dir = path.dirname(targetPath);
-              await shell.openPath(dir);
-            }
-          } catch (_) {
-            const dir = path.dirname(targetPath);
-            await shell.openPath(dir);
-          }
-          return { success: true };
-        }
-      } else {
-        const err = await shell.openPath(targetPath);
-        return { success: !err, error: err };
-      }
-    } catch (err) {
-      return { success: false, error: err.message };
-    }
-  },
-);
 
 ipcMain.handle("play-in-mpv", async (event, options) => {
   const win = BrowserWindow.getFocusedWindow() || global.win;
@@ -1600,14 +1450,14 @@ function handleCustomProtocolUrl(urlStr) {
         })
           .then((res) => {
             logger.info(`[Protocol] Cloud sync link status: ${res.status}`);
-            if (res.ok && global.win) {
-              global.win.webContents.send("cloud-sync-linked", { ok: true });
+            if (res.ok) {
+              global.sendToRenderer("cloud-sync-linked", { ok: true });
             }
           })
           .catch((err) => {
             logger.error(`[Protocol] Cloud sync link failed: ${err.message}`);
           });
-        if (global.win) {
+        if (global.win && !global.win.isDestroyed()) {
           if (global.win.isMinimized()) global.win.restore();
           global.win.focus();
         }
@@ -1690,7 +1540,7 @@ function handleCustomProtocolUrl(urlStr) {
       }
       processedProtocolCodes.set(code, now);
 
-      const callbackUrl = `http://localhost:${global.PORT}/mal/callback?code=${code}`;
+      const callbackUrl = `http://localhost:${global.PORT}/mal/callback?code=${encodeURIComponent(code)}`;
       logger.info(
         "[Protocol] Triggering background callback request: " + callbackUrl,
       );

@@ -1347,14 +1347,6 @@ async function cleanupExtensionMapping(extensionName) {
   }
 }
 
-async function applyDeltaUpdates(updates, _latestVersion, _storedTag) {
-  // Legacy compatibility stub
-  if (!updates || updates.length === 0) return;
-  logger.info(
-    `[mappingUpdater] applyDeltaUpdates called with ${updates.length} records (legacy stub).`,
-  );
-}
-
 async function healProviderEntries(providerName, oldId, newId) {
   const cleanProv = String(providerName || "")
     .toLowerCase()
@@ -2305,7 +2297,6 @@ async function syncLibraryIdsWithMapping() {
 
 module.exports = {
   checkForMappingUpdates,
-  applyDeltaUpdates,
   syncExtensionMapping,
   healProviderEntries,
   cleanupExtensionMapping,

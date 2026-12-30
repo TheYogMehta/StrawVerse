@@ -48,7 +48,8 @@ function hexToRgba(hex, alpha = 1, fallback = null) {
 // The first view: Home, or on iOS the view the Debug build's UI test hook set (CloudflareBypassPlugin.swift)
 export function startView() {
   return (
-    (window.Capacitor?.getPlatform?.() === "ios" && window.__STRAWVERSE_UITEST_VIEW__) || {
+    (window.Capacitor?.getPlatform?.() === "ios" &&
+      window.__STRAWVERSE_UITEST_VIEW__) || {
       view: "home",
       params: {},
     }
@@ -199,7 +200,9 @@ export function applyThemeVars(s = {}) {
     );
 
     // Automatically ensure high-contrast text when background is light/white-ish
-    const autoText = bgLuminance ? "#111827" : cleanColor(s.themeTextColor) || "#f3f4f6";
+    const autoText = bgLuminance
+      ? "#111827"
+      : cleanColor(s.themeTextColor) || "#f3f4f6";
     if (translucency === 0) {
       // Solid mode: uniform border matching text color (white in dark mode, black in light mode)
       root.setAttribute("data-glass-solid", "true");
@@ -231,7 +234,11 @@ export function applyThemeVars(s = {}) {
     );
     root.style.setProperty(
       "--lq-text-dim",
-      hexToRgba(autoText, 0.65, bgLuminance ? "#4b5563" : "rgba(243, 244, 246, 0.62)"),
+      hexToRgba(
+        autoText,
+        0.65,
+        bgLuminance ? "#4b5563" : "rgba(243, 244, 246, 0.62)",
+      ),
     );
   } else {
     const text = cleanColor(s.themeTextColor);
@@ -408,8 +415,9 @@ export function formatProviderLabel(provider, allProviders = []) {
     const entry = typeof p === "string" ? p : p?.provider;
     return (
       entry &&
-      String(entry).replace(/^@[^/]+\//, "").toLowerCase() ===
-        shortName.toLowerCase()
+      String(entry)
+        .replace(/^@[^/]+\//, "")
+        .toLowerCase() === shortName.toLowerCase()
     );
   });
   return collisions.length > 1 ? provider : shortName;
@@ -419,7 +427,11 @@ export function formatProviderLabel(provider, allProviders = []) {
  * Determine whether a Movies/Series item represents a single standalone movie
  * rather than a multi-episode / multi-season series.
  */
-export function isSingleMovieDetails(details = null, episodes = [], appType = "Movies") {
+export function isSingleMovieDetails(
+  details = null,
+  episodes = [],
+  appType = "Movies",
+) {
   if (appType !== "Movies") return false;
   if (details?.isSingleMovie === true) return true;
   if (details?.isSingleMovie === false) return false;
@@ -427,7 +439,9 @@ export function isSingleMovieDetails(details = null, episodes = [], appType = "M
   const idStr = String(details?.id || "");
   if (/^tv:/i.test(idStr)) return false;
 
-  const rawType = String(details?.type || "").toLowerCase().trim();
+  const rawType = String(details?.type || "")
+    .toLowerCase()
+    .trim();
   if (
     rawType === "tv" ||
     rawType === "series" ||
@@ -465,8 +479,12 @@ export function isSingleMovieDetails(details = null, episodes = [], appType = "M
     if (episodes.length > 1) return false;
     const ep = episodes[0] || {};
     if (
-      (ep.season !== undefined && ep.season !== null && Number(ep.season) > 1) ||
-      (ep.number !== undefined && ep.number !== null && Number(ep.number) > 1) ||
+      (ep.season !== undefined &&
+        ep.season !== null &&
+        Number(ep.season) > 1) ||
+      (ep.number !== undefined &&
+        ep.number !== null &&
+        Number(ep.number) > 1) ||
       (ep.id &&
         (/tv:[^:]+:\d+:\d+/i.test(String(ep.id)) ||
           /^tv:/i.test(String(ep.id)) ||
@@ -497,4 +515,42 @@ export function isSingleMovieDetails(details = null, episodes = [], appType = "M
   }
 
   return false;
+}
+
+export function scoreTitleMatch(candidateTitle, targetQuery) {
+  const norm = (s) =>
+    String(s || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const a = norm(candidateTitle);
+  const b = norm(targetQuery);
+  if (!a || !b) return 0;
+  if (a === b) return 100;
+  if (a.startsWith(b) || b.startsWith(a)) return 85;
+  if (a.includes(b) || b.includes(a)) return 70;
+  const wordsA = new Set(a.split(" ").filter((w) => w.length > 1));
+  const wordsB = b.split(" ").filter((w) => w.length > 1);
+  if (wordsB.length === 0) return 0;
+  let hits = 0;
+  for (const w of wordsB) {
+    if (wordsA.has(w)) hits++;
+  }
+  return Math.round((hits / wordsB.length) * 60);
+}
+
+export function openExternalUrl(url) {
+  if (!url) return;
+  if (
+    window.Capacitor &&
+    window.Capacitor.Plugins &&
+    window.Capacitor.Plugins.CloudflareBypass
+  ) {
+    window.Capacitor.Plugins.CloudflareBypass.openSystemBrowser({ url }).catch(
+      () => window.open(url, "_blank"),
+    );
+  } else {
+    window.open(url, "_blank");
+  }
 }

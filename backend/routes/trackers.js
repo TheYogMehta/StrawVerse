@@ -8,7 +8,6 @@ const {
   queryAll,
   run,
 } = require("../utils/db");
-const { enqueueReportPost } = require("../utils/reportQueue");
 const { searchLocalMetadata } = require("../utils/mappingResolver");
 
 function getDeduplicatedProviders(pMap) {
@@ -589,7 +588,11 @@ router.post("/api/tracker/link", async (req, res) => {
                   alNum || null,
                 );
             }
-          } else if (cleanProv !== "local" && cleanProv !== "local source") {
+          } else if (
+            cleanProv !== "local" &&
+            cleanProv !== "local source" &&
+            /^[a-z0-9_]+$/i.test(cleanProv)
+          ) {
             const pCols = new Set(
               (
                 global.mappingDb
@@ -1130,7 +1133,9 @@ router.get("/api/search-all/:type", async (req, res) => {
       let saved = null;
       try {
         const raw = await getKeyValue("Settings", prefKey);
-        if (raw) {
+        if (Array.isArray(raw)) {
+          saved = raw;
+        } else if (typeof raw === "string" && raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed)) saved = parsed;
         }
@@ -1142,9 +1147,7 @@ router.get("/api/search-all/:type", async (req, res) => {
         // Auto-clean any deleted extensions from saved preferences
         const cleaned = saved.filter((p) => installedSet.has(p));
         if (cleaned.length !== saved.length) {
-          await setKeyValue("Settings", prefKey, JSON.stringify(cleaned)).catch(
-            () => {},
-          );
+          await setKeyValue("Settings", prefKey, cleaned).catch(() => {});
         }
         selectedProviders = cleaned;
       }
@@ -1211,11 +1214,13 @@ router.get("/api/search-all/:type", async (req, res) => {
         const searchPromise =
           type === "Movies"
             ? movieSearch(pObj, query, {})
-            : (type === "Manga" ? MangaSearch : animesearch)(pObj, query, 1, {});
-        const data = await Promise.race([
-          searchPromise,
-          timeoutPromise,
-        ]);
+            : (type === "Manga" ? MangaSearch : animesearch)(
+                pObj,
+                query,
+                1,
+                {},
+              );
+        const data = await Promise.race([searchPromise, timeoutPromise]);
         const list = Array.isArray(data?.results)
           ? data.results
           : Array.isArray(data)
@@ -1281,11 +1286,7 @@ router.post("/api/search-all/:type/prefs", async (req, res) => {
       ? req.body.selectedProviders
       : [];
     const valid = incoming.filter((p) => installedSet.has(p));
-    await setKeyValue(
-      "Settings",
-      `search_all_providers_${type}`,
-      JSON.stringify(valid),
-    );
+    await setKeyValue("Settings", `search_all_providers_${type}`, valid);
     res.json({ ok: true, type, selectedProviders: valid });
   } catch (err) {
     res.status(500).json({ error: err.message });
