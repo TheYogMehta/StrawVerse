@@ -66,6 +66,10 @@ public class CloudflareBypassPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInte
                     controller.present(from: presenter)
                 }
                 resolve()
+            } catch let reason as NoSourcesReason {
+                guard request == playRequest else { return reject("Replaced by a newer Play") }
+                showMessage(reason.message)
+                reject(reason.message)
             } catch {
                 NSLog("[player] the backend did not answer: %@", String(describing: type(of: error)))
                 guard request == playRequest else { return reject("Replaced by a newer Play") }
@@ -111,6 +115,11 @@ public class CloudflareBypassPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInte
             }
             return (item, nil)
         }
+        // No sources, and the backend says why (e.g. none of the user's dub languages): show that
+        if let reason = watch["message"] as? String, !reason.isEmpty,
+           (watch["sources"] as? [Any])?.isEmpty ?? true {
+            throw NoSourcesReason(message: reason)
+        }
         let servers = StreamServers(watch: watch, episode: episode)
         guard let url = await servers.next() else {
             NSLog("[player] no working server")
@@ -150,6 +159,8 @@ public class CloudflareBypassPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInte
                     guard !controller.isClosed else { return }
                     controller.load(item, history: next.history)
                     self.wire(controller, next, servers, episodes)
+                } catch let reason as NoSourcesReason {
+                    controller.fail(reason.message)
                 } catch {
                     NSLog("[player] the backend did not answer: %@", String(describing: type(of: error)))
                     controller.fail("The episode could not be loaded.")
@@ -356,6 +367,11 @@ public class CloudflareBypassPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInte
             top.present(alert, animated: true)
         }
     }
+}
+
+/// No sources for an episode, with the backend's reason (`message` in `/api/watch`)
+struct NoSourcesReason: Error {
+    let message: String
 }
 
 /// The servers of one streamed episode from `/api/watch`, tried in order (PlayerActivity.resolveServerWithFallback).
