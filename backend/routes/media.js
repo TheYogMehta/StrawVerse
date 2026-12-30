@@ -42,6 +42,7 @@ const {
 } = require("../utils/db");
 const ImageCacheManager = require("../utils/ImageCacheManager");
 const { getHeaders } = require("../utils/proxyHeaders");
+const { tmdbList, tmdbInfo, isTmdbId } = require("../utils/tmdb");
 const {
   addSubtitleRenditions,
   subtitlePlaylist,
@@ -2952,35 +2953,9 @@ router.post(
             searchKeyword,
           );
         } else if (provider === "search") {
-          const pObj = await getProviderOrThrow("Movies");
-          data = await movieSearch(pObj, searchKeyword, filters);
-          data = { ...data, site: config?.Moviesprovider };
-        } else if (provider === "mal") {
-          const activeProvName =
-            config?.Moviesprovider || (await reconcileActiveProvider("Movies"));
-          if (!activeProvName) {
-            data = { results: [], totalPages: 1, hasNextPage: false };
-          } else {
-            const pObj = await getProviderOrThrow("Movies", activeProvName);
-            if (searchKeyword) {
-              data = await movieSearch(pObj, searchKeyword, filters);
-            } else {
-              data = await latestMovies(pObj, filters);
-            }
-            const siteName =
-              pObj?.provider_name ||
-              pObj?.provider?.name ||
-              activeProvName ||
-              provider;
-            if (data?.results && Array.isArray(data.results)) {
-              for (const item of data.results) {
-                if (item) {
-                  item.provider = siteName;
-                }
-              }
-            }
-            data = { ...data, site: siteName };
-          }
+          data = await tmdbList(filters, searchKeyword);
+        } else if (provider === "mal" || provider === "tmdb") {
+          data = await tmdbList(filters, searchKeyword);
         } else {
           const activeProvName =
             provider === "provider"
@@ -3512,7 +3487,9 @@ router.post(
       AnimeManga === "Movies" ||
       isMovieProvider(LocalMalProvider) ||
       (typeof id === "string" &&
-        (id.startsWith("tv:") || id.startsWith("movie:")))
+        (id.startsWith("tv:") ||
+          id.startsWith("movie:") ||
+          id.startsWith("tmdb:")))
     ) {
       AnimeManga = "Movies";
     } else if (AnimeManga === "Manga") {
@@ -4461,64 +4438,72 @@ router.post(
               }
             }
           } else if (AnimeManga === "Movies") {
-            const Moviesprovider = await providerFetch(
-              "Movies",
-              (LocalMalProvider !== "local" &&
-              LocalMalProvider !== "provider" &&
-              LocalMalProvider !== "mal"
-                ? LocalMalProvider
-                : provider) ?? null,
-            );
-            const MovieInfoData = await movieInfo(
-              Moviesprovider,
-              setting?.CustomDownloadLocationMovies,
-              id,
-            );
-            if (MovieInfoData) {
-              Object.assign(data, MovieInfoData);
+            if (isTmdbId(id) || LocalMalProvider === "tmdb") {
+              const tmdbData = await tmdbInfo(id);
+              if (tmdbData) {
+                Object.assign(data, tmdbData);
+              }
+              data.provider = "tmdb";
+            } else {
+              const Moviesprovider = await providerFetch(
+                "Movies",
+                (LocalMalProvider !== "local" &&
+                LocalMalProvider !== "provider" &&
+                LocalMalProvider !== "mal"
+                  ? LocalMalProvider
+                  : provider) ?? null,
+              );
+              const MovieInfoData = await movieInfo(
+                Moviesprovider,
+                setting?.CustomDownloadLocationMovies,
+                id,
+              );
+              if (MovieInfoData) {
+                Object.assign(data, MovieInfoData);
 
-              try {
-                let seasonCounts = null;
-                if (
-                  Array.isArray(MovieInfoData.episodes) &&
-                  MovieInfoData.episodes.length > 0
-                ) {
-                  seasonCounts = {};
-                  for (const ep of MovieInfoData.episodes) {
-                    const s =
-                      ep.season !== undefined && ep.season !== null
-                        ? Number(ep.season)
-                        : 1;
-                    const epNum = Number(ep.number || ep.episode || 1);
-                    if (!seasonCounts[s] || epNum > seasonCounts[s]) {
-                      seasonCounts[s] = epNum;
+                try {
+                  let seasonCounts = null;
+                  if (
+                    Array.isArray(MovieInfoData.episodes) &&
+                    MovieInfoData.episodes.length > 0
+                  ) {
+                    seasonCounts = {};
+                    for (const ep of MovieInfoData.episodes) {
+                      const s =
+                        ep.season !== undefined && ep.season !== null
+                          ? Number(ep.season)
+                          : 1;
+                      const epNum = Number(ep.number || ep.episode || 1);
+                      if (!seasonCounts[s] || epNum > seasonCounts[s]) {
+                        seasonCounts[s] = epNum;
+                      }
                     }
                   }
-                }
 
-                await global.db
-                  .prepare(
-                    `UPDATE Movies SET description = ?, status = ?, genres = ?, aired = ?, image_url = ?, provider = ?, episodes_json = ?, last_updated = CURRENT_TIMESTAMP WHERE id = ?`,
-                  )
-                  .run(
-                    MovieInfoData.description || "",
-                    MovieInfoData.status || "",
-                    Array.isArray(MovieInfoData.genres)
-                      ? MovieInfoData.genres.join(",")
-                      : MovieInfoData.genres || "",
-                    MovieInfoData.aired || MovieInfoData.released || "",
-                    MovieInfoData.image_url || MovieInfoData.image || "",
-                    Moviesprovider.provider_name,
-                    seasonCounts ? JSON.stringify(seasonCounts) : null,
-                    id,
+                  await global.db
+                    .prepare(
+                      `UPDATE Movies SET description = ?, status = ?, genres = ?, aired = ?, image_url = ?, provider = ?, episodes_json = ?, last_updated = CURRENT_TIMESTAMP WHERE id = ?`,
+                    )
+                    .run(
+                      MovieInfoData.description || "",
+                      MovieInfoData.status || "",
+                      Array.isArray(MovieInfoData.genres)
+                        ? MovieInfoData.genres.join(",")
+                        : MovieInfoData.genres || "",
+                      MovieInfoData.aired || MovieInfoData.released || "",
+                      MovieInfoData.image_url || MovieInfoData.image || "",
+                      Moviesprovider.provider_name,
+                      seasonCounts ? JSON.stringify(seasonCounts) : null,
+                      id,
+                    );
+                } catch (dbErr) {
+                  logger.error(
+                    `Failed to update local metadata for Movies ${id}: ${dbErr.message}`,
                   );
-              } catch (dbErr) {
-                logger.error(
-                  `Failed to update local metadata for Movies ${id}: ${dbErr.message}`,
-                );
+                }
               }
+              data.provider = Moviesprovider.provider_name;
             }
-            data.provider = Moviesprovider.provider_name;
           }
         } catch (err) {
           if (data && data.id) {

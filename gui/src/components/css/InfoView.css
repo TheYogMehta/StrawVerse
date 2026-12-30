@@ -503,9 +503,8 @@
   align-items: center;
   gap: 12px;
   width: 100%;
-  position: sticky;
-  top: 64px;
-  z-index: 100;
+  position: relative;
+  z-index: 10;
   background: var(--lq-tint, rgba(16, 16, 22, 0.55));
   backdrop-filter: blur(24px) saturate(1.6);
   -webkit-backdrop-filter: blur(24px) saturate(1.6);
@@ -1256,8 +1255,13 @@
     max-width: 100%;
     box-sizing: border-box;
     flex-direction: column;
-    align-items: stretch;
+    align-items: flex-start;
     margin-top: 10px;
+  }
+
+  .quick-actions-wrapper > * {
+    width: fit-content;
+    max-width: 100%;
   }
 
   .btn-continue {
@@ -1271,12 +1275,11 @@
   }
 
   .tracking-group {
-    display: grid !important;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-    width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
+    display: none !important;
+  }
+
+  .sort-subdub-row {
+    display: none !important;
   }
 
   .tracking-group .input-group,

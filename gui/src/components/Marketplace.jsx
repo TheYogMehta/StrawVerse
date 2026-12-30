@@ -998,6 +998,58 @@ export default function Marketplace({ initialType }) {
           )}
         </>
       )}
+
+      <Dialog
+        open={showAddRepoDialog}
+        onOpenChange={(open) => {
+          if (!addingRepo) setShowAddRepoDialog(open);
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogTitle>Add Extension Repository</DialogTitle>
+          <DialogDescription>
+            Enter a GitHub repository link or a direct raw URL to{" "}
+            <code>marketplace.json</code>. Extensions will be installed under{" "}
+            <code>/{activeType}/&lt;OWNER&gt;/</code>.
+          </DialogDescription>
+          <form onSubmit={handleSubmitAddRepository} className="mt-4">
+            <Field invalid={Boolean(newRepoError)}>
+              <FieldControl
+                type="url"
+                placeholder="https://github.com/username/my-strawverse-extensions"
+                value={newRepoUrl}
+                onChange={(e) => {
+                  setNewRepoUrl(e.target.value);
+                  if (newRepoError) setNewRepoError("");
+                }}
+                autoFocus
+                disabled={addingRepo}
+              />
+              {newRepoError && <FieldError>{newRepoError}</FieldError>}
+            </Field>
+            <DialogActions>
+              <Button
+                type="button"
+                variant="glass"
+                size="sm"
+                disabled={addingRepo}
+                onClick={() => setShowAddRepoDialog(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="accent"
+                size="sm"
+                disabled={addingRepo}
+                onClick={handleSubmitAddRepository}
+              >
+                {addingRepo ? "Adding..." : "Add Repository"}
+              </Button>
+            </DialogActions>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
