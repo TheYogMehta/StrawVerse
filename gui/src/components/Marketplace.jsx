@@ -350,11 +350,6 @@ export default function Marketplace({ initialType }) {
         ...prev,
         [activeType]: targetVal,
       }));
-
-      swalSuccess(
-        "Provider Activated",
-        `"${provider.name}"${!isOfficial ? ` (@${provider.repoOwner})` : ""} is now your active ${activeType.toLowerCase()} provider!`,
-      );
     } catch (err) {
       console.error("Failed to activate provider:", err);
       swalError("Error", "Could not set provider as active.");
@@ -404,11 +399,72 @@ export default function Marketplace({ initialType }) {
       }
 
       if (res && res.type === "success") {
-        swalSuccess(
-          "Success",
-          res.message || `${provider.name} was processed successfully.`,
-        );
-        fetchMarketplace();
+        const owner = (provider.repoOwner || "TheYogMehta").replace(/^@/, "");
+        const scopedId = `${owner}/${provider.name}`;
+        const atScopedId = `@${owner}/${provider.name}`;
+
+        if (taskType === "add") {
+          setInstalledProviders((prev) => {
+            const list = prev[activeType] || [];
+            if (
+              list.includes(scopedId) ||
+              list.includes(atScopedId) ||
+              list.includes(provider.name)
+            ) {
+              return prev;
+            }
+            return { ...prev, [activeType]: [...list, scopedId] };
+          });
+          setInstalledVersions((prev) => {
+            const list = prev[activeType] || [];
+            const filtered = list.filter(
+              (ext) =>
+                !(
+                  (ext.name || "").toLowerCase() ===
+                    provider.name.toLowerCase() &&
+                  (ext.repoOwner || "theyogmehta")
+                    .toLowerCase()
+                    .replace(/^@/, "") === owner.toLowerCase()
+                ),
+            );
+            return {
+              ...prev,
+              [activeType]: [
+                ...filtered,
+                {
+                  name: provider.name,
+                  repoOwner: owner,
+                  uniqueId: scopedId,
+                  version: provider.version || "1.0.0",
+                  icon: provider.icon,
+                },
+              ],
+            };
+          });
+        } else if (taskType === "remove") {
+          setInstalledProviders((prev) => ({
+            ...prev,
+            [activeType]: (prev[activeType] || []).filter(
+              (p) =>
+                p.toLowerCase() !== scopedId.toLowerCase() &&
+                p.toLowerCase() !== atScopedId.toLowerCase() &&
+                p.toLowerCase() !== provider.name.toLowerCase(),
+            ),
+          }));
+          setInstalledVersions((prev) => ({
+            ...prev,
+            [activeType]: (prev[activeType] || []).filter(
+              (ext) =>
+                !(
+                  (ext.name || "").toLowerCase() ===
+                    provider.name.toLowerCase() &&
+                  (ext.repoOwner || "theyogmehta")
+                    .toLowerCase()
+                    .replace(/^@/, "") === owner.toLowerCase()
+                ),
+            ),
+          }));
+        }
       } else {
         swalError("Error", res?.message || "Error performing scraper task.");
       }
@@ -652,6 +708,224 @@ export default function Marketplace({ initialType }) {
     }));
 
   const visibleExtensions = [...marketplaceVisible, ...localOnlyExtensions];
+  const verifiedExtensions = visibleExtensions.filter(
+    (p) => p.verified !== false,
+  );
+  const unverifiedExtensions = visibleExtensions.filter(
+    (p) => p.verified === false,
+  );
+
+  const renderExtensionCard = (provider) => {
+    const installed = isInstalled(provider);
+    const inUse = installed && isProviderInUse(provider);
+    const cardId =
+      provider.uniqueId ||
+      `${provider.repoId || `${provider.repoOwner || "TheYogMehta"}/${provider.repoName || "repo"}`}/${provider.name}`;
+    const isProcessing = processingId === cardId;
+    const logoUrl =
+      provider.icon ||
+      `${(
+        provider.repoBaseUrl ||
+        "https://raw.githubusercontent.com/TheYogMehta/extensions/refs/heads/main"
+      ).replace(/\/$/, "")}/ico/${provider.name}.ico`;
+    const installedVer = getInstalledVersion(provider);
+    const hasUpdate = installedVer
+      ? isUpdateAvailable(installedVer, provider.version)
+      : false;
+    const isOfficial =
+      (provider.repoOwner || "").toLowerCase() === "theyogmehta";
+    const isAppOutdated = provider.MinAppVersion
+      ? isAppVersionBelow(appVersion, provider.MinAppVersion)
+      : false;
+
+    return (
+      <div
+        key={cardId}
+        className={`market-card glass-panel ${inUse ? "in-use" : ""}`}
+      >
+        <div className="market-card-header">
+          <div className="market-logo-wrapper">
+            <img
+              src={logoUrl}
+              alt={provider.name}
+              className="market-logo"
+              onError={(e) => {
+                e.target.src = "/images/image-404.png";
+              }}
+            />
+          </div>
+          <div>
+            <div className="market-card-title-row">
+              <h3 className="market-card-title">{provider.name}</h3>
+              <span
+                className={`market-repo-badge ${isOfficial ? "official" : ""}`}
+                title={`Repository: ${provider.repoName ? `${provider.repoOwner}/${provider.repoName}` : `@${provider.repoOwner || "TheYogMehta"}`}`}
+              >
+                {provider.repoName
+                  ? `${provider.repoOwner}/${provider.repoName}`
+                  : `@${provider.repoOwner || "TheYogMehta"}`}
+              </span>
+              {provider.verified === false && (
+                <span
+                  className="market-repo-badge"
+                  style={{
+                    background: "rgba(239, 68, 68, 0.16)",
+                    color: "#fca5a5",
+                    border: "1px solid rgba(239, 68, 68, 0.35)",
+                  }}
+                  title="Unreviewed third-party repo — install at your own risk"
+                >
+                  Unverified
+                </span>
+              )}
+            </div>
+            <span className="market-version">
+              v{provider.version}
+              {installed && !provider.isLocalOnly && installedVer && (
+                <span
+                  style={{
+                    marginLeft: 6,
+                    color: "var(--accent)",
+                    fontWeight: 600,
+                  }}
+                >
+                  (installed: v{installedVer})
+                </span>
+              )}
+            </span>
+          </div>
+        </div>
+
+        {provider.disabled ? (
+          <div className="market-disabled-banner">
+            <ShieldAlert size={14} />
+            <span>Scraper Disabled / Obsolete</span>
+          </div>
+        ) : isAppOutdated ? (
+          <div
+            className="market-disabled-banner"
+            style={{
+              borderColor: "rgba(245, 158, 11, 0.4)",
+              background: "rgba(245, 158, 11, 0.1)",
+              color: "#fbbf24",
+            }}
+          >
+            <ShieldAlert size={14} />
+            <span>
+              Requires App v{provider.MinAppVersion}+ (You: v{appVersion})
+            </span>
+          </div>
+        ) : null}
+
+        <div className="market-card-actions">
+          {isProcessing ? (
+            <Button disabled variant="glass" size="sm" className="w-full">
+              <Loader2 size={15} className="spin" />
+              <span>Processing...</span>
+            </Button>
+          ) : isAppOutdated && !installed ? (
+            <Button
+              type="button"
+              variant="glass"
+              size="sm"
+              className="w-full"
+              onClick={() => handleAction("add", provider)}
+              title={`Requires StrawVerse v${provider.MinAppVersion} or higher (current: v${appVersion})`}
+            >
+              <ShieldAlert size={14} />
+              <span>v{provider.MinAppVersion}+ Required</span>
+            </Button>
+          ) : installed ? (
+            <>
+              {inUse ? (
+                <Button
+                  type="button"
+                  variant="glass"
+                  size="sm"
+                  disabled
+                  className="w-full"
+                  title="Currently selected as your active provider"
+                >
+                  In Use
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="accent"
+                  size="sm"
+                  className="w-full"
+                  onClick={() => handleUseProvider(provider)}
+                  disabled={provider.disabled}
+                  title={`Set ${provider.name} as active ${activeType.toLowerCase()} provider`}
+                >
+                  Use Provider
+                </Button>
+              )}
+
+              <div className="market-card-actions-row">
+                {!provider.disabled &&
+                  !provider.isLocalOnly &&
+                  (isAppOutdated ? (
+                    <Button
+                      type="button"
+                      variant="glass"
+                      size="sm"
+                      disabled
+                      className="flex-1"
+                      title={`Update requires StrawVerse v${provider.MinAppVersion}`}
+                    >
+                      v{provider.MinAppVersion}+ Required
+                    </Button>
+                  ) : hasUpdate ? (
+                    <Button
+                      type="button"
+                      variant="accent"
+                      size="sm"
+                      className="flex-1"
+                      onClick={() => handleAction("add", provider)}
+                      title={`New version v${provider.version} available!`}
+                    >
+                      Update
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="glass"
+                      size="sm"
+                      className="flex-1"
+                      onClick={() => handleAction("add", provider)}
+                      title="Reinstall current version"
+                    >
+                      Reinstall
+                    </Button>
+                  ))}
+                <Button
+                  type="button"
+                  variant="danger"
+                  size="sm"
+                  className="flex-1"
+                  onClick={() => handleAction("remove", provider)}
+                >
+                  Remove
+                </Button>
+              </div>
+            </>
+          ) : (
+            <Button
+              type="button"
+              variant="accent"
+              size="sm"
+              className="w-full"
+              onClick={() => handleAction("add", provider)}
+            >
+              <Download size={14} />
+              <span>Install Scraper</span>
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="market-wrapper">
@@ -682,232 +956,47 @@ export default function Marketplace({ initialType }) {
           <img src="/images/loading.gif" alt="loading" />
           <p>Connecting to extension repositories...</p>
         </div>
-      ) : (
-        <div className="market-grid">
-          {visibleExtensions.length === 0 ? (
-            <div className="market-loading-center">
-              <p>No extensions available in active repositories.</p>
-            </div>
-          ) : (
-            visibleExtensions.map((provider) => {
-              const installed = isInstalled(provider);
-              const inUse = installed && isProviderInUse(provider);
-              const cardId =
-                provider.uniqueId ||
-                `${provider.repoId || `${provider.repoOwner || "TheYogMehta"}/${provider.repoName || "repo"}`}/${provider.name}`;
-              const isProcessing = processingId === cardId;
-              const logoUrl =
-                provider.icon ||
-                `${(
-                  provider.repoBaseUrl ||
-                  "https://raw.githubusercontent.com/TheYogMehta/extensions/refs/heads/main"
-                ).replace(/\/$/, "")}/ico/${provider.name}.ico`;
-              const installedVer = getInstalledVersion(provider);
-              const hasUpdate = installedVer
-                ? isUpdateAvailable(installedVer, provider.version)
-                : false;
-              const isOfficial =
-                (provider.repoOwner || "").toLowerCase() === "theyogmehta";
-              const isAppOutdated = provider.MinAppVersion
-                ? isAppVersionBelow(appVersion, provider.MinAppVersion)
-                : false;
-
-              return (
-                <div
-                  key={cardId}
-                  className={`market-card glass-panel ${inUse ? "in-use" : ""}`}
-                >
-                  <div className="market-card-header">
-                    <div className="market-logo-wrapper">
-                      <img
-                        src={logoUrl}
-                        alt={provider.name}
-                        className="market-logo"
-                        onError={(e) => {
-                          e.target.src = "/images/image-404.png";
-                        }}
-                      />
-                    </div>
-                    <div>
-                      <div className="market-card-title-row">
-                        <h3 className="market-card-title">{provider.name}</h3>
-                        <span
-                          className={`market-repo-badge ${isOfficial ? "official" : ""}`}
-                          title={`Repository: ${provider.repoName ? `${provider.repoOwner}/${provider.repoName}` : `@${provider.repoOwner || "TheYogMehta"}`}`}
-                        >
-                          {provider.repoName
-                            ? `${provider.repoOwner}/${provider.repoName}`
-                            : `@${provider.repoOwner || "TheYogMehta"}`}
-                        </span>
-                        {provider.verified === false && (
-                          <span
-                            className="market-repo-badge"
-                            style={{
-                              background: "rgba(239, 68, 68, 0.16)",
-                              color: "#fca5a5",
-                              border: "1px solid rgba(239, 68, 68, 0.35)",
-                            }}
-                            title="Unreviewed third-party repo — install at your own risk"
-                          >
-                            Unverified
-                          </span>
-                        )}
-                      </div>
-                      <span className="market-version">
-                        v{provider.version}
-                        {installed && !provider.isLocalOnly && installedVer && (
-                          <span
-                            style={{
-                              marginLeft: 6,
-                              color: "var(--accent)",
-                              fontWeight: 600,
-                            }}
-                          >
-                            (installed: v{installedVer})
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                  </div>
-
-                  {provider.disabled ? (
-                    <div className="market-disabled-banner">
-                      <ShieldAlert size={14} />
-                      <span>Scraper Disabled / Obsolete</span>
-                    </div>
-                  ) : isAppOutdated ? (
-                    <div
-                      className="market-disabled-banner"
-                      style={{
-                        borderColor: "rgba(245, 158, 11, 0.4)",
-                        background: "rgba(245, 158, 11, 0.1)",
-                        color: "#fbbf24",
-                      }}
-                    >
-                      <ShieldAlert size={14} />
-                      <span>
-                        Requires App v{provider.MinAppVersion}+ (You: v
-                        {appVersion})
-                      </span>
-                    </div>
-                  ) : null}
-
-                  <div className="market-card-actions">
-                    {isProcessing ? (
-                      <Button
-                        disabled
-                        variant="glass"
-                        size="sm"
-                        className="w-full"
-                      >
-                        <Loader2 size={15} className="spin" />
-                        <span>Processing...</span>
-                      </Button>
-                    ) : isAppOutdated && !installed ? (
-                      <Button
-                        type="button"
-                        variant="glass"
-                        size="sm"
-                        className="w-full"
-                        onClick={() => handleAction("add", provider)}
-                        title={`Requires StrawVerse v${provider.MinAppVersion} or higher (current: v${appVersion})`}
-                      >
-                        <ShieldAlert size={14} />
-                        <span>v{provider.MinAppVersion}+ Required</span>
-                      </Button>
-                    ) : installed ? (
-                      <>
-                        {inUse ? (
-                          <Button
-                            type="button"
-                            variant="glass"
-                            size="sm"
-                            disabled
-                            className="w-full"
-                            title="Currently selected as your active provider"
-                          >
-                            In Use
-                          </Button>
-                        ) : (
-                          <Button
-                            type="button"
-                            variant="accent"
-                            size="sm"
-                            className="w-full"
-                            onClick={() => handleUseProvider(provider)}
-                            disabled={provider.disabled}
-                            title={`Set ${provider.name} as active ${activeType.toLowerCase()} provider`}
-                          >
-                            Use Provider
-                          </Button>
-                        )}
-
-                        <div className="market-card-actions-row">
-                          {!provider.disabled &&
-                            !provider.isLocalOnly &&
-                            (isAppOutdated ? (
-                              <Button
-                                type="button"
-                                variant="glass"
-                                size="sm"
-                                disabled
-                                className="flex-1"
-                                title={`Update requires StrawVerse v${provider.MinAppVersion}`}
-                              >
-                                v{provider.MinAppVersion}+ Required
-                              </Button>
-                            ) : hasUpdate ? (
-                              <Button
-                                type="button"
-                                variant="accent"
-                                size="sm"
-                                className="flex-1"
-                                onClick={() => handleAction("add", provider)}
-                                title={`New version v${provider.version} available!`}
-                              >
-                                Update
-                              </Button>
-                            ) : (
-                              <Button
-                                type="button"
-                                variant="glass"
-                                size="sm"
-                                className="flex-1"
-                                onClick={() => handleAction("add", provider)}
-                                title="Reinstall current version"
-                              >
-                                Reinstall
-                              </Button>
-                            ))}
-                          <Button
-                            type="button"
-                            variant="danger"
-                            size="sm"
-                            className="flex-1"
-                            onClick={() => handleAction("remove", provider)}
-                          >
-                            Remove
-                          </Button>
-                        </div>
-                      </>
-                    ) : (
-                      <Button
-                        type="button"
-                        variant="accent"
-                        size="sm"
-                        className="w-full"
-                        onClick={() => handleAction("add", provider)}
-                      >
-                        <Download size={14} />
-                        <span>Install Scraper</span>
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
+      ) : visibleExtensions.length === 0 ? (
+        <div className="market-loading-center">
+          <p>No extensions available in active repositories.</p>
         </div>
+      ) : (
+        <>
+          {verifiedExtensions.length > 0 && (
+            <div className="market-grid">
+              {verifiedExtensions.map(renderExtensionCard)}
+            </div>
+          )}
+
+          {unverifiedExtensions.length > 0 && (
+            <div style={{ marginTop: verifiedExtensions.length > 0 ? 28 : 0 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                  marginBottom: 12,
+                  padding: "8px 12px",
+                  borderRadius: 10,
+                  background: "rgba(239, 68, 68, 0.1)",
+                  border: "1px solid rgba(239, 68, 68, 0.3)",
+                  color: "#fca5a5",
+                  fontSize: 13,
+                  fontWeight: 600,
+                }}
+              >
+                <ShieldAlert size={16} />
+                <span>
+                  Unverified / Pending Review ({unverifiedExtensions.length}) —
+                  not yet reviewed, install at your own risk
+                </span>
+              </div>
+              <div className="market-grid">
+                {unverifiedExtensions.map(renderExtensionCard)}
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

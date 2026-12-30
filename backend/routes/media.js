@@ -606,20 +606,11 @@ async function enrichResultsWithWatchProgress(results, AnimeManga) {
       let malRec = null;
       if (itemMalId && malMap.has(itemMalId)) {
         malRec = malMap.get(itemMalId);
-      } else if (cleanTitle && malMap.has("title:" + cleanTitle)) {
-        malRec = malMap.get("title:" + cleanTitle);
-      }
-
-      if (malRec && !item.malid && malRec.id) {
-        item.malid = Number(malRec.id);
-        item.MalID = item.malid;
       }
 
       let mediaMeta = null;
       if (item.id && mediaMetaMap.has(String(item.id))) {
         mediaMeta = mediaMetaMap.get(String(item.id));
-      } else if (cleanTitle && mediaMetaMap.has("title:" + cleanTitle)) {
-        mediaMeta = mediaMetaMap.get("title:" + cleanTitle);
       }
 
       if (mediaMeta) {
@@ -642,8 +633,6 @@ async function enrichResultsWithWatchProgress(results, AnimeManga) {
       let histRec = null;
       if (item.id && histMap.has(String(item.id))) {
         histRec = histMap.get(String(item.id));
-      } else if (cleanTitle && histMap.has("title:" + cleanTitle)) {
-        histRec = histMap.get("title:" + cleanTitle);
       }
 
       let watched = 0;
@@ -6289,7 +6278,9 @@ function rewriteKwikIv(m3u8Text) {
         if (next && !next.startsWith("#")) uri = next;
       }
       const named = /segment-(\d+)/.exec(uri);
-      const iv = Number(named ? named[1] : sequence).toString(16).padStart(32, "0");
+      const iv = Number(named ? named[1] : sequence)
+        .toString(16)
+        .padStart(32, "0");
       out.push(`${key},IV=0x${iv}`);
     } else if (t && !t.startsWith("#")) {
       sequence++;
@@ -6393,10 +6384,15 @@ router.get("/api/stream/m3u8", async (req, res) => {
     if (iosSubs.length && !/^\s*#EXT-X-STREAM-INF:/m.test(data)) {
       res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
       return res.send(
-        addSubtitleRenditions(data, iosSubs, `http://127.0.0.1:${global.PORT}`, {
-          ...subOptions,
-          variantUri: `${m3u8Proxy}${encodeURIComponent(url)}${refParam}`,
-        }),
+        addSubtitleRenditions(
+          data,
+          iosSubs,
+          `http://127.0.0.1:${global.PORT}`,
+          {
+            ...subOptions,
+            variantUri: `${m3u8Proxy}${encodeURIComponent(url)}${refParam}`,
+          },
+        ),
       );
     }
 
@@ -6448,7 +6444,12 @@ router.get("/api/stream/m3u8", async (req, res) => {
     res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
     res.send(
       iosSubs.length
-        ? addSubtitleRenditions(manifest, iosSubs, `http://127.0.0.1:${global.PORT}`, subOptions)
+        ? addSubtitleRenditions(
+            manifest,
+            iosSubs,
+            `http://127.0.0.1:${global.PORT}`,
+            subOptions,
+          )
         : manifest,
     );
   } catch (err) {
@@ -6463,7 +6464,8 @@ const subtitleCache = new Map();
 function fetchSubtitle(src, referer) {
   const key = `${src}\n${referer || ""}`;
   if (!subtitleCache.has(key)) {
-    if (subtitleCache.size >= 8) subtitleCache.delete(subtitleCache.keys().next().value);
+    if (subtitleCache.size >= 8)
+      subtitleCache.delete(subtitleCache.keys().next().value);
     const headers = getHeaders(src);
     if (referer) headers.Referer = referer;
     const vtt = global.axios
@@ -6479,28 +6481,39 @@ function fetchSubtitle(src, referer) {
   return subtitleCache.get(key);
 }
 
-router.get(["/api/stream/subs.m3u8", "/api/stream/subs.vtt"], async (req, res) => {
-  if (process.platform !== "ios") return res.status(404).send("Not found");
-  const { src, referer } = req.query;
-  if (typeof src !== "string" || !/^https?:\/\//i.test(src)) {
-    return res.status(400).send("No subtitle URL");
-  }
-  let vtt;
-  try {
-    vtt = await fetchSubtitle(src, typeof referer === "string" ? referer : "");
-  } catch (err) {
-    logger.warn(`[StreamProxy] subtitle unavailable: ${err.response?.status || err.code || "not a subtitle"}`);
-    vtt = "WEBVTT\n";
-  }
-  if (req.path.endsWith(".vtt")) {
-    res.setHeader("Content-Type", "text/vtt; charset=utf-8");
-    return res.send(vtt);
-  }
-  const refParam = typeof referer === "string" && referer ? `&referer=${encodeURIComponent(referer)}` : "";
-  const vttUri = `http://127.0.0.1:${global.PORT}/api/stream/subs.vtt?src=${encodeURIComponent(src)}${refParam}`;
-  res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
-  res.send(subtitlePlaylist(vttUri, vtt));
-});
+router.get(
+  ["/api/stream/subs.m3u8", "/api/stream/subs.vtt"],
+  async (req, res) => {
+    if (process.platform !== "ios") return res.status(404).send("Not found");
+    const { src, referer } = req.query;
+    if (typeof src !== "string" || !/^https?:\/\//i.test(src)) {
+      return res.status(400).send("No subtitle URL");
+    }
+    let vtt;
+    try {
+      vtt = await fetchSubtitle(
+        src,
+        typeof referer === "string" ? referer : "",
+      );
+    } catch (err) {
+      logger.warn(
+        `[StreamProxy] subtitle unavailable: ${err.response?.status || err.code || "not a subtitle"}`,
+      );
+      vtt = "WEBVTT\n";
+    }
+    if (req.path.endsWith(".vtt")) {
+      res.setHeader("Content-Type", "text/vtt; charset=utf-8");
+      return res.send(vtt);
+    }
+    const refParam =
+      typeof referer === "string" && referer
+        ? `&referer=${encodeURIComponent(referer)}`
+        : "";
+    const vttUri = `http://127.0.0.1:${global.PORT}/api/stream/subs.vtt?src=${encodeURIComponent(src)}${refParam}`;
+    res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+    res.send(subtitlePlaylist(vttUri, vtt));
+  },
+);
 
 // Proxy for m3u8 video segment
 router.get(

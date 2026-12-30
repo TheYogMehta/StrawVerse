@@ -1328,8 +1328,13 @@ async function fetchAggregatedMarketplace(activeType = "Anime") {
             repoBaseUrl: item.url || repo.rawBaseUrl,
             codeUrl: item.url || null,
             icon: proxiedLogo,
-            verified: repo.isHub ? true : !!repo.isDefault,
-            uniqueId: `${itemRepoId}/${item.name}`,
+            verified:
+              typeof item.verified === "boolean"
+                ? item.verified
+                : repo.isHub
+                  ? true
+                  : !!repo.isDefault,
+            uniqueId: `${itemRepoId}/${item.name}${item.verified === false ? "#unverified" : ""}`,
             isDefaultRepo: !!repo.isDefault,
             isHub: !!repo.isHub,
           };
