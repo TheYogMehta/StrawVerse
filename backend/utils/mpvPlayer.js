@@ -1141,6 +1141,10 @@ async function playInMpv(window, options) {
           episodeId,
           subdub,
         );
+        // None of the user's dub languages: say so instead of playing another one
+        if (Array.isArray(fetched?.dubLanguages) && !fetched.dubLanguage) {
+          return { error: fetched.message || "Not available in your dub languages" };
+        }
         if (fetched && Array.isArray(fetched.sources)) {
           activeSources = fetched.sources;
         }
