@@ -650,12 +650,11 @@ export default function App() {
 
       case "filters": {
         const isMovies = contentType === "Movies";
-        const catalogProvider = isMovies ? "provider" : "mal";
         return (
           <Catalog
             key={`filters-${contentType}-${reloadCounter}`}
             type={contentType}
-            provider={catalogProvider}
+            provider="mal"
             onTypeChange={setContentType}
             initialSearchQuery={current.params?.searchQuery || ""}
             malLoggedIn={malLoggedIn}
@@ -664,7 +663,7 @@ export default function App() {
               navigateTo("info", {
                 id,
                 type: contentType,
-                provider: prov || (isMovies ? "provider" : "mal"),
+                provider: prov || (isMovies ? "tmdb" : "mal"),
                 backText,
                 autoPlay,
               })

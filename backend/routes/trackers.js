@@ -32,6 +32,7 @@ const {
   getProviderOrThrow,
   animesearch,
   MangaSearch,
+  movieSearch,
 } = require("../utils/AnimeManga");
 const {
   getAniListClientId,
@@ -1107,12 +1108,21 @@ router.get("/api/relations/:type/:id", async (req, res) => {
   }
 });
 
-// Aggregated search across installed providers for Anime or Manga
+// Aggregated search across installed providers for Anime, Manga, or Movies
 router.get("/api/search-all/:type", async (req, res) => {
   try {
-    const type = req.params.type === "Manga" ? "Manga" : "Anime";
+    const type =
+      req.params.type === "Manga"
+        ? "Manga"
+        : req.params.type === "Movies"
+          ? "Movies"
+          : "Anime";
     const pMap =
-      type === "Manga" ? global.Manga_providers : global.Anime_providers;
+      type === "Manga"
+        ? global.Manga_providers
+        : type === "Movies"
+          ? global.Movies_providers
+          : global.Anime_providers;
     const allProviders = getDeduplicatedProviders(pMap);
 
     if (req.query?.listOnly === "1") {
@@ -1143,7 +1153,9 @@ router.get("/api/search-all/:type", async (req, res) => {
         const activeProv =
           type === "Manga"
             ? global.config?.Mangaprovider
-            : global.config?.Animeprovider;
+            : type === "Movies"
+              ? global.config?.Moviesprovider
+              : global.config?.Animeprovider;
         const activeShort = activeProv
           ? activeProv
               .split("/")
@@ -1190,15 +1202,18 @@ router.get("/api/search-all/:type", async (req, res) => {
       ? allProviders.filter((p) => p === singleProvider)
       : allProviders;
 
-    const searchFn = type === "Manga" ? MangaSearch : animesearch;
     const perProvider = await Promise.allSettled(
       providers.map(async (prov) => {
         const pObj = await getProviderOrThrow(type, prov);
         const timeoutPromise = new Promise((_, reject) =>
           setTimeout(() => reject(new Error("Search timeout")), 12000),
         );
+        const searchPromise =
+          type === "Movies"
+            ? movieSearch(pObj, query, {})
+            : (type === "Manga" ? MangaSearch : animesearch)(pObj, query, 1, {});
         const data = await Promise.race([
-          searchFn(pObj, query, 1, {}),
+          searchPromise,
           timeoutPromise,
         ]);
         const list = Array.isArray(data?.results)
@@ -1249,9 +1264,18 @@ router.get("/api/search-all/:type", async (req, res) => {
 
 router.post("/api/search-all/:type/prefs", async (req, res) => {
   try {
-    const type = req.params.type === "Manga" ? "Manga" : "Anime";
+    const type =
+      req.params.type === "Manga"
+        ? "Manga"
+        : req.params.type === "Movies"
+          ? "Movies"
+          : "Anime";
     const pMap =
-      type === "Manga" ? global.Manga_providers : global.Anime_providers;
+      type === "Manga"
+        ? global.Manga_providers
+        : type === "Movies"
+          ? global.Movies_providers
+          : global.Anime_providers;
     const installedSet = new Set(getDeduplicatedProviders(pMap));
     const incoming = Array.isArray(req.body?.selectedProviders)
       ? req.body.selectedProviders

@@ -130,6 +130,40 @@ const FORMAT_OPTIONS = [
   { label: "Manhua", value: "Manhua" },
 ];
 
+const MOVIE_TYPE_OPTIONS = [
+  { label: "All", value: "" },
+  { label: "Movie", value: "movie" },
+  { label: "TV", value: "tv" },
+];
+
+const MOVIE_SORT_OPTIONS = [
+  { label: "Trending / Popular", value: "" },
+  { label: "Top Rated", value: "score" },
+  { label: "Newest", value: "newest" },
+  { label: "Title (A-Z)", value: "title" },
+];
+
+const TMDB_GENRES = [
+  "Action",
+  "Adventure",
+  "Animation",
+  "Comedy",
+  "Crime",
+  "Documentary",
+  "Drama",
+  "Family",
+  "Fantasy",
+  "History",
+  "Horror",
+  "Music",
+  "Mystery",
+  "Romance",
+  "Science Fiction",
+  "Thriller",
+  "War",
+  "Western",
+];
+
 function matchSeasonYearClient(airedStr, season, year) {
   if (!airedStr && (season || year)) return false;
   if (!season && !year) return true;
@@ -423,11 +457,14 @@ export default function Catalog({
   const [tagModalMedia, setTagModalMedia] = useState(null);
   const [providerSearchItem, setProviderSearchItem] = useState(null);
   const [isFilterPanelOpen, setIsFilterPanelOpen] = useState(
-    () => provider === "mal" && type !== "Movies",
+    () => provider === "mal",
   );
   const [providerMetadataList, setProviderMetadataList] = useState([]);
   const [catalogSource, setCatalogSource] = useState(() => {
-    return sessionStorage.getItem(`catalog_source_${type}`) || "mal";
+    return (
+      sessionStorage.getItem(`catalog_source_${type}`) ||
+      (type === "Movies" ? "tmdb" : "mal")
+    );
   });
   const [totalCount, setTotalCount] = useState(null);
   const [enableDownloadAll, setEnableDownloadAll] = useState(false);
@@ -1294,6 +1331,9 @@ export default function Catalog({
     ) {
       return `/api/list/${type}/${source}`;
     }
+    if (source === "tmdb" || (type === "Movies" && (!source || source === "mal"))) {
+      return `/api/list/${type}/tmdb`;
+    }
     return `/api/list/${type}/mal`;
   };
 
@@ -2068,12 +2108,6 @@ export default function Catalog({
             delete window.catalogCache[`Manga_local`];
             delete window.catalogCache[`Movies_local`];
           }
-          swalSuccess(
-            "Removed",
-            isDownloaded
-              ? `"${item.title}" and its downloaded files have been deleted.`
-              : `"${item.title}" has been removed from your library.`,
-          );
         } else {
           swalError(
             "Error",
@@ -2180,9 +2214,13 @@ export default function Catalog({
 
   // Which type and provider a catalog card opens with.
   const resolveCardTarget = (item) => {
+    const isTmdbItem =
+      (typeof item.id === "string" && item.id.startsWith("tmdb:")) ||
+      item.provider === "tmdb";
     const itemType =
-      typeof item.id === "string" &&
-      (item.id.startsWith("tv:") || item.id.startsWith("movie:"))
+      isTmdbItem ||
+      (typeof item.id === "string" &&
+        (item.id.startsWith("tv:") || item.id.startsWith("movie:")))
         ? "Movies"
         : item.type === "Movies" ||
             item.type === "Manga" ||
@@ -2190,7 +2228,7 @@ export default function Catalog({
           ? item.type
           : type;
     const resolvedProv =
-      item.provider && item.provider !== "mal"
+      item.provider && item.provider !== "mal" && item.provider !== "tmdb"
         ? item.provider
         : catalogSource?.startsWith("unique:")
           ? catalogSource.replace(/^unique[:_]/, "")
@@ -2205,7 +2243,8 @@ export default function Catalog({
       itemType,
       prov: resolvedProv || defaultProv,
       needsMapping:
-        item.isMapped === false && !item.isUnmapped && itemType !== "Movies",
+        isTmdbItem ||
+        (item.isMapped === false && !item.isUnmapped && itemType !== "Movies"),
     };
   };
 
@@ -2780,6 +2819,87 @@ export default function Catalog({
       </div>
 
       {/* Universal Filter panel */}
+      {provider === "mal" && type === "Movies" && (
+        <div className="filter-panel glass-panel">
+          <div className="filter-grid">
+            {/* 0. Catalog Source */}
+            <div className="filter-group">
+              <label className="filter-label">Source</label>
+              <Dropdown
+                value={catalogSource || "tmdb"}
+                onChange={(val) => handleCatalogSourceChange(val)}
+                options={[
+                  { value: "tmdb", label: "TMDB" },
+                  ...filteredProviders.map((p) => ({
+                    value: `ext:${p.table_name}`,
+                    label: p.display_name,
+                  })),
+                ]}
+              />
+            </div>
+
+            {/* 1. Type (Movie / TV) */}
+            <div className="filter-group">
+              <label className="filter-label">Type</label>
+              <Dropdown
+                value={activeFilters.type || ""}
+                onChange={(val) => handleFilterChange("type", val)}
+                options={MOVIE_TYPE_OPTIONS.map((opt) => ({
+                  value: opt.value,
+                  label: opt.label,
+                }))}
+              />
+            </div>
+
+            {/* 2. Genre */}
+            <div className="filter-group">
+              <label className="filter-label">Genre</label>
+              <Dropdown
+                multiple
+                placeholder="All Genres"
+                value={activeFilters.genre || []}
+                onChange={(val) =>
+                  handleFilterChange(
+                    "genre",
+                    Array.isArray(val) && val.length > 0 ? val : "",
+                  )
+                }
+                options={TMDB_GENRES.map((g) => ({ value: g, label: g }))}
+              />
+            </div>
+
+            {/* 3. Year */}
+            <div className="filter-group">
+              <label className="filter-label">Year</label>
+              <Dropdown
+                value={activeFilters.year || ""}
+                onChange={(val) => handleFilterChange("year", val)}
+                options={[
+                  { value: "", label: "All Years" },
+                  ...YEARS_LIST.map((y) => ({
+                    value: String(y),
+                    label: String(y),
+                  })),
+                ]}
+              />
+            </div>
+
+            {/* 4. Sort */}
+            <div className="filter-group">
+              <label className="filter-label">Sort</label>
+              <Dropdown
+                value={activeFilters.sort || ""}
+                onChange={(val) => handleFilterChange("sort", val)}
+                options={MOVIE_SORT_OPTIONS.map((opt) => ({
+                  value: opt.value,
+                  label: opt.label,
+                }))}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {provider === "mal" && type !== "Movies" && (
         <div className="filter-panel glass-panel">
           <div className="filter-grid">

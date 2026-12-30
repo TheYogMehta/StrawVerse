@@ -5133,8 +5133,129 @@ export default function InfoView({
                   </div>
                 )}
 
+            {/* Mobile combined Listbox for Library Tags & Source Provider */}
+            <div className="md:hidden w-full mt-2">
+              {(() => {
+                const activeProv =
+                  details?.provider ||
+                  (details?.linkedProviders &&
+                    details.linkedProviders[0]?.provider);
+                const installedMovies =
+                  type === "Movies"
+                    ? (details?.availableProviders || []).filter(
+                        (p, index, self) =>
+                          p.provider &&
+                          self.findIndex((t) => t.provider === p.provider) ===
+                            index,
+                      )
+                    : [];
+                const canSwitchMovie =
+                  type === "Movies" &&
+                  (installedMovies.length > 1 ||
+                    (installedMovies.length >= 1 &&
+                      (!activeProv || activeProv === "local source")));
+                const validLinked = (details?.linkedProviders || []).filter(
+                  (p, index, self) =>
+                    p.provider &&
+                    p.provider !== "provider" &&
+                    p.provider !== "local source" &&
+                    self.findIndex((t) => t.provider === p.provider) === index,
+                );
+                const selectedValues = [
+                  `tag:${currentTags[0] || ""}`,
+                  ...(activeProv ? [`prov:${activeProv}`] : []),
+                ];
+
+                return (
+                  <Listbox multiple value={selectedValues}>
+                    <ListboxList className="max-h-56">
+                      <ListboxGroup>
+                        <ListboxGroupLabel>Library Tags</ListboxGroupLabel>
+                        <ListboxItem
+                          value="tag:"
+                          onClick={() => handleSetSingleTag("")}
+                        >
+                          None (Not in Library)
+                        </ListboxItem>
+                        {customTags
+                          .filter((tag) => tag !== "Downloads")
+                          .map((tag) => (
+                            <ListboxItem
+                              key={`tag:${tag}`}
+                              value={`tag:${tag}`}
+                              onClick={() => handleSetSingleTag(tag)}
+                            >
+                              {tag}
+                            </ListboxItem>
+                          ))}
+                        <ListboxItem
+                          value="tag:__create_new__"
+                          onClick={() => handleCreateCustomTag()}
+                        >
+                          <span className="flex items-center gap-1.5 text-[var(--lq-accent)] font-semibold">
+                            <Plus size={13} />
+                            Create Custom Tag...
+                          </span>
+                        </ListboxItem>
+                      </ListboxGroup>
+
+                      {(canSwitchMovie || validLinked.length > 1 || activeProv) && (
+                        <ListboxGroup>
+                          <ListboxGroupLabel>Source Provider</ListboxGroupLabel>
+                          {canSwitchMovie
+                            ? installedMovies.map((p) => (
+                                <ListboxItem
+                                  key={`prov:${p.provider}`}
+                                  value={`prov:${p.provider}`}
+                                  onClick={() => {
+                                    if (p.provider !== activeProv) {
+                                      handleMovieProviderSelect(p.provider);
+                                    }
+                                  }}
+                                >
+                                  {formatProviderLabel(
+                                    p.provider,
+                                    installedMovies,
+                                  )}
+                                </ListboxItem>
+                              ))
+                            : validLinked.length > 1
+                              ? validLinked.map((p) => (
+                                  <ListboxItem
+                                    key={`prov:${p.provider}`}
+                                    value={`prov:${p.provider}`}
+                                    onClick={() => {
+                                      if (p.provider !== activeProv) {
+                                        handleProviderSwitch(p.id, p.provider);
+                                      }
+                                    }}
+                                  >
+                                    {formatProviderLabel(
+                                      p.provider,
+                                      validLinked,
+                                    )}
+                                  </ListboxItem>
+                                ))
+                              : activeProv && (
+                                  <ListboxItem
+                                    value={`prov:${activeProv}`}
+                                    disabled
+                                  >
+                                    {activeProv === "local source"
+                                      ? "Local Source"
+                                      : formatProviderLabel(activeProv, [])}
+                                  </ListboxItem>
+                                )}
+                        </ListboxGroup>
+                      )}
+                    </ListboxList>
+                  </Listbox>
+                );
+              })()}
+            </div>
+
             {/* Library Tags & Source Provider Selection */}
-            <div className="tracking-group">
+            <div className="tracking-group hidden md:flex">
               <div className="input-group u-style-37" ref={dropdownRef}>
                 <label className="input-label">Library Tags</label>
                 <Select
@@ -6076,8 +6197,104 @@ export default function InfoView({
                 }
               />
             </Field>
+            {/* Mobile combined Listbox for Sort & Sub/Dub */}
+            <div className="md:hidden w-full">
+              {(() => {
+                const showSubDub =
+                  details?.provider &&
+                  details?.provider !== "local source" &&
+                  type === "Anime";
+                const sortOpts = [
+                  { value: "asc", label: "ASC" },
+                  { value: "desc", label: "DESC" },
+                  ...(showWatchedSort
+                    ? [
+                        {
+                          value: "watched",
+                          label: type === "Manga" ? "READ" : "WATCHED",
+                        },
+                        {
+                          value: "unwatched",
+                          label: type === "Manga" ? "UNREAD" : "UNWATCHED",
+                        },
+                      ]
+                    : []),
+                  ...(hasDownloads
+                    ? [{ value: "downloaded", label: "DOWNLOADED" }]
+                    : []),
+                ];
+                const audioOpts = [
+                  { value: "sub", label: "SUB" },
+                  { value: "dub", label: "DUB" },
+                  ...(episodesOrChapters.some(
+                    (ep) =>
+                      (ep.langs && ep.langs.includes("hsub")) || ep.hasHsub,
+                  )
+                    ? [{ value: "hsub", label: "HSUB" }]
+                    : []),
+                ];
+                const selectedValues = [
+                  `sort:${sortOrder}`,
+                  ...(showSubDub ? [`lang:${dubSelect}`] : []),
+                ];
+                const handleSortSelect = (newOrder) => {
+                  setSortOrder(newOrder);
+                  if (newOrder === "asc" || newOrder === "desc") {
+                    setSortDirection(newOrder);
+                    if (
+                      window.sharedStateAPI &&
+                      window.sharedStateAPI.updateSetting
+                    ) {
+                      window.sharedStateAPI
+                        .updateSetting("infoSortOrder", newOrder)
+                        .catch((e) => console.error(e));
+                    }
+                    const isAnimePahe =
+                      details?.provider?.toLowerCase() === "animepahe" ||
+                      details?.provider?.toLowerCase() === "pahe";
+                    if (isAnimePahe) {
+                      fetchItems(newOrder === "asc" ? totalPages : 1);
+                    }
+                  }
+                };
+
+                return (
+                  <Listbox multiple value={selectedValues}>
+                    <ListboxList className="max-h-56">
+                      <ListboxGroup>
+                        <ListboxGroupLabel>Sort</ListboxGroupLabel>
+                        {sortOpts.map((opt) => (
+                          <ListboxItem
+                            key={`sort:${opt.value}`}
+                            value={`sort:${opt.value}`}
+                            onClick={() => handleSortSelect(opt.value)}
+                          >
+                            {opt.label}
+                          </ListboxItem>
+                        ))}
+                      </ListboxGroup>
+                      {showSubDub && (
+                        <ListboxGroup>
+                          <ListboxGroupLabel>Audio</ListboxGroupLabel>
+                          {audioOpts.map((opt) => (
+                            <ListboxItem
+                              key={`lang:${opt.value}`}
+                              value={`lang:${opt.value}`}
+                              onClick={() => setDubSelect(opt.value)}
+                            >
+                              {opt.label}
+                            </ListboxItem>
+                          ))}
+                        </ListboxGroup>
+                      )}
+                    </ListboxList>
+                  </Listbox>
+                );
+              })()}
+            </div>
+
             {/* Sort & Sub/Dub Controls Row */}
-            <div className="sort-subdub-row">
+            <div className="sort-subdub-row hidden md:flex">
               {/* Sort Selector */}
               <Dropdown
                 label="Sort:"

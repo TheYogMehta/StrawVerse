@@ -1,4 +1,5 @@
 import { Play, X } from "lucide-react";
+import { Button } from "../ui/button";
 import { ToastSurface } from "../ui/toast";
 
 export default function RecentHistory({
@@ -76,16 +77,26 @@ export default function RecentHistory({
             >
               <ToastSurface className="discover-toast-surface">
                 <div className="continue-img-container">
-                  <button
-                    className="continue-dismiss-btn"
+                  <Button
+                    variant="glass"
+                    size="sm"
+                    glass={{
+                      radius: 10,
+                      blur: 1,
+                      refraction: 45,
+                      bezel: 10,
+                      contentClassName:
+                        "!px-2 !py-0 !gap-0 h-full flex items-center justify-center",
+                    }}
+                    className="continue-dismiss-btn card-remove-btn card-liqui-btn"
                     title={`Hide from Continue ${type === "Manga" ? "Reading" : "Watching"}`}
                     onClick={(e) => {
                       e.stopPropagation();
                       onDismissHistory(item);
                     }}
                   >
-                    <X size={14} />
-                  </button>
+                    <X />
+                  </Button>
                   {(() => {
                     const localSrc =
                       item.local_image ||

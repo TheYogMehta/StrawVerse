@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from "react";
-import { X, ChevronDown, Loader2 } from "lucide-react";
+import { X, ChevronDown, Loader2, Search } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ToastSurface } from "@/components/ui/toast";
 
 function scoreTitleMatch(candidateTitle, targetQuery) {
   const norm = (s) =>
@@ -256,16 +257,21 @@ export default function ProviderSearchModal({
             )}
           </div>
 
-          <button
+          <Button
+            type="button"
+            variant="glass"
+            size="sm"
             onClick={triggerSearch}
-            className="btn-link-mal"
             disabled={loading}
+            aria-label="Search"
+            title="Search"
+            className="shrink-0"
           >
-            Search
-          </button>
+            <Search size={16} />
+          </Button>
         </div>
 
-        <div className="mal-modal-results-container">
+        <div className="mal-modal-results-container mt-3 max-h-[60vh] overflow-y-auto overflow-x-hidden pr-1">
           {loading ? (
             <div className="mal-modal-status">
               <Loader2 size={24} className="spin" />
@@ -279,36 +285,42 @@ export default function ProviderSearchModal({
               {results.map((res, idx) => (
                 <li
                   key={`${res.provider}-${res.id}-${idx}`}
-                  className="mal-modal-result-item"
                   onClick={() => {
                     onClose();
                     if (onSelectResult) onSelectResult(res);
                   }}
                 >
-                  <img
-                    src={res.image || "/images/image-404.png"}
-                    alt={res.title}
-                    className="mal-modal-result-image"
-                    onError={(e) => {
-                      e.target.src = "/images/image-404.png";
-                    }}
-                  />
-                  <div className="mal-modal-result-info">
-                    <div className="mal-modal-result-title">{res.title}</div>
-                    <div className="mal-modal-result-meta">
-                      <span
-                        style={{
-                          padding: "2px 6px",
-                          borderRadius: "4px",
-                          background: "rgba(255,255,255,0.08)",
-                          fontWeight: 600,
+                  <ToastSurface
+                    glass={{ radius: 14, blur: 1, refraction: 45, bezel: 12 }}
+                    className="w-full cursor-pointer transition-colors duration-150 hover:brightness-110"
+                  >
+                    <div className="flex w-full items-center gap-4 px-4 py-3">
+                      <img
+                        src={res.image || "/images/image-404.png"}
+                        alt={res.title}
+                        className="mal-modal-result-image"
+                        onError={(e) => {
+                          e.target.src = "/images/image-404.png";
                         }}
-                      >
-                        {res.providerLabel || res.provider}
-                      </span>
-                      {res.type && <span>{res.type}</span>}
+                      />
+                      <div className="mal-modal-result-info">
+                        <div className="mal-modal-result-title">{res.title}</div>
+                        <div className="mal-modal-result-meta">
+                          <span
+                            style={{
+                              padding: "2px 6px",
+                              borderRadius: "4px",
+                              background: "rgba(255,255,255,0.08)",
+                              fontWeight: 600,
+                            }}
+                          >
+                            {res.providerLabel || res.provider}
+                          </span>
+                          {res.type && <span>{res.type}</span>}
+                        </div>
+                      </div>
                     </div>
-                  </div>
+                  </ToastSurface>
                 </li>
               ))}
             </ul>

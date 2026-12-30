@@ -23,9 +23,7 @@ export default function CatalogHeader({
   const typeOptions = [
     { value: "Anime", label: "Anime" },
     { value: "Manga", label: "Manga" },
-    ...(provider !== "mal"
-      ? [{ value: "Movies", label: "Movies & Series" }]
-      : []),
+    { value: "Movies", label: "Movies & Series" },
   ];
 
   return (
