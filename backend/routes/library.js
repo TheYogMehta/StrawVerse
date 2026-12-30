@@ -53,7 +53,7 @@ const {
   batchRun,
 } = require("../utils/db");
 const { switchProviderMetadata } = require("../utils/providerSwitch");
-const { exec } = require("child_process");
+const { execFile } = require("child_process");
 const { GetDir, getEffectiveLibraryPaths } = require("../utils/DirectoryMaker");
 const ImageCacheManager = require("../utils/ImageCacheManager");
 const { resolveMalIdFromMapping } = require("../utils/mappingResolver");
@@ -1049,22 +1049,22 @@ async function openPathInSystem(targetPath, openFolder = false) {
     const isDir = fs.statSync(targetPath).isDirectory();
     if (isWindows) {
       if (openFolder && !isDir) {
-        exec(`explorer.exe /select,"${targetPath}"`);
+        execFile("explorer.exe", [`/select,${targetPath}`]);
       } else {
-        exec(`start "" "${targetPath}"`);
+        execFile("explorer.exe", [targetPath]);
       }
     } else if (isMac) {
       if (openFolder && !isDir) {
-        exec(`open -R "${targetPath}"`);
+        execFile("open", ["-R", targetPath]);
       } else {
-        exec(`open "${targetPath}"`);
+        execFile("open", [targetPath]);
       }
     } else if (isLinux) {
       if (openFolder && !isDir) {
         const dir = path.dirname(targetPath);
-        exec(`xdg-open "${dir}"`);
+        execFile("xdg-open", [dir]);
       } else {
-        exec(`xdg-open "${targetPath}"`);
+        execFile("xdg-open", [targetPath]);
       }
     }
   }
@@ -1493,7 +1493,7 @@ router.delete("/api/history/:type/:id", async (req, res) => {
 });
 
 // Hide tracking record from shelf
-router.post("/api/history/hide", async (req, res) => {
+async function handleHistoryHide(req, res) {
   try {
     let { mediaId, type, malId, title, unhide } = req.body;
     if (!mediaId || !type) {
@@ -1552,12 +1552,15 @@ router.post("/api/history/hide", async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
-});
+}
+
+router.post("/api/history/hide", handleHistoryHide);
 
 // Explicit unhide tracking record route
 router.post("/api/history/unhide", async (req, res) => {
+  req.body = req.body || {};
   req.body.unhide = true;
-  return router.handle(req, res);
+  return handleHistoryHide(req, res);
 });
 
 // Fetch progress history for specific title
@@ -1844,9 +1847,10 @@ async function resolveHistoryCoverImage(
         localSrc = `/api/image?url=${encodeURIComponent(url)}`;
         break;
       }
-      const cached = queryOne("SELECT filename FROM ImageCache WHERE url = ?", [
-        url,
-      ]);
+      const cached = await queryOne(
+        "SELECT filename FROM ImageCache WHERE url = ?",
+        [url],
+      );
       if (cached) {
         const cacheDir = ImageCacheManager.getImageCacheDir();
         if (fs.existsSync(path.join(cacheDir, cached.filename))) {
@@ -2400,12 +2404,9 @@ router.post("/api/library/scan-missing", async (req, res) => {
   const type = normalizeLibraryType(rawType || "Anime");
 
   if (type !== "Anime") {
-    return res
-      .status(400)
-      .json({
-        error:
-          "Missing-episode scanning is currently supported for Anime only.",
-      });
+    return res.status(400).json({
+      error: "Missing-episode scanning is currently supported for Anime only.",
+    });
   }
 
   // Stream progress back as NDJSON so the frontend can show a progress bar

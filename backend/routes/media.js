@@ -43,6 +43,12 @@ const {
 } = require("../utils/db");
 const ImageCacheManager = require("../utils/ImageCacheManager");
 const { getHeaders } = require("../utils/proxyHeaders");
+const { tmdbList, tmdbInfo, isTmdbId } = require("../utils/tmdb");
+const {
+  addSubtitleRenditions,
+  subtitlePlaylist,
+  toWebVtt,
+} = require("../utils/ios/hlsSubtitles");
 const {
   resolveMalIdFromMapping,
   getLinkedProvidersForMalId,
@@ -608,20 +614,11 @@ async function enrichResultsWithWatchProgress(results, AnimeManga) {
       let malRec = null;
       if (itemMalId && malMap.has(itemMalId)) {
         malRec = malMap.get(itemMalId);
-      } else if (cleanTitle && malMap.has("title:" + cleanTitle)) {
-        malRec = malMap.get("title:" + cleanTitle);
-      }
-
-      if (malRec && !item.malid && malRec.id) {
-        item.malid = Number(malRec.id);
-        item.MalID = item.malid;
       }
 
       let mediaMeta = null;
       if (item.id && mediaMetaMap.has(String(item.id))) {
         mediaMeta = mediaMetaMap.get(String(item.id));
-      } else if (cleanTitle && mediaMetaMap.has("title:" + cleanTitle)) {
-        mediaMeta = mediaMetaMap.get("title:" + cleanTitle);
       }
 
       if (mediaMeta) {
@@ -644,8 +641,6 @@ async function enrichResultsWithWatchProgress(results, AnimeManga) {
       let histRec = null;
       if (item.id && histMap.has(String(item.id))) {
         histRec = histMap.get(String(item.id));
-      } else if (cleanTitle && histMap.has("title:" + cleanTitle)) {
-        histRec = histMap.get("title:" + cleanTitle);
       }
 
       let watched = 0;
@@ -2992,44 +2987,9 @@ router.post(
             searchKeyword,
           );
         } else if (provider === "search") {
-          const pObj = await getProviderOrThrow("Movies");
-          data = await movieSearch(pObj, searchKeyword, filters);
-          data = { ...data, site: config?.Moviesprovider };
-        } else if (provider === "mal") {
-          const activeProvName =
-            config?.Moviesprovider || (await reconcileActiveProvider("Movies"));
-          if (!activeProvName) {
-            data = { results: [], totalPages: 1, hasNextPage: false };
-          } else {
-            const pObj = await getProviderOrThrow("Movies", activeProvName);
-            if (searchKeyword) {
-              data = await movieSearch(pObj, searchKeyword, filters);
-            } else {
-              data = await latestMovies(pObj, filters);
-            }
-            const siteName =
-              pObj?.provider_name ||
-              pObj?.provider?.name ||
-              activeProvName ||
-              provider;
-            if (data?.results && Array.isArray(data.results)) {
-              for (const item of data.results) {
-                if (item) {
-                  item.provider = siteName;
-                }
-              }
-            }
-            data = { ...data, site: siteName };
-            const extFilters =
-              pObj?.provider?.availableFilters || pObj?.provider?.filters;
-            if (
-              extFilters &&
-              typeof extFilters === "object" &&
-              !Array.isArray(extFilters)
-            ) {
-              data.availableFilters = extFilters;
-            }
-          }
+          data = await tmdbList(filters, searchKeyword);
+        } else if (provider === "mal" || provider === "tmdb") {
+          data = await tmdbList(filters, searchKeyword);
         } else {
           const activeProvName =
             provider === "provider"
@@ -3583,7 +3543,9 @@ router.post(
       AnimeManga === "Movies" ||
       isMovieProvider(LocalMalProvider) ||
       (typeof id === "string" &&
-        (id.startsWith("tv:") || id.startsWith("movie:")))
+        (id.startsWith("tv:") ||
+          id.startsWith("movie:") ||
+          id.startsWith("tmdb:")))
     ) {
       AnimeManga = "Movies";
     } else if (AnimeManga === "Manga") {
@@ -4531,22 +4493,29 @@ router.post(
               }
             }
           } else if (AnimeManga === "Movies") {
-            const explicitProvider =
-              LocalMalProvider !== "local" &&
-              LocalMalProvider !== "provider" &&
-              LocalMalProvider !== "mal"
-                ? LocalMalProvider
-                : null;
-            const targetProviderName = explicitProvider || provider || null;
-            if (!targetProviderName && data && data.id) {
-              logger.info(
-                `Skipping online metadata refresh for cached local movie ${id} (no provider recorded)`,
-              );
+            if (isTmdbId(id) || LocalMalProvider === "tmdb") {
+              const tmdbData = await tmdbInfo(id);
+              if (tmdbData) {
+                Object.assign(data, tmdbData);
+              }
+              data.provider = "tmdb";
             } else {
-              const Moviesprovider = await providerFetch(
-                "Movies",
-                targetProviderName,
-              );
+              const explicitProvider =
+                LocalMalProvider !== "local" &&
+                LocalMalProvider !== "provider" &&
+                LocalMalProvider !== "mal"
+                  ? LocalMalProvider
+                  : null;
+              const targetProviderName = explicitProvider || provider || null;
+              if (!targetProviderName && data && data.id) {
+                logger.info(
+                  `Skipping online metadata refresh for cached local movie ${id} (no provider recorded)`,
+                );
+              } else {
+                const Moviesprovider = await providerFetch(
+                  "Movies",
+                  targetProviderName,
+                );
               const MovieInfoData = await movieInfo(
                 Moviesprovider,
                 setting?.CustomDownloadLocationMovies,
@@ -5937,7 +5906,7 @@ router.post("/api/read", async (req, res) => {
 
     if (isLocal) {
       if (SourcesData?.filepath && fs.existsSync(SourcesData.filepath)) {
-        const zipData = fs.readFileSync(SourcesData.filepath);
+        const zipData = await fs.promises.readFile(SourcesData.filepath);
         const zip = await JSZip.loadAsync(zipData);
 
         const pages = await Promise.all(
@@ -6336,6 +6305,48 @@ function fetchViaHttp2(
   });
 }
 
+// iOS: an AES-128 key with no IV gets an explicit IV before each segment, as Android's KwikDataSource
+// does: the number in a segment-N name, else the segment's media sequence number. Fixes hangs on seek.
+function rewriteKwikIv(m3u8Text) {
+  const lines = String(m3u8Text).split("\n");
+  const out = [];
+  let sequence = 0;
+  let key = null;
+  lines.forEach((line, i) => {
+    const t = line.trim();
+    const seq = /^#EXT-X-MEDIA-SEQUENCE:(\d+)/.exec(t);
+    if (seq) sequence = Number(seq[1]);
+    if (t.startsWith("#EXT-X-KEY:")) {
+      key = /METHOD=AES-128/.test(t) && !/[:,]IV=/i.test(t) ? t : null;
+      if (key) return; // written again before each segment
+    } else if (key && t.startsWith("#EXTINF")) {
+      let uri = "";
+      for (let j = i + 1; j < lines.length && !uri; j++) {
+        const next = lines[j].trim();
+        if (next && !next.startsWith("#")) uri = next;
+      }
+      const named = /segment-(\d+)/.exec(uri);
+      const iv = Number(named ? named[1] : sequence)
+        .toString(16)
+        .padStart(32, "0");
+      out.push(`${key},IV=0x${iv}`);
+    } else if (t && !t.startsWith("#")) {
+      sequence++;
+    }
+    out.push(line);
+  });
+  return out.join("\n");
+}
+
+const jsonList = (text) => {
+  try {
+    const list = JSON.parse(text);
+    return Array.isArray(list) ? list : [];
+  } catch (_) {
+    return [];
+  }
+};
+
 // Proxy for m3u8 playlist
 router.get("/api/stream/m3u8", async (req, res) => {
   const url = req.query.url;
@@ -6394,6 +6405,14 @@ router.get("/api/stream/m3u8", async (req, res) => {
         .status(502)
         .send("Upstream returned invalid playlist manifest");
     }
+    // iOS: AVPlayer gets Kwik's IVs spelled out, and side-loaded subtitles (?subs=) as renditions
+    const ios = process.platform === "ios";
+    if (ios) data = rewriteKwikIv(data);
+    const iosSubs = ios ? jsonList(req.query.subs) : [];
+    const subOptions = {
+      referer: customReferer,
+      preferredLanguages: jsonList(req.query.subLangs),
+    };
     const base = url.substring(0, url.lastIndexOf("/") + 1);
     const resolveM3u8Uri = (rawUri) => {
       if (!rawUri) return rawUri;
@@ -6409,6 +6428,21 @@ router.get("/api/stream/m3u8", async (req, res) => {
       : "";
     const segProxy = `http://127.0.0.1:${global.PORT}/api/stream/segment.ts?url=`;
     const m3u8Proxy = `http://127.0.0.1:${global.PORT}/api/stream/m3u8?url=`;
+
+    if (iosSubs.length && !/^\s*#EXT-X-STREAM-INF:/m.test(data)) {
+      res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+      return res.send(
+        addSubtitleRenditions(
+          data,
+          iosSubs,
+          `http://127.0.0.1:${global.PORT}`,
+          {
+            ...subOptions,
+            variantUri: `${m3u8Proxy}${encodeURIComponent(url)}${refParam}`,
+          },
+        ),
+      );
+    }
 
     const regHost = (targetAbs) => {
       if (
@@ -6456,12 +6490,78 @@ router.get("/api/stream/m3u8", async (req, res) => {
       .join("\n");
 
     res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
-    res.send(manifest);
+    res.send(
+      iosSubs.length
+        ? addSubtitleRenditions(
+            manifest,
+            iosSubs,
+            `http://127.0.0.1:${global.PORT}`,
+            subOptions,
+          )
+        : manifest,
+    );
   } catch (err) {
     logger.error(`[StreamProxy] m3u8 error: ${err.message}`);
     res.status(502).send(err.message);
   }
 });
+
+// iOS: a side-loaded subtitle as WebVTT (subs.vtt), and as the one-segment playlist an HLS rendition
+// needs (subs.m3u8). A subtitle that can't be fetched is an empty track, so it never stops playback.
+const subtitleCache = new Map();
+function fetchSubtitle(src, referer) {
+  const key = `${src}\n${referer || ""}`;
+  if (!subtitleCache.has(key)) {
+    if (subtitleCache.size >= 8)
+      subtitleCache.delete(subtitleCache.keys().next().value);
+    const headers = getHeaders(src);
+    if (referer) headers.Referer = referer;
+    const vtt = global.axios
+      .get(src, { headers, responseType: "text", timeout: 15000 })
+      .then((resp) => {
+        const text = toWebVtt(String(resp.data ?? ""));
+        if (!text) throw new Error("not a subtitle file");
+        return text;
+      });
+    vtt.catch(() => subtitleCache.delete(key));
+    subtitleCache.set(key, vtt);
+  }
+  return subtitleCache.get(key);
+}
+
+router.get(
+  ["/api/stream/subs.m3u8", "/api/stream/subs.vtt"],
+  async (req, res) => {
+    if (process.platform !== "ios") return res.status(404).send("Not found");
+    const { src, referer } = req.query;
+    if (typeof src !== "string" || !/^https?:\/\//i.test(src)) {
+      return res.status(400).send("No subtitle URL");
+    }
+    let vtt;
+    try {
+      vtt = await fetchSubtitle(
+        src,
+        typeof referer === "string" ? referer : "",
+      );
+    } catch (err) {
+      logger.warn(
+        `[StreamProxy] subtitle unavailable: ${err.response?.status || err.code || "not a subtitle"}`,
+      );
+      vtt = "WEBVTT\n";
+    }
+    if (req.path.endsWith(".vtt")) {
+      res.setHeader("Content-Type", "text/vtt; charset=utf-8");
+      return res.send(vtt);
+    }
+    const refParam =
+      typeof referer === "string" && referer
+        ? `&referer=${encodeURIComponent(referer)}`
+        : "";
+    const vttUri = `http://127.0.0.1:${global.PORT}/api/stream/subs.vtt?src=${encodeURIComponent(src)}${refParam}`;
+    res.setHeader("Content-Type", "application/vnd.apple.mpegurl");
+    res.send(subtitlePlaylist(vttUri, vtt));
+  },
+);
 
 // Proxy for m3u8 video segment
 router.get(
@@ -7090,4 +7190,6 @@ router.get("/api/mapping/search/:type", async (req, res) => {
   }
 });
 
+router.getAllowedMediaBases = getAllowedMediaBases;
+router.isPathInsideBases = isPathInsideBases;
 module.exports = router;

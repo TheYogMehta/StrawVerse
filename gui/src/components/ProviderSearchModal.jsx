@@ -1,31 +1,10 @@
 import { useState, useEffect, useRef } from "react";
-import { X, ChevronDown, Loader2 } from "lucide-react";
+import { X, ChevronDown, Loader2, Search } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-
-function scoreTitleMatch(candidateTitle, targetQuery) {
-  const norm = (s) =>
-    String(s || "")
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-  const a = norm(candidateTitle);
-  const b = norm(targetQuery);
-  if (!a || !b) return 0;
-  if (a === b) return 100;
-  if (a.startsWith(b) || b.startsWith(a)) return 85;
-  if (a.includes(b) || b.includes(a)) return 70;
-  const wordsA = new Set(a.split(" ").filter((w) => w.length > 1));
-  const wordsB = b.split(" ").filter((w) => w.length > 1);
-  if (wordsB.length === 0) return 0;
-  let hits = 0;
-  for (const w of wordsB) {
-    if (wordsA.has(w)) hits++;
-  }
-  return Math.round((hits / wordsB.length) * 60);
-}
+import { ToastSurface } from "@/components/ui/toast";
+import { scoreTitleMatch } from "../utils/common";
 
 /**
  * Modal for searching a title across user-selectable installed providers.
@@ -190,7 +169,10 @@ export default function ProviderSearchModal({
           </button>
         </div>
 
-        <div className="mal-modal-search-bar flex items-center gap-2" style={{ position: "relative" }}>
+        <div
+          className="mal-modal-search-bar flex items-center gap-2"
+          style={{ position: "relative" }}
+        >
           <Input
             type="text"
             value={title}
@@ -256,16 +238,21 @@ export default function ProviderSearchModal({
             )}
           </div>
 
-          <button
+          <Button
+            type="button"
+            variant="glass"
+            size="sm"
             onClick={triggerSearch}
-            className="btn-link-mal"
             disabled={loading}
+            aria-label="Search"
+            title="Search"
+            className="shrink-0"
           >
-            Search
-          </button>
+            <Search size={16} />
+          </Button>
         </div>
 
-        <div className="mal-modal-results-container">
+        <div className="mal-modal-results-container mt-3 max-h-[60vh] overflow-y-auto overflow-x-hidden pr-1">
           {loading ? (
             <div className="mal-modal-status">
               <Loader2 size={24} className="spin" />
@@ -279,36 +266,44 @@ export default function ProviderSearchModal({
               {results.map((res, idx) => (
                 <li
                   key={`${res.provider}-${res.id}-${idx}`}
-                  className="mal-modal-result-item"
                   onClick={() => {
                     onClose();
                     if (onSelectResult) onSelectResult(res);
                   }}
                 >
-                  <img
-                    src={res.image || "/images/image-404.png"}
-                    alt={res.title}
-                    className="mal-modal-result-image"
-                    onError={(e) => {
-                      e.target.src = "/images/image-404.png";
-                    }}
-                  />
-                  <div className="mal-modal-result-info">
-                    <div className="mal-modal-result-title">{res.title}</div>
-                    <div className="mal-modal-result-meta">
-                      <span
-                        style={{
-                          padding: "2px 6px",
-                          borderRadius: "4px",
-                          background: "rgba(255,255,255,0.08)",
-                          fontWeight: 600,
+                  <ToastSurface
+                    glass={{ radius: 14, blur: 1, refraction: 45, bezel: 12 }}
+                    className="w-full cursor-pointer transition-colors duration-150 hover:brightness-110"
+                  >
+                    <div className="flex w-full items-center gap-4 px-4 py-3">
+                      <img
+                        src={res.image || "/images/image-404.png"}
+                        alt={res.title}
+                        className="mal-modal-result-image"
+                        onError={(e) => {
+                          e.target.src = "/images/image-404.png";
                         }}
-                      >
-                        {res.providerLabel || res.provider}
-                      </span>
-                      {res.type && <span>{res.type}</span>}
+                      />
+                      <div className="mal-modal-result-info">
+                        <div className="mal-modal-result-title">
+                          {res.title}
+                        </div>
+                        <div className="mal-modal-result-meta">
+                          <span
+                            style={{
+                              padding: "2px 6px",
+                              borderRadius: "4px",
+                              background: "rgba(255,255,255,0.08)",
+                              fontWeight: 600,
+                            }}
+                          >
+                            {res.providerLabel || res.provider}
+                          </span>
+                          {res.type && <span>{res.type}</span>}
+                        </div>
+                      </div>
                     </div>
-                  </div>
+                  </ToastSurface>
                 </li>
               ))}
             </ul>

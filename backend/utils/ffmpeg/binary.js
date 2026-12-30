@@ -282,6 +282,8 @@ async function resolveFfmpegBinary({
   platform = process.platform,
   android = isAndroidRuntime(),
 } = {}) {
+  // The iOS app ships no FFmpeg and can't spawn processes.
+  if (platform === "ios") throw new Error("FFmpeg is not available on iOS yet");
   if (!forceRefresh && cachedBinary && cachedBinary.path) {
     if (cachedBinary.source === "fallback" || fsImpl.existsSync(cachedBinary.path)) {
       return cachedBinary;
@@ -570,7 +572,9 @@ async function getFfmpegDiagnostics({
   } catch (_) {}
 
   const preferred = settings.castHwEncoder || "auto";
-  const downloadContainer = settings.downloadContainer === "mkv" ? "mkv" : "mp4";
+  // iOS remuxes with the JS remuxer, which only writes MP4 (downloader.js)
+  const downloadContainer =
+    process.platform !== "ios" && settings.downloadContainer === "mkv" ? "mkv" : "mp4";
   const remuxConcurrency = isAndroidRuntime()
     ? 1
     : Math.min(Math.max(parseInt(settings.remuxConcurrency, 10) || 1, 1), 2);

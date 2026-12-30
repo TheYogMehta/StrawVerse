@@ -1,0 +1,184 @@
+name: iOS release
+
+# Builds the release IPA and its AltStore / SideStore source. Runs only by hand.
+# publish: none uploads them as artifacts; draft also creates a draft GitHub Release (never published here).
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "none: artifacts only. draft: also create a draft GitHub Release"
+        type: choice
+        options: [none, draft]
+        default: none
+
+defaults:
+  run:
+    shell: bash
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          # @capacitor/cli 9 needs Node 24
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            electron/package-lock.json
+            gui/package-lock.json
+            capacitor/package-lock.json
+
+      - name: Version
+        id: version
+        run: |
+          # capacitor/package.json: both update-version.sh and release.sh bump it
+          version=$(node -p 'require("./capacitor/package.json").version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "StrawVerse $version, build $GITHUB_RUN_NUMBER"
+
+      # The backend's packages live in electron/; skip the Electron and ffmpeg downloads.
+      - name: Install dependencies
+        run: |
+          (cd electron && npm ci --ignore-scripts)
+          (cd gui && npm ci)
+          (cd capacitor && npm ci)
+
+      - name: Build GUI, bundle backend, cap sync ios
+        run: npm run sync:ios --prefix capacitor
+
+      # Not committed (55 MB): the project embeds capacitor/ios/App/NodeMobile.xcframework from here.
+      - name: Fetch nodejs-mobile
+        env:
+          ZIP_URL: https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-ios.zip
+          ZIP_SHA256: 8c5ca3a0d1e38de7f182a5642593e82593b820efd375a14b3ecafc4bcfee620e
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nodejs-mobile.zip" "$ZIP_URL"
+          echo "$ZIP_SHA256  $RUNNER_TEMP/nodejs-mobile.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/nodejs-mobile.zip" 'NodeMobile.xcframework/*' -d capacitor/ios/App
+
+      # Unsigned: AltStore, SideStore and Sideloadly re-sign it with the user's Apple ID.
+      - name: Build the Release IPA
+        working-directory: capacitor/ios/App
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/logs"
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build-release \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO build > "$GITHUB_WORKSPACE/logs/xcodebuild-release.log" 2>&1 \
+            || { tail -n 200 "$GITHUB_WORKSPACE/logs/xcodebuild-release.log"; exit 1; }
+          tail -n 5 "$GITHUB_WORKSPACE/logs/xcodebuild-release.log"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R build-release/Build/Products/Release-iphoneos/App.app "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/StrawVerse-$VERSION.ipa" Payload)
+          ls -l "$GITHUB_WORKSPACE/StrawVerse-$VERSION.ipa"
+
+      - name: Check the IPA
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          app="$RUNNER_TEMP/ipa/Payload/App.app"
+          plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Info.plist" 2> /dev/null; }
+          failed=0
+          short=$(plist CFBundleShortVersionString)
+          build=$(plist CFBundleVersion)
+          echo "CFBundleShortVersionString $short, CFBundleVersion $build, capacitor/package.json $VERSION"
+          [ "$short" = "$VERSION" ] || { echo "::error::CFBundleShortVersionString is $short, capacitor/package.json is $VERSION"; failed=1; }
+          [ "$build" = "$GITHUB_RUN_NUMBER" ] || { echo "::error::CFBundleVersion is $build, expected the run number"; failed=1; }
+
+          archs=$(lipo -archs "$app/App")
+          echo "App binary: $archs; NodeMobile: $(lipo -archs "$app/Frameworks/NodeMobile.framework/NodeMobile")"
+          [ "$archs" = arm64 ] || { echo "::error::The app binary is $archs, expected arm64"; failed=1; }
+          caps=$(plist UIRequiredDeviceCapabilities)
+          echo "UIRequiredDeviceCapabilities: $(echo $caps)"
+          grep -qx '[[:space:]]*arm64' <<< "$caps" || { echo "::error::UIRequiredDeviceCapabilities lacks arm64"; failed=1; }
+          ! grep -q armv7 <<< "$caps" || { echo "::error::UIRequiredDeviceCapabilities still has armv7"; failed=1; }
+
+          # The 1024 px icon is compiled into Assets.car; check its source and that the app names it
+          icon=capacitor/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
+          sips -g pixelWidth -g pixelHeight -g hasAlpha "$icon" | tee "$RUNNER_TEMP/icon.txt"
+          grep -q 'pixelWidth: 1024' "$RUNNER_TEMP/icon.txt" && grep -q 'pixelHeight: 1024' "$RUNNER_TEMP/icon.txt" \
+            || { echo "::error::The app icon is not 1024 px"; failed=1; }
+          grep -q 'hasAlpha: no' "$RUNNER_TEMP/icon.txt" || { echo "::error::The app icon has alpha"; failed=1; }
+          [ "$(plist CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName)" = AppIcon ] \
+            || { echo "::error::The app does not name AppIcon as its icon"; failed=1; }
+
+          # main.js runs the JS remux self-test only with a flag that Debug builds alone set (NodeJSPlugin.swift);
+          # the UI tests' launch hooks (CloudflareBypassPlugin.swift) are Debug-only too. ios.yml proves Debug has them.
+          for flag in STRAWVERSE_SELFTEST_ALLOWED STRAWVERSE_UITEST_PLAY STRAWVERSE_UITEST_VIEW; do
+            hits=$(cat "$app/App" "$app"/*.dylib 2> /dev/null | grep -a -c "$flag" || true)
+            echo "$flag in the Release binary: $hits"
+            [ "$hits" = 0 ] || { echo "::error::The Release app contains $flag"; failed=1; }
+          done
+          # iOS 15 must be able to load every Swift dylib the app links (libswiftWebKit: iOS 26 and later only)
+          bash capacitor/ios/scripts/check-swift-dylibs.sh "$app" || failed=1
+          exit $failed
+
+      - name: AltStore source
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          REPO: ${{ github.repository }}
+        run: |
+          ipa="StrawVerse-$VERSION.ipa"
+          plutil -convert json -o "$RUNNER_TEMP/Info.json" "$RUNNER_TEMP/ipa/Payload/App.app/Info.plist"
+          node capacitor/ios/scripts/altstore-source.js "$RUNNER_TEMP/Info.json" "$ipa" \
+            "https://github.com/$REPO/releases/download/ios-v$VERSION/$ipa" > altstore-source.json
+          cat altstore-source.json
+          # The fields AltStore checks against the IPA
+          jq -e --arg v "$VERSION" --arg b "$GITHUB_RUN_NUMBER" --argjson size "$(stat -f %z "$ipa")" \
+            --slurpfile info "$RUNNER_TEMP/Info.json" '
+            .apps[0] as $a | $a.bundleIdentifier == $info[0].CFBundleIdentifier
+            and $a.versions[0].version == $v and $a.versions[0].buildVersion == $b and $a.versions[0].size == $size
+            and ($a.appPermissions.privacy | keys) == ($info[0] | keys | map(select(endswith("UsageDescription"))))
+            ' altstore-source.json > /dev/null || { echo "::error::altstore-source.json does not match the IPA"; exit 1; }
+
+      - name: Upload the IPA and the source
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-release
+          path: |
+            StrawVerse-${{ steps.version.outputs.version }}.ipa
+            altstore-source.json
+          if-no-files-found: error
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-release-logs
+          path: logs
+          if-no-files-found: ignore
+
+  # Only with publish: draft. The user publishes the draft by hand after the VirusTotal scan.
+  draft:
+    needs: build
+    # Never on a push: only a manual run with publish: draft
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == 'draft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: ios-release
+
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          gh release create "ios-v$VERSION" --draft --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --title "StrawVerse $VERSION for iOS (beta)" \
+            --notes "Unsigned IPA: install it with AltStore, SideStore or Sideloadly (see docs/ios-install.md). Beta: not tested on every device. The app includes Mediabunny (MPL-2.0); its source code is at https://github.com/Vanilagy/mediabunny (see THIRD-PARTY-NOTICES.md)." \
+            "StrawVerse-$VERSION.ipa" altstore-source.json

@@ -1653,6 +1653,12 @@ export default function Catalog({
     ) {
       return `/api/list/${type}/${source}`;
     }
+    if (
+      source === "tmdb" ||
+      (type === "Movies" && (!source || source === "mal"))
+    ) {
+      return `/api/list/${type}/tmdb`;
+    }
     return `/api/list/${type}/mal`;
   };
 
@@ -2515,9 +2521,13 @@ export default function Catalog({
 
   // Which type and provider a catalog card opens with.
   const resolveCardTarget = (item) => {
+    const isTmdbItem =
+      (typeof item.id === "string" && item.id.startsWith("tmdb:")) ||
+      item.provider === "tmdb";
     const itemType =
-      typeof item.id === "string" &&
-      (item.id.startsWith("tv:") || item.id.startsWith("movie:"))
+      isTmdbItem ||
+      (typeof item.id === "string" &&
+        (item.id.startsWith("tv:") || item.id.startsWith("movie:")))
         ? "Movies"
         : item.type === "Movies" ||
             item.type === "Manga" ||
@@ -2525,7 +2535,7 @@ export default function Catalog({
           ? item.type
           : type;
     const resolvedProv =
-      item.provider && item.provider !== "mal"
+      item.provider && item.provider !== "mal" && item.provider !== "tmdb"
         ? item.provider
         : catalogSource?.startsWith("unique:")
           ? catalogSource.replace(/^unique[:_]/, "")
@@ -2540,7 +2550,8 @@ export default function Catalog({
       itemType,
       prov: resolvedProv || defaultProv,
       needsMapping:
-        item.isMapped === false && !item.isUnmapped && itemType !== "Movies",
+        isTmdbItem ||
+        (item.isMapped === false && !item.isUnmapped && itemType !== "Movies"),
     };
   };
 

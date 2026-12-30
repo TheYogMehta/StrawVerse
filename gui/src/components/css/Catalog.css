@@ -870,7 +870,9 @@ html[data-compact-long-titles="true"] .indicator-badge {
   padding: 0 clamp(6px, 3.6cqw, 14px);
 }
 
-html[data-compact-long-titles="true"] .card-top-actions .card-tag-btn.card-liqui-btn {
+html[data-compact-long-titles="true"] .card-top-actions .card-tag-btn.card-liqui-btn,
+html[data-compact-long-titles="true"] .card-top-actions .card-remove-btn.card-liqui-btn,
+html[data-compact-long-titles="true"] .card-top-actions .card-tag-btn.card-liqui-btn.is-tagged {
   height: 10%;
 }
 
@@ -1997,31 +1999,46 @@ html[data-compact-long-titles="true"] .card-top-actions .card-tag-btn.card-liqui
   }
 }
 
-.continue-dismiss-btn {
+.continue-dismiss-btn,
+.continue-img-container .continue-dismiss-btn.card-remove-btn.card-liqui-btn {
   position: absolute;
   top: 8px;
   right: 8px;
   z-index: 10;
-  background: rgba(15, 15, 15, 0.75);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  border-radius: 50%;
-  width: 28px;
   height: 28px;
-  display: flex;
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 10px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   color: #ff6b6b;
   cursor: pointer;
   opacity: 1;
   transform: scale(1);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
-  transition: all 0.2s ease;
+  box-sizing: border-box;
+  overflow: visible;
 }
 
-.continue-dismiss-btn:hover {
-  background: #ff4d4d;
-  color: #ffffff;
-  box-shadow: 0 0 8px rgba(255, 77, 77, 0.5);
+.continue-img-container .continue-dismiss-btn.card-remove-btn.card-liqui-btn svg {
+  height: 62%;
+  width: auto;
+  max-height: 62%;
+  max-width: none;
+  display: block;
+}
+
+.continue-dismiss-btn:hover,
+.continue-img-container .continue-dismiss-btn.card-remove-btn.card-liqui-btn:hover {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: #ff6b6b;
 }
 
 .card-top-actions {
@@ -2048,7 +2065,9 @@ html[data-compact-long-titles="true"] .card-top-actions .card-tag-btn.card-liqui
   transform: scale(1);
 }
 
-.card-top-actions .card-tag-btn.card-liqui-btn {
+.card-top-actions .card-tag-btn.card-liqui-btn,
+.card-top-actions .card-remove-btn.card-liqui-btn,
+.card-top-actions .card-tag-btn.card-liqui-btn.is-tagged {
   height: 5%;
   width: auto;
   min-width: 0;
@@ -2065,7 +2084,15 @@ html[data-compact-long-titles="true"] .card-top-actions .card-tag-btn.card-liqui
   overflow: visible;
 }
 
-.card-top-actions .card-tag-btn.card-liqui-btn svg {
+.card-top-actions .card-liqui-btn:hover,
+.card-top-actions .card-tag-btn.card-liqui-btn.is-tagged:hover,
+.card-top-actions .card-remove-btn.card-liqui-btn:hover {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.card-top-actions .card-liqui-btn svg {
   height: 62%;
   width: auto;
   max-height: 62%;

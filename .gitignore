@@ -25,6 +25,7 @@ electron/dist-*/
 **/.gradle/
 **/build/
 capacitor/www/nodejs/main.bundle.js
+capacitor/www/nodejs/js-remux-worker.bundle.js
 capacitor/www/nodejs/*.md
 *.jks
 *.keystore

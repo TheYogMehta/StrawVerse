@@ -12,7 +12,6 @@ import {
   Loader2,
   X,
   Bookmark,
-  Plus,
   SearchX,
   EyeOff,
 } from "lucide-react";
@@ -236,7 +235,7 @@ export default function CatalogGrid({
 
           return (
             <Button
-              variant={isTagged ? "accent" : "glass"}
+              variant="glass"
               size="sm"
               glass={{
                 radius: 10,
@@ -257,35 +256,55 @@ export default function CatalogGrid({
                 if (onOpenTagModal) onOpenTagModal(e, item);
               }}
             >
-              {isTagged ? <Bookmark className="bookmark-icon" /> : <Plus />}
+              <Bookmark className="bookmark-icon" />
             </Button>
           );
         })()}
 
         {provider !== "local" && onToggleHidden && (
-          <button
-            className="card-tag-btn"
+          <Button
+            variant="glass"
+            size="sm"
+            glass={{
+              radius: 10,
+              blur: 1,
+              refraction: 45,
+              bezel: 10,
+              contentClassName:
+                "!px-2 !py-0 !gap-0 h-full flex items-center justify-center",
+            }}
+            className="card-tag-btn card-liqui-btn"
             title={isHiddenView ? "Unhide from Filters" : "Hide from Filters"}
             onClick={(e) => {
               e.stopPropagation();
               onToggleHidden(item);
             }}
           >
-            {isHiddenView ? <Eye size={14} /> : <EyeOff size={14} />}
-          </button>
+            {isHiddenView ? <Eye /> : <EyeOff />}
+          </Button>
         )}
 
         {provider === "local" && handleRemoveFromLibrary && (
-          <button
-            className="card-remove-btn"
+          <Button
+            variant="glass"
+            size="sm"
+            glass={{
+              radius: 10,
+              blur: 1,
+              refraction: 45,
+              bezel: 10,
+              contentClassName:
+                "!px-2 !py-0 !gap-0 h-full flex items-center justify-center",
+            }}
+            className="card-remove-btn card-liqui-btn"
             title="Remove from Library"
             onClick={(e) => {
               e.stopPropagation();
               handleRemoveFromLibrary(item);
             }}
           >
-            <X size={14} />
-          </button>
+            <X />
+          </Button>
         )}
       </div>
 

@@ -9,6 +9,7 @@ const capacitorRoot = path.resolve(__dirname, "..");
 const nodejsDir = path.join(capacitorRoot, "www", "nodejs");
 
 console.log("[bundle] Bundling Node.js backend using esbuild...");
+const ios = process.argv.includes("--ios");
 
 try {
   const esbuildCmd = [
@@ -17,7 +18,13 @@ try {
     "--minify",
     "--platform=node",
     "--target=node18",
-    "--external:bridge",
+    // Android gets `bridge` from capacitor-nodejs at run time; iOS bundles the loopback shim.
+    // iOS also leaves out `electron`: its index.js runs spawnSync to download Electron when
+    // path.txt is missing, which blocks Node on iOS. Every require("electron") is in a try.
+    // Mediabunny (the iOS JS remuxer) is only required on iOS, so Android leaves it out.
+    ...(ios
+      ? ["--alias:bridge=../nodejs-ios/bridge.js", "--external:electron"]
+      : ["--external:bridge", "--external:mediabunny"]),
     "--outfile=main.bundle.js",
   ].join(" ");
 
@@ -33,6 +40,16 @@ try {
     env: { ...process.env, NODE_PATH: nodePaths },
   });
   console.log("[bundle] Successfully created main.bundle.js");
+
+  // The JS remuxer's worker thread loads this file, next to main.bundle.js. --platform=node
+  // matters: Mediabunny's browser build has no FilePathSource.
+  if (ios) {
+    execSync(
+      "npx esbuild ../nodejs-ios/js-remux-worker.js --bundle --minify --platform=node --target=node18 --outfile=js-remux-worker.bundle.js",
+      { cwd: nodejsDir, stdio: "inherit", env: { ...process.env, NODE_PATH: nodePaths } },
+    );
+    console.log("[bundle] Successfully created js-remux-worker.bundle.js");
+  }
 
   const bundlePath = path.join(nodejsDir, "main.bundle.js");
   if (fs.existsSync(bundlePath)) {

@@ -22,7 +22,8 @@ const router = express.Router();
 function getMimeType(filePathOrUrl) {
   if (!filePathOrUrl || typeof filePathOrUrl !== "string") return "video/mp4";
   const lower = filePathOrUrl.toLowerCase();
-  if (lower.includes(".m3u8") || lower.includes("m3u8")) return "application/vnd.apple.mpegurl";
+  if (lower.includes(".m3u8") || lower.includes("m3u8"))
+    return "application/vnd.apple.mpegurl";
   if (lower.endsWith(".mp4")) return "video/mp4";
   if (lower.endsWith(".mkv")) return "video/x-matroska";
   if (lower.endsWith(".webm")) return "video/webm";
@@ -166,7 +167,10 @@ function prepareSubtitlesForCast(rawSubs, preferredLangs = ["English"]) {
     const url = typeof s === "string" ? s : s.url || s.file || "";
     if (!url || seenUrls.has(url)) continue;
 
-    const rawLang = typeof s === "object" ? s.lang || s.label || s.name || "Unknown" : "Unknown";
+    const rawLang =
+      typeof s === "object"
+        ? s.lang || s.label || s.name || "Unknown"
+        : "Unknown";
     const normLang = String(rawLang).trim().toLowerCase();
 
     // Prevent duplicate tracks from multiple mirror CDNs (e.g. PhantomCDN & RundownCDN)
@@ -176,7 +180,11 @@ function prepareSubtitlesForCast(rawSubs, preferredLangs = ["English"]) {
     seenLangs.add(normLang);
 
     const isExplicitDefault = typeof s === "object" && Boolean(s.default);
-    cleaned.push({ url, lang: String(rawLang).trim(), default: isExplicitDefault });
+    cleaned.push({
+      url,
+      lang: String(rawLang).trim(),
+      default: isExplicitDefault,
+    });
 
     if (cleaned.length >= 12) break; // Limit to max 12 distinct tracks
   }
@@ -187,10 +195,12 @@ function prepareSubtitlesForCast(rawSubs, preferredLangs = ["English"]) {
     defaultIdx = cleaned.findIndex(
       (s) =>
         isLanguagePreferred(s.lang, preferredLangs) &&
-        !s.lang.toLowerCase().includes("signs")
+        !s.lang.toLowerCase().includes("signs"),
     );
     if (defaultIdx < 0) {
-      defaultIdx = cleaned.findIndex((s) => isLanguagePreferred(s.lang, preferredLangs));
+      defaultIdx = cleaned.findIndex((s) =>
+        isLanguagePreferred(s.lang, preferredLangs),
+      );
     }
   }
   if (defaultIdx < 0 && cleaned.length > 0) {
@@ -236,13 +246,19 @@ function cleanupBurnSession() {
     activeCastBurnSession.process = null;
     gracefulKill(proc).catch(() => {});
   }
-  if (activeCastBurnSession.hlsDir && fs.existsSync(activeCastBurnSession.hlsDir)) {
+  if (
+    activeCastBurnSession.hlsDir &&
+    fs.existsSync(activeCastBurnSession.hlsDir)
+  ) {
     try {
       fs.rmSync(activeCastBurnSession.hlsDir, { recursive: true, force: true });
     } catch (_) {}
     activeCastBurnSession.hlsDir = null;
   }
-  if (activeCastBurnSession.subFilePath && fs.existsSync(activeCastBurnSession.subFilePath)) {
+  if (
+    activeCastBurnSession.subFilePath &&
+    fs.existsSync(activeCastBurnSession.subFilePath)
+  ) {
     try {
       fs.unlinkSync(activeCastBurnSession.subFilePath);
     } catch (_) {}
@@ -255,7 +271,13 @@ function cleanupBurnSession() {
   activeCastBurnSession.position = 0;
 }
 
-async function startBurnSession({ mediaUrl, filePath, subFilePath, headers = {}, position = 0 }) {
+async function startBurnSession({
+  mediaUrl,
+  filePath,
+  subFilePath,
+  headers = {},
+  position = 0,
+}) {
   cleanupBurnSession();
 
   const sessionId = Date.now();
@@ -351,7 +373,14 @@ function resolveCdnHeaders(targetUrl, incomingHeaders = {}) {
   return resolved;
 }
 
-function rewriteHlsPlaylist(playlistContent, baseUrl, customHeaders, localIp, port, subtitles = []) {
+function rewriteHlsPlaylist(
+  playlistContent,
+  baseUrl,
+  customHeaders,
+  localIp,
+  port,
+  subtitles = [],
+) {
   const effectiveHeaders = resolveCdnHeaders(baseUrl, customHeaders);
   const encodedHeaders = encodeURIComponent(JSON.stringify(effectiveHeaders));
   const isMaster =
@@ -374,7 +403,7 @@ function rewriteHlsPlaylist(playlistContent, baseUrl, customHeaders, localIp, po
       const subPlaylistUri = `http://${localIp}:${port}/api/cast/subtitles.m3u8?url=${encodedSubUrl}&headers=${encodedHeaders}&lang=${encodeURIComponent(safeName)}`;
 
       subTags.push(
-        `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="${safeName}",DEFAULT=${isDef},AUTOSELECT=YES,FORCED=NO,LANGUAGE="${langCode}",URI="${subPlaylistUri}"`
+        `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="${safeName}",DEFAULT=${isDef},AUTOSELECT=YES,FORCED=NO,LANGUAGE="${langCode}",URI="${subPlaylistUri}"`,
       );
     });
   }
@@ -406,13 +435,19 @@ function rewriteHlsPlaylist(playlistContent, baseUrl, customHeaders, localIp, po
     }
 
     // Filter out broken relative audio tracks pointing outside ephemeral server
-    if (trimmed.startsWith("#EXT-X-MEDIA:TYPE=AUDIO") && trimmed.includes('URI="../')) {
+    if (
+      trimmed.startsWith("#EXT-X-MEDIA:TYPE=AUDIO") &&
+      trimmed.includes('URI="../')
+    ) {
       continue;
     }
 
     // Inject subtitle tags before the first stream variant or media tag in master
     if (isMaster && subTags.length > 0 && !subTagsInjected) {
-      if (trimmed.startsWith("#EXT-X-STREAM-INF") || trimmed.startsWith("#EXT-X-MEDIA")) {
+      if (
+        trimmed.startsWith("#EXT-X-STREAM-INF") ||
+        trimmed.startsWith("#EXT-X-MEDIA")
+      ) {
         resultLines.push(...subTags);
         subTagsInjected = true;
       }
@@ -425,7 +460,9 @@ function rewriteHlsPlaylist(playlistContent, baseUrl, customHeaders, localIp, po
           if (!trimmed.includes("SUBTITLES=")) {
             resultLines.push(`${line},SUBTITLES="subs"`);
           } else {
-            resultLines.push(line.replace(/SUBTITLES="[^"]*"/, 'SUBTITLES="subs"'));
+            resultLines.push(
+              line.replace(/SUBTITLES="[^"]*"/, 'SUBTITLES="subs"'),
+            );
           }
         } else {
           resultLines.push(line);
@@ -438,9 +475,12 @@ function rewriteHlsPlaylist(playlistContent, baseUrl, customHeaders, localIp, po
           try {
             const absSubUri = new URL(subUri, baseUrl).toString();
             const isMediaSub = trimmed.startsWith("#EXT-X-MEDIA");
-            const route = isMediaSub || isPlaylistUrl(absSubUri) ? "stream" : "segment";
+            const route =
+              isMediaSub || isPlaylistUrl(absSubUri) ? "stream" : "segment";
             const subHeaders = resolveCdnHeaders(absSubUri, effectiveHeaders);
-            const encSubHeaders = encodeURIComponent(JSON.stringify(subHeaders));
+            const encSubHeaders = encodeURIComponent(
+              JSON.stringify(subHeaders),
+            );
             const proxyUri = `http://${localIp}:${port}/api/cast/${route}?url=${encodeURIComponent(absSubUri)}&headers=${encSubHeaders}`;
             return `URI="${proxyUri}"`;
           } catch (_) {
@@ -458,14 +498,15 @@ function rewriteHlsPlaylist(playlistContent, baseUrl, customHeaders, localIp, po
     // Non-#EXT lines are URLs:
     try {
       const absoluteUrl = new URL(trimmed, baseUrl).toString();
-      const isChildPlaylist = nextLineIsStream || (isMaster && isPlaylistUrl(absoluteUrl));
+      const isChildPlaylist =
+        nextLineIsStream || (isMaster && isPlaylistUrl(absoluteUrl));
       nextLineIsStream = false;
 
       const route = isChildPlaylist ? "stream" : "segment";
       const itemHeaders = resolveCdnHeaders(absoluteUrl, effectiveHeaders);
       const encItemHeaders = encodeURIComponent(JSON.stringify(itemHeaders));
       resultLines.push(
-        `http://${localIp}:${port}/api/cast/${route}?url=${encodeURIComponent(absoluteUrl)}&headers=${encItemHeaders}`
+        `http://${localIp}:${port}/api/cast/${route}?url=${encodeURIComponent(absoluteUrl)}&headers=${encItemHeaders}`,
       );
     } catch (_) {
       nextLineIsStream = false;
@@ -507,14 +548,21 @@ router.post("/api/cast/start", async (req, res) => {
       req.body.position !== undefined
         ? parseFloat(req.body.position)
         : req.body.positionMs !== undefined
-        ? parseFloat(req.body.positionMs) / 1000
-        : 0;
+          ? parseFloat(req.body.positionMs) / 1000
+          : 0;
     const poster = req.body.poster || "";
 
     let device = deviceId ? castService.discoveredDevices.get(deviceId) : null;
-    if (!device && req.body.device && (req.body.device.controlUrl || req.body.device.location)) {
+    if (
+      !device &&
+      req.body.device &&
+      (req.body.device.controlUrl || req.body.device.location)
+    ) {
       device = req.body.device;
-      castService.discoveredDevices.set(device.id || device.location || device.controlUrl, device);
+      castService.discoveredDevices.set(
+        device.id || device.location || device.controlUrl,
+        device,
+      );
     }
 
     if (!device && deviceId) {
@@ -532,7 +580,9 @@ router.post("/api/cast/start", async (req, res) => {
     const localIp = castService.getLocalIpAddress();
     const port = global.PORT || 9545;
 
-    const rawSubtitles = Array.isArray(req.body.subtitles) ? req.body.subtitles : [];
+    const rawSubtitles = Array.isArray(req.body.subtitles)
+      ? req.body.subtitles
+      : [];
     let prefLangs = ["English"];
     try {
       const config = await settingfetch();
@@ -556,7 +606,7 @@ router.post("/api/cast/start", async (req, res) => {
       subtitles = prepareSubtitlesForCast(rawSubtitles, prefLangs);
       if (req.body.selectedSubtitleUrl) {
         const chosenIdx = subtitles.findIndex(
-          (s) => s.url === req.body.selectedSubtitleUrl
+          (s) => s.url === req.body.selectedSubtitleUrl,
         );
         if (chosenIdx >= 0) {
           subtitles = subtitles.map((s, idx) => ({
@@ -583,11 +633,17 @@ router.post("/api/cast/start", async (req, res) => {
       let subContent = "";
       try {
         if (subUrl.startsWith("/subtitles?file=")) {
-          const decoded = decodeURIComponent(subUrl.replace("/subtitles?file=", ""));
-          if (fs.existsSync(decoded)) subContent = fs.readFileSync(decoded, "utf8");
+          const decoded = decodeURIComponent(
+            subUrl.replace("/subtitles?file=", ""),
+          );
+          if (fs.existsSync(decoded))
+            subContent = fs.readFileSync(decoded, "utf8");
         } else if (subUrl.startsWith("/") && fs.existsSync(subUrl)) {
           subContent = fs.readFileSync(subUrl, "utf8");
-        } else if (subUrl.startsWith("http://") || subUrl.startsWith("https://")) {
+        } else if (
+          subUrl.startsWith("http://") ||
+          subUrl.startsWith("https://")
+        ) {
           const upHeaders = resolveCdnHeaders(subUrl, headers);
           const subResp = await axios.get(subUrl, {
             headers: upHeaders,
@@ -597,13 +653,18 @@ router.post("/api/cast/start", async (req, res) => {
           subContent = subResp.data || "";
         }
       } catch (subFetchErr) {
-        logger.warn(`[cast] Could not fetch subtitle from ${subUrl}: ${subFetchErr.message}`);
+        logger.warn(
+          `[cast] Could not fetch subtitle from ${subUrl}: ${subFetchErr.message}`,
+        );
       }
 
       if (subContent) {
         const subSessionId = Date.now();
         const srtContent = convertToSrt(subContent);
-        const subFilePath = path.join(os.tmpdir(), `strawverse_sub_${subSessionId}.srt`);
+        const subFilePath = path.join(
+          os.tmpdir(),
+          `strawverse_sub_${subSessionId}.srt`,
+        );
         fs.writeFileSync(subFilePath, srtContent, "utf8");
 
         const burnReady = await startBurnSession({
@@ -636,7 +697,10 @@ router.post("/api/cast/start", async (req, res) => {
         // Pre-warm the HLS master playlist in memory so the TV gets an instant <5ms response
         if (isPlaylistUrl(mediaUrl)) {
           try {
-            const upstreamHeaders = resolveCdnHeaders(mediaUrl, effectiveHeaders);
+            const upstreamHeaders = resolveCdnHeaders(
+              mediaUrl,
+              effectiveHeaders,
+            );
             const preRes = await axios.get(mediaUrl, {
               headers: upstreamHeaders,
               responseType: "text",
@@ -644,15 +708,15 @@ router.post("/api/cast/start", async (req, res) => {
             });
             if (
               preRes.data &&
-              (typeof preRes.data === "string" &&
-                (preRes.data.includes("#EXTM3U") || isPlaylistUrl(mediaUrl)))
+              typeof preRes.data === "string" &&
+              (preRes.data.includes("#EXTM3U") || isPlaylistUrl(mediaUrl))
             ) {
               const rewritten = rewriteHlsPlaylist(
                 preRes.data,
                 mediaUrl,
                 effectiveHeaders,
                 localIp,
-                port
+                port,
               );
               manifestCache.set(mediaUrl, {
                 content: rewritten,
@@ -688,7 +752,9 @@ router.post("/api/cast/start", async (req, res) => {
       timestamp: Date.now(),
     };
 
-    logger.info(`[cast] Starting cast to ${device.name} -> ${streamProxyUrl} (hardsub: ${Boolean(activeCastBurnSession.process)}, active: ${activeSubtitle?.lang || "none"})`);
+    logger.info(
+      `[cast] Starting cast to ${device.name} -> ${streamProxyUrl} (hardsub: ${Boolean(activeCastBurnSession.process)}, active: ${activeSubtitle?.lang || "none"})`,
+    );
 
     const session = await castService.castToDevice(device, {
       streamUrl: streamProxyUrl,
@@ -736,12 +802,15 @@ router.post("/api/cast/seek", async (req, res) => {
       seconds !== undefined
         ? parseFloat(seconds)
         : position !== undefined
-        ? parseFloat(position)
-        : positionMs !== undefined
-        ? parseFloat(positionMs) / 1000
-        : 0;
+          ? parseFloat(position)
+          : positionMs !== undefined
+            ? parseFloat(positionMs) / 1000
+            : 0;
 
-    if (activeCastBurnSession.process && (activeCastBurnSession.mediaUrl || activeCastBurnSession.filePath)) {
+    if (
+      activeCastBurnSession.process &&
+      (activeCastBurnSession.mediaUrl || activeCastBurnSession.filePath)
+    ) {
       logger.info(`[cast-burn] Seeking burned session to ${targetSeconds}s`);
       await startBurnSession({
         mediaUrl: activeCastBurnSession.mediaUrl,
@@ -844,7 +913,9 @@ router.all(["/api/cast/stream", "/api/cast/stream.mp4"], async (req, res) => {
         req.query.isChild === "1");
     res.setHeader(
       "Content-Type",
-      isHls ? "application/vnd.apple.mpegurl" : activeCastStream.mimeType || "video/mp4",
+      isHls
+        ? "application/vnd.apple.mpegurl"
+        : activeCastStream.mimeType || "video/mp4",
     );
     res.setHeader("Accept-Ranges", "bytes");
     return res.status(200).end();
@@ -854,13 +925,24 @@ router.all(["/api/cast/stream", "/api/cast/stream.mp4"], async (req, res) => {
   if (localPath) {
     try {
       const decodedPath = decodeURIComponent(localPath);
-      if (!fs.existsSync(decodedPath)) {
+      const mediaRouter = require("./media");
+      let resolvedPath;
+      try {
+        resolvedPath = fs.realpathSync(path.resolve(decodedPath));
+      } catch (_) {
+        return res.status(404).send("File not found");
+      }
+      const allowedBases = await mediaRouter.getAllowedMediaBases();
+      if (!mediaRouter.isPathInsideBases(resolvedPath, allowedBases)) {
+        return res.status(403).send("Access denied");
+      }
+      if (!fs.existsSync(resolvedPath)) {
         return res.status(404).send("File not found");
       }
 
-      const stat = fs.statSync(decodedPath);
+      const stat = fs.statSync(resolvedPath);
       const fileSize = stat.size;
-      const mime = getMimeType(decodedPath);
+      const mime = getMimeType(resolvedPath);
       const range = req.headers.range;
 
       if (range) {
@@ -874,7 +956,7 @@ router.all(["/api/cast/stream", "/api/cast/stream.mp4"], async (req, res) => {
         }
 
         const chunkSize = end - start + 1;
-        const fileStream = fs.createReadStream(decodedPath, { start, end });
+        const fileStream = fs.createReadStream(resolvedPath, { start, end });
 
         res.writeHead(206, {
           "Content-Range": `bytes ${start}-${end}/${fileSize}`,
@@ -913,7 +995,10 @@ router.all(["/api/cast/stream", "/api/cast/stream.mp4"], async (req, res) => {
         if (req.method === "HEAD") return res.end();
         return res.send(cached.content);
       }
-    } else if (manifestCache.has("active") && remoteUrl === activeCastStream.mediaUrl) {
+    } else if (
+      manifestCache.has("active") &&
+      remoteUrl === activeCastStream.mediaUrl
+    ) {
       const cached = manifestCache.get("active");
       if (Date.now() - cached.timestamp < 300000) {
         res.setHeader(
@@ -964,7 +1049,7 @@ router.all(["/api/cast/stream", "/api/cast/stream.mp4"], async (req, res) => {
           remoteUrl,
           effectiveHeaders,
           localIp,
-          port
+          port,
         );
 
         manifestCache.set(remoteUrl, {
@@ -972,11 +1057,16 @@ router.all(["/api/cast/stream", "/api/cast/stream.mp4"], async (req, res) => {
           timestamp: Date.now(),
         });
 
-        res.setHeader("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8");
+        res.setHeader(
+          "Content-Type",
+          "application/vnd.apple.mpegurl; charset=utf-8",
+        );
         if (req.method === "HEAD") return res.end();
         return res.send(rewrittenPlaylist);
       } catch (err) {
-        logger.error(`[cast] HLS manifest proxy error for ${remoteUrl}: ${err.message}`);
+        logger.error(
+          `[cast] HLS manifest proxy error for ${remoteUrl}: ${err.message}`,
+        );
         return res.status(502).send(`Upstream playlist error: ${err.message}`);
       }
     } else {
@@ -1013,8 +1103,12 @@ router.all(["/api/cast/stream", "/api/cast/stream.mp4"], async (req, res) => {
         if (req.method === "HEAD") return res.end();
         return upstreamRes.data.pipe(res);
       } catch (err) {
-        logger.error(`[cast] Direct video proxy error for ${remoteUrl}: ${err.message}`);
-        return res.status(502).send(`Upstream video stream error: ${err.message}`);
+        logger.error(
+          `[cast] Direct video proxy error for ${remoteUrl}: ${err.message}`,
+        );
+        return res
+          .status(502)
+          .send(`Upstream video stream error: ${err.message}`);
       }
     }
   }
@@ -1075,7 +1169,7 @@ router.all("/api/cast/segment", async (req, res) => {
         segmentUrl,
         effectiveHeaders,
         localIp,
-        port
+        port,
       );
 
       manifestCache.set(segmentUrl, {
@@ -1083,12 +1177,19 @@ router.all("/api/cast/segment", async (req, res) => {
         timestamp: Date.now(),
       });
 
-      res.setHeader("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8");
+      res.setHeader(
+        "Content-Type",
+        "application/vnd.apple.mpegurl; charset=utf-8",
+      );
       if (req.method === "HEAD") return res.end();
       return res.send(rewritten);
     } catch (err) {
-      logger.error(`[cast] Sub-playlist proxy error for ${segmentUrl}: ${err.message}`);
-      return res.status(502).send(`Error fetching sub-playlist: ${err.message}`);
+      logger.error(
+        `[cast] Sub-playlist proxy error for ${segmentUrl}: ${err.message}`,
+      );
+      return res
+        .status(502)
+        .send(`Error fetching sub-playlist: ${err.message}`);
     }
   }
 
@@ -1150,7 +1251,9 @@ router.all("/api/cast/segment", async (req, res) => {
     if (req.method === "HEAD") return res.end();
     return upstreamRes.data.pipe(res);
   } catch (err) {
-    logger.error(`[cast] Segment fetch error for ${segmentUrl}: ${err.message}`);
+    logger.error(
+      `[cast] Segment fetch error for ${segmentUrl}: ${err.message}`,
+    );
     return res.status(502).send(`Error fetching segment: ${err.message}`);
   }
 });
@@ -1175,7 +1278,10 @@ router.all("/api/cast/burn/:file", (req, res) => {
   }
 
   if (file.endsWith(".m3u8")) {
-    res.setHeader("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8");
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.apple.mpegurl; charset=utf-8",
+    );
     res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
     if (req.method === "HEAD") return res.end();
     return res.sendFile(filePath);
@@ -1203,7 +1309,10 @@ router.all("/api/cast/subtitles.m3u8", async (req, res) => {
   const port = global.PORT || 9545;
 
   if (!subUrl) {
-    res.setHeader("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8");
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.apple.mpegurl; charset=utf-8",
+    );
     return res.send("#EXTM3U\n#EXT-X-ENDLIST\n");
   }
 
@@ -1254,16 +1363,25 @@ router.all("/api/cast/subtitle", async (req, res) => {
   try {
     let subContent = "";
 
-    // 1. Local subtitle file
-    if (subUrl.startsWith("/subtitles?file=")) {
-      const decodedPath = decodeURIComponent(
-        subUrl.replace("/subtitles?file=", ""),
-      );
-      if (fs.existsSync(decodedPath)) {
-        subContent = fs.readFileSync(decodedPath, "utf8");
+    // 1. Local subtitle file (validated against allowed media directories)
+    if (subUrl.startsWith("/subtitles?file=") || subUrl.startsWith("/")) {
+      const rawSubPath = subUrl.startsWith("/subtitles?file=")
+        ? decodeURIComponent(subUrl.replace("/subtitles?file=", ""))
+        : subUrl;
+      const mediaRouter = require("./media");
+      let resolvedSubPath = null;
+      try {
+        resolvedSubPath = fs.realpathSync(path.resolve(rawSubPath));
+      } catch (_) {}
+      if (resolvedSubPath) {
+        const allowedBases = await mediaRouter.getAllowedMediaBases();
+        if (!mediaRouter.isPathInsideBases(resolvedSubPath, allowedBases)) {
+          return res.status(403).send("Access denied");
+        }
+        if (fs.existsSync(resolvedSubPath)) {
+          subContent = fs.readFileSync(resolvedSubPath, "utf8");
+        }
       }
-    } else if (subUrl.startsWith("/") && fs.existsSync(subUrl)) {
-      subContent = fs.readFileSync(subUrl, "utf8");
     } else if (subUrl.startsWith("http://") || subUrl.startsWith("https://")) {
       // 2. Remote subtitle URL
       const upstreamHeaders = resolveCdnHeaders(subUrl, customHeaders);
@@ -1325,17 +1443,32 @@ router.all(
       const subUrl = activeSub.url;
       let subContent = "";
 
-      if (subUrl.startsWith("/subtitles?file=")) {
-        const decodedPath = decodeURIComponent(
-          subUrl.replace("/subtitles?file=", ""),
-        );
-        if (fs.existsSync(decodedPath)) {
-          subContent = fs.readFileSync(decodedPath, "utf8");
+      if (subUrl.startsWith("/subtitles?file=") || subUrl.startsWith("/")) {
+        const rawSubPath = subUrl.startsWith("/subtitles?file=")
+          ? decodeURIComponent(subUrl.replace("/subtitles?file=", ""))
+          : subUrl;
+        const mediaRouter = require("./media");
+        let resolvedSubPath = null;
+        try {
+          resolvedSubPath = fs.realpathSync(path.resolve(rawSubPath));
+        } catch (_) {}
+        if (resolvedSubPath) {
+          const allowedBases = await mediaRouter.getAllowedMediaBases();
+          if (!mediaRouter.isPathInsideBases(resolvedSubPath, allowedBases)) {
+            return res.status(403).send("Access denied");
+          }
+          if (fs.existsSync(resolvedSubPath)) {
+            subContent = fs.readFileSync(resolvedSubPath, "utf8");
+          }
         }
-      } else if (subUrl.startsWith("/") && fs.existsSync(subUrl)) {
-        subContent = fs.readFileSync(subUrl, "utf8");
-      } else if (subUrl.startsWith("http://") || subUrl.startsWith("https://")) {
-        const upstreamHeaders = resolveCdnHeaders(subUrl, activeCastStream.headers || {});
+      } else if (
+        subUrl.startsWith("http://") ||
+        subUrl.startsWith("https://")
+      ) {
+        const upstreamHeaders = resolveCdnHeaders(
+          subUrl,
+          activeCastStream.headers || {},
+        );
 
         const resp = await axios.get(subUrl, {
           headers: upstreamHeaders,

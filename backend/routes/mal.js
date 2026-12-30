@@ -1,5 +1,4 @@
 const express = require("express");
-const axios = require("axios");
 const { logger } = require("../utils/AppLogger");
 const { settingupdate, settingfetch } = require("../utils/settings");
 const {
@@ -11,10 +10,6 @@ const {
 const { run } = require("../utils/db");
 const { resolveMalIdFromMapping } = require("../utils/mappingResolver");
 const { getOSName, isValidMalStatus } = require("../utils/constants");
-const {
-  enqueueReportPost,
-  enqueueReportDelete,
-} = require("../utils/reportQueue");
 
 const router = express.Router();
 
@@ -366,7 +361,7 @@ router.post("/api/mal/link", async (req, res) => {
                   )
                   .run(id, targetMalID);
               }
-            } else {
+            } else if (/^[a-z0-9_]+$/i.test(cleanProv)) {
               try {
                 await global.mappingDb.exec(`
                   CREATE TABLE IF NOT EXISTS "${cleanProv}" (
@@ -401,7 +396,7 @@ router.post("/api/mal/link", async (req, res) => {
                   "DELETE FROM pahe WHERE id = ? OR uuid = ? OR (malid = ? AND malid IS NOT NULL)",
                 )
                 .run(id, id, targetMalID || 0);
-            } else {
+            } else if (/^[a-z0-9_]+$/i.test(cleanProv)) {
               try {
                 await global.mappingDb.exec(`
                   CREATE TABLE IF NOT EXISTS "${cleanProv}" (

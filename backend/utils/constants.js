@@ -81,6 +81,40 @@ function hasLocalMediaFiles(dirPath, type = "Anime", includeSeasons = false) {
   }
 }
 
+async function hasLocalMediaFilesAsync(
+  dirPath,
+  type = "Anime",
+  includeSeasons = false,
+) {
+  if (!dirPath) return false;
+  try {
+    const entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+    for (const e of entries) {
+      if (e.name.startsWith(".")) continue;
+      if (e.isDirectory()) {
+        if (
+          includeSeasons &&
+          SEASON_FOLDER_RE.test(e.name) &&
+          (await hasLocalMediaFilesAsync(
+            path.join(dirPath, e.name),
+            type,
+            false,
+          ))
+        ) {
+          return true;
+        }
+        continue;
+      }
+      if (isMediaFile(e.name, type)) {
+        return true;
+      }
+    }
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
 function getUserDataPath() {
   let userDataPath = process.env.STRAWVERSE_DATA_DIR;
 
@@ -364,7 +398,8 @@ function getCurrentAppVersion() {
   } catch (_) {}
 
   // The mobile apps set this from their own package.json; the repo root's can lag a release
-  if (process.env.STRAWVERSE_APP_VERSION) return process.env.STRAWVERSE_APP_VERSION;
+  if (process.env.STRAWVERSE_APP_VERSION)
+    return process.env.STRAWVERSE_APP_VERSION;
 
   try {
     const pkg = require("../../package.json");
@@ -931,6 +966,7 @@ module.exports = {
   isMangaFile,
   isMediaFile,
   hasLocalMediaFiles,
+  hasLocalMediaFilesAsync,
   getUserDataPath,
   sanitizeFolderName,
   cleanAlphanumeric,

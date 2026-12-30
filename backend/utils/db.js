@@ -293,6 +293,7 @@ function initDesktopDb() {
       desktopDb = new DatabaseSync(path.join(userDataPath, "database.db"));
       try {
         desktopDb.prepare("PRAGMA journal_mode = WAL").run();
+        desktopDb.prepare("PRAGMA busy_timeout = 5000").run();
       } catch (e) {
         logger.error("Failed to set WAL mode on database.db: " + e.message);
       }
@@ -309,6 +310,7 @@ function initDesktopDb() {
       desktopMappingDb = new DatabaseSync(mappingPath);
       try {
         desktopMappingDb.prepare("PRAGMA journal_mode = WAL").run();
+        desktopMappingDb.prepare("PRAGMA busy_timeout = 5000").run();
       } catch (e) {
         logger.error("Failed to set WAL mode on mapping.db: " + e.message);
       }
@@ -543,6 +545,21 @@ function initDesktopTables() {
     logger.error(
       "[db] Failed to migrate numeric history/skiptimes columns: " +
         migErr.message,
+    );
+  }
+
+  try {
+    desktopDb.exec(`
+      CREATE INDEX IF NOT EXISTS idx_watch_history_anime_last ON WatchHistory(anime_id, last_watched);
+      CREATE INDEX IF NOT EXISTS idx_movie_watch_history_last ON SeriesMovieWatchHistory(movie_id, last_watched);
+      CREATE INDEX IF NOT EXISTS idx_read_history_manga_last ON ReadHistory(manga_id, last_read);
+      CREATE INDEX IF NOT EXISTS idx_anime_malid ON Anime(MalID);
+      CREATE INDEX IF NOT EXISTS idx_manga_malid ON Manga(MalID);
+      CREATE INDEX IF NOT EXISTS idx_download_queue_status ON DownloadQueue(status);
+    `);
+  } catch (idxErr) {
+    logger.error(
+      "[db] Failed to create performance indexes: " + idxErr.message,
     );
   }
 

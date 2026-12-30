@@ -34,6 +34,7 @@ import {
   getMalStatusLabel,
   formatProviderLabel,
   isSingleMovieDetails,
+  scoreTitleMatch,
 } from "../utils/common";
 import Dropdown from "./common/Dropdown";
 import { useUIStore } from "../state/uiStore";
@@ -611,29 +612,6 @@ export default function InfoView({
     });
   };
 
-  const scoreTitleMatch = (candidateTitle, targetQuery) => {
-    const norm = (s) =>
-      String(s || "")
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
-    const a = norm(candidateTitle);
-    const b = norm(targetQuery);
-    if (!a || !b) return 0;
-    if (a === b) return 100;
-    if (a.startsWith(b) || b.startsWith(a)) return 85;
-    if (a.includes(b) || b.includes(a)) return 70;
-    const wordsA = new Set(a.split(" ").filter((w) => w.length > 1));
-    const wordsB = b.split(" ").filter((w) => w.length > 1);
-    if (wordsB.length === 0) return 0;
-    let hits = 0;
-    for (const w of wordsB) {
-      if (wordsA.has(w)) hits++;
-    }
-    return Math.round((hits / wordsB.length) * 60);
-  };
-
   const runAggregatedSearch = async (
     query,
     itemMediaType,
@@ -966,23 +944,31 @@ export default function InfoView({
     }
   }, [parseActiveTasksData, stopPollingDownloads]);
 
+  const detailsRef = useRef(details);
+  useEffect(() => {
+    detailsRef.current = details;
+  }, [details]);
+
   useEffect(() => {
     fetchDownloadsState();
 
     const isTaskForCurrent = (t) => {
       if (!t) return false;
+      const curDetails = detailsRef.current;
       const tTitle = t.Title || t.title;
       const matchesTitle =
         tTitle &&
-        details?.title &&
-        tTitle.trim().toLowerCase() === details.title.trim().toLowerCase();
+        curDetails?.title &&
+        tTitle.trim().toLowerCase() === curDetails.title.trim().toLowerCase();
       const matchesId = t.id && id && String(t.id) === String(id);
       const matchesMalid =
-        t.malid && details?.malid && String(t.malid) === String(details.malid);
+        t.malid &&
+        curDetails?.malid &&
+        String(t.malid) === String(curDetails.malid);
       const matchesEpid =
         t.epid &&
         (String(t.epid).includes(String(id)) ||
-          String(t.epid).includes(String(details?.id)));
+          (curDetails?.id && String(t.epid).includes(String(curDetails.id))));
       return !!(matchesId || matchesMalid || matchesTitle || matchesEpid);
     };
 
@@ -5293,8 +5279,131 @@ export default function InfoView({
                   </div>
                 )}
 
+            {/* Mobile combined Listbox for Library Tags & Source Provider */}
+            <div className="md:hidden w-full mt-2">
+              {(() => {
+                const activeProv =
+                  details?.provider ||
+                  (details?.linkedProviders &&
+                    details.linkedProviders[0]?.provider);
+                const installedMovies =
+                  type === "Movies"
+                    ? (details?.availableProviders || []).filter(
+                        (p, index, self) =>
+                          p.provider &&
+                          self.findIndex((t) => t.provider === p.provider) ===
+                            index,
+                      )
+                    : [];
+                const canSwitchMovie =
+                  type === "Movies" &&
+                  (installedMovies.length > 1 ||
+                    (installedMovies.length >= 1 &&
+                      (!activeProv || activeProv === "local source")));
+                const validLinked = (details?.linkedProviders || []).filter(
+                  (p, index, self) =>
+                    p.provider &&
+                    p.provider !== "provider" &&
+                    p.provider !== "local source" &&
+                    self.findIndex((t) => t.provider === p.provider) === index,
+                );
+                const selectedValues = [
+                  `tag:${currentTags[0] || ""}`,
+                  ...(activeProv ? [`prov:${activeProv}`] : []),
+                ];
+
+                return (
+                  <Listbox multiple value={selectedValues}>
+                    <ListboxList className="max-h-56">
+                      <ListboxGroup>
+                        <ListboxGroupLabel>Library Tags</ListboxGroupLabel>
+                        <ListboxItem
+                          value="tag:"
+                          onClick={() => handleSetSingleTag("")}
+                        >
+                          None (Not in Library)
+                        </ListboxItem>
+                        {customTags
+                          .filter((tag) => tag !== "Downloads")
+                          .map((tag) => (
+                            <ListboxItem
+                              key={`tag:${tag}`}
+                              value={`tag:${tag}`}
+                              onClick={() => handleSetSingleTag(tag)}
+                            >
+                              {tag}
+                            </ListboxItem>
+                          ))}
+                        <ListboxItem
+                          value="tag:__create_new__"
+                          onClick={() => handleCreateCustomTag()}
+                        >
+                          <span className="flex items-center gap-1.5 text-[var(--lq-accent)] font-semibold">
+                            <Plus size={13} />
+                            Create Custom Tag...
+                          </span>
+                        </ListboxItem>
+                      </ListboxGroup>
+
+                      {(canSwitchMovie ||
+                        validLinked.length > 1 ||
+                        activeProv) && (
+                        <ListboxGroup>
+                          <ListboxGroupLabel>Source Provider</ListboxGroupLabel>
+                          {canSwitchMovie
+                            ? installedMovies.map((p) => (
+                                <ListboxItem
+                                  key={`prov:${p.provider}`}
+                                  value={`prov:${p.provider}`}
+                                  onClick={() => {
+                                    if (p.provider !== activeProv) {
+                                      handleMovieProviderSelect(p.provider);
+                                    }
+                                  }}
+                                >
+                                  {formatProviderLabel(
+                                    p.provider,
+                                    installedMovies,
+                                  )}
+                                </ListboxItem>
+                              ))
+                            : validLinked.length > 1
+                              ? validLinked.map((p) => (
+                                  <ListboxItem
+                                    key={`prov:${p.provider}`}
+                                    value={`prov:${p.provider}`}
+                                    onClick={() => {
+                                      if (p.provider !== activeProv) {
+                                        handleProviderSwitch(p.id, p.provider);
+                                      }
+                                    }}
+                                  >
+                                    {formatProviderLabel(
+                                      p.provider,
+                                      validLinked,
+                                    )}
+                                  </ListboxItem>
+                                ))
+                              : activeProv && (
+                                  <ListboxItem
+                                    value={`prov:${activeProv}`}
+                                    disabled
+                                  >
+                                    {activeProv === "local source"
+                                      ? "Local Source"
+                                      : formatProviderLabel(activeProv, [])}
+                                  </ListboxItem>
+                                )}
+                        </ListboxGroup>
+                      )}
+                    </ListboxList>
+                  </Listbox>
+                );
+              })()}
+            </div>
+
             {/* Library Tags & Source Provider Selection */}
-            <div className="tracking-group">
+            <div className="tracking-group hidden md:flex">
               <div className="input-group u-style-37" ref={dropdownRef}>
                 <label className="input-label">Library Tags</label>
                 <Select
@@ -5382,7 +5491,10 @@ export default function InfoView({
                               <SelectTrigger className="w-full justify-between gap-2">
                                 <span className="flex min-w-0 flex-1 items-center gap-2 truncate">
                                   {isSwitchingProvider ? (
-                                    <Loader2 size={15} className="spin shrink-0" />
+                                    <Loader2
+                                      size={15}
+                                      className="spin shrink-0"
+                                    />
                                   ) : (
                                     getProviderIcon(activeProv) && (
                                       <img

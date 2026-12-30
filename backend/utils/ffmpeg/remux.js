@@ -14,7 +14,8 @@ function getRemuxConcurrencyLimit(
   settings = null,
   android = isAndroidRuntime(),
 ) {
-  if (android) return 1;
+  // iOS: two JS remux workers (~120 MB each) risk the app being killed for memory
+  if (android || process.platform === "ios") return 1;
   const parsed = parseInt(settings?.remuxConcurrency, 10);
   if (!Number.isFinite(parsed) || parsed < 1) return 1;
   return Math.min(parsed, 2);
@@ -302,9 +303,14 @@ async function remuxMedia({
   const releaseSlot = await acquireRemuxSlot(limit);
   const targetExt = container === "mkv" ? "mkv" : "mp4";
   const tempOutput = `${outputPath}.remux.${targetExt}`;
+  // iOS has no ffmpeg (no child_process): main.js installs a JS remuxer that only writes MP4.
+  const jsRemuxer = process.platform === "ios" ? global.__strawverseJsRemux : null;
 
   try {
-    const bin = binaryPath || (await getFfmpegPath());
+    if (process.platform === "ios" && !jsRemuxer) {
+      throw new FfmpegError("JS remuxer is not available", { code: "BINARY_NOT_FOUND" });
+    }
+    const bin = jsRemuxer ? null : binaryPath || (await getFfmpegPath());
     const effectiveAudio =
       audioInput && fsImpl.existsSync(audioInput) ? audioInput : null;
     const effectiveAudios = Array.isArray(audioInputs)
@@ -314,7 +320,7 @@ async function remuxMedia({
     const hasSubs = validSubs.length > 0;
 
     let knownDuration = durationSec;
-    if (!Number.isFinite(knownDuration) || knownDuration <= 0) {
+    if (!jsRemuxer && (!Number.isFinite(knownDuration) || knownDuration <= 0)) {
       try {
         const probed = await probeMedia(videoInput, {
           binaryPath: bin,
@@ -327,6 +333,20 @@ async function remuxMedia({
     }
 
     const runAttempt = async (cfg) => {
+      if (jsRemuxer) {
+        // A remux cut short by an app kill leaves these; the JS remuxer writes ${tempOutput}.part.
+        await fsImpl.promises.unlink(`${tempOutput}.part`).catch(() => {});
+        await fsImpl.promises.unlink(tempOutput).catch(() => {});
+        await jsRemuxer.remux({
+          videoInput,
+          audioInput: isDirectVideo ? null : effectiveAudio,
+          subtitles: cfg.includeSubs ? validSubs : [],
+          outputPath: tempOutput,
+          signal,
+          onProgress: typeof onProgress === "function" ? (p) => onProgress(p) : null,
+        });
+        return;
+      }
       const args = buildRemuxArgs({
         videoInput,
         audioInput: effectiveAudio,
@@ -367,7 +387,12 @@ async function remuxMedia({
         throw initialErr;
       }
       lastError = initialErr;
-      const fallbacks = buildFallbackConfigs(initialErr, hasSubs);
+      // The JS remuxer can't transcode audio; dropping the subtitles is its only fallback.
+      const fallbacks = !jsRemuxer
+        ? buildFallbackConfigs(initialErr, hasSubs)
+        : hasSubs
+          ? [{ label: "video/audio only (no subtitles)", includeSubs: false }]
+          : [];
       for (const cfg of fallbacks) {
         if (signal?.aborted) {
           throw new FfmpegError("Remux aborted", { code: "ABORTED" });
@@ -437,6 +462,7 @@ async function remuxMedia({
     };
   } catch (err) {
     await fsImpl.promises.unlink(tempOutput).catch(() => {});
+    if (jsRemuxer) await fsImpl.promises.unlink(`${tempOutput}.part`).catch(() => {});
     throw err;
   } finally {
     releaseSlot();

@@ -1,0 +1,882 @@
+name: iOS
+
+on:
+  workflow_dispatch:
+    inputs:
+      only_testing:
+        description: "Run only these tests (xcodebuild -only-testing, e.g. AppUITests/PlayerUITests/testPlayStreamedEpisode); empty runs everything"
+        required: false
+        default: ""
+      runner:
+        description: "macOS runner (another pool for when the macos-26-intel queue is stuck)"
+        required: false
+        type: choice
+        options: [macos-26-intel, macos-26, macos-15-intel, macos-15]
+        default: macos-26-intel
+  push:
+    branches: [ios]
+    # A docs-only push does not start the hour-long run
+    paths-ignore: ['**.md', 'docs/**']
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  ios:
+    # arm64 macOS runners rarely get picked up; the nodejs-mobile Simulator slice also has x86_64
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    # Steps that can hang have their own limits, so the log and screenshot uploads still run
+    # Flaky UI tests run up to 3 times, a failed unit test twice (-retry-tests-on-failure)
+    timeout-minutes: 120
+    env:
+      ONLY_TESTING: ${{ inputs.only_testing }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          # @capacitor/cli 9 needs Node 24
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            electron/package-lock.json
+            gui/package-lock.json
+            capacitor/package-lock.json
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcrun simctl list devices available
+          echo "node $(node --version), npm $(npm --version), pod $(pod --version)"
+
+      # The backend's packages live in electron/; skip the Electron and ffmpeg downloads.
+      - name: Install dependencies
+        run: |
+          (cd electron && npm ci --ignore-scripts)
+          (cd gui && npm ci)
+          (cd capacitor && npm ci)
+
+      # Only runs until capacitor/ios is committed. The project comes from the Capacitor 6 CLI
+      # because CLI 9's template (SwiftUI, iOS 16) does not build against @capacitor/ios 6.
+      - name: Generate the iOS project
+        id: add
+        if: hashFiles('capacitor/ios/App/Podfile') == ''
+        working-directory: capacitor
+        run: npx --yes @capacitor/cli@6 add ios
+
+      - name: Upload the generated iOS project
+        if: steps.add.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-project
+          include-hidden-files: true
+          path: |
+            capacitor/ios
+            !capacitor/ios/App/Pods
+            !capacitor/ios/App/App/public
+
+      - name: Build GUI, bundle backend, cap sync ios
+        run: npm run sync:ios --prefix capacitor
+
+      # Not committed (55 MB): the project embeds capacitor/ios/App/NodeMobile.xcframework from here.
+      - name: Fetch nodejs-mobile
+        env:
+          ZIP_URL: https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-ios.zip
+          ZIP_SHA256: 8c5ca3a0d1e38de7f182a5642593e82593b820efd375a14b3ecafc4bcfee620e
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nodejs-mobile.zip" "$ZIP_URL"
+          echo "$ZIP_SHA256  $RUNNER_TEMP/nodejs-mobile.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/nodejs-mobile.zip" 'NodeMobile.xcframework/*' -d capacitor/ios/App
+
+      - name: Pick a Simulator
+        id: sim
+        run: |
+          # Newest iOS runtime the active Xcode's SDK can build for, first iPhone in it
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          sdk = [int(x) for x in sys.argv[1].split(".")]
+          devices = json.load(sys.stdin)["devices"]
+          version = lambda r: [int(x) for x in r.split("iOS-")[1].split("-")]
+          runtimes = [r for r in devices if "SimRuntime.iOS-" in r and devices[r] and version(r) <= sdk]
+          runtime = max(runtimes, key=version)
+          phone = next(d for d in devices[runtime] if d["name"].startswith("iPhone"))
+          print("udid=" + phone["udid"])
+          print("name=" + phone["name"] + " (" + runtime.split(".")[-1] + ")")
+          ' "$sdk" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
+      - name: Build for the Simulator
+        id: build
+        working-directory: capacitor/ios/App
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/logs"
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug \
+            -destination "id=${{ steps.sim.outputs.udid }},arch=$(uname -m)" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build > "$GITHUB_WORKSPACE/logs/xcodebuild.log" 2>&1 \
+            || { tail -n 200 "$GITHUB_WORKSPACE/logs/xcodebuild.log"; exit 1; }
+          tail -n 5 "$GITHUB_WORKSPACE/logs/xcodebuild.log"
+
+      # AppTests is a standalone bundle (no host app): Bridge.swift is compiled into it. BrowserFetchTests use the
+      # stand-in check page (capacitor/ios/scripts/cf-test-page.py) on 127.0.0.1, never a real site.
+      - name: Unit tests (AppTests)
+        working-directory: capacitor/ios/App
+        run: |
+          select=-only-testing:AppTests
+          case "$ONLY_TESTING" in "") ;; AppTests*) select="-only-testing:$ONLY_TESTING" ;; *) echo "skipped: only_testing is $ONLY_TESTING"; exit 0 ;; esac
+          python3 "$GITHUB_WORKSPACE/capacitor/ios/scripts/cf-test-page.py" 18547 &
+          page_pid=$!
+          trap 'kill "$page_pid" 2> /dev/null || true' EXIT
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug \
+            -destination "id=${{ steps.sim.outputs.udid }},arch=$(uname -m)" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO "$select" -retry-tests-on-failure -test-iterations 2 test > "$GITHUB_WORKSPACE/logs/xcodebuild-test.log" 2>&1 \
+            && status=0 || status=$?
+          grep -E "Test Case|Executed|error:|\*\* TEST|WebKit warm-up" "$GITHUB_WORKSPACE/logs/xcodebuild-test.log" || tail -n 200 "$GITHUB_WORKSPACE/logs/xcodebuild-test.log"
+          grep -q "WebKit warm-up: not loaded" "$GITHUB_WORKSPACE/logs/xcodebuild-test.log" \
+            && echo "::warning::BrowserFetchTests skipped: WebKit did not load in the test bundle without an app"
+          exit $status
+
+      - name: Files app keys in the built app
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          plist=capacitor/ios/App/build/Build/Products/Debug-iphonesimulator/App.app/Info.plist
+          failed=0
+          for key in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
+            value=$(/usr/libexec/PlistBuddy -c "Print :$key" "$plist" 2> /dev/null || echo missing)
+            echo "$key: $value"
+            [ "$value" = true ] || { echo "::error::$key is not YES in the built app"; failed=1; }
+          done
+          exit $failed
+
+      # jsRemux (node --jitless, as in the app) remuxes each fixture; AVFoundation must play every output.
+      - name: JS remux output plays in AVFoundation
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          swiftc -swift-version 5 -O capacitor/ios/scripts/check-mp4.swift -o "$RUNNER_TEMP/check-mp4"
+          node --jitless capacitor/ios/scripts/remux-fixtures.js "$RUNNER_TEMP/remuxed" > "$RUNNER_TEMP/remuxed.txt"
+          failed=0
+          while read -r file seconds tracks; do
+            "$RUNNER_TEMP/check-mp4" "$file" "$seconds" "$tracks" < /dev/null || failed=1
+          done < "$RUNNER_TEMP/remuxed.txt"
+          exit $failed
+
+      # Runs even when the unit tests failed, so their failure doesn't hide the app's own log.
+      - name: Run in the Simulator
+        id: run
+        if: always() && steps.build.outcome == 'success'
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+          # Passed to the app: unbuffered stdout, so its log is complete while it still runs
+          SIMCTL_CHILD_NSUnbufferedIO: "YES"
+        run: |
+          app=capacitor/ios/App/build/Build/Products/Debug-iphonesimulator/App.app
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")
+          mkdir -p logs screenshots
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$app"
+          # Input for the JS remux self-test (main.js): 30 fixture chunks with a splice between each,
+          # in the app's tmp. Only this launch sets the variable.
+          selftest_ts="$(xcrun simctl get_app_container "$UDID" "$bundle_id" data)/tmp/js-remux-selftest.ts"
+          mkdir -p "$(dirname "$selftest_ts")"
+          for _ in $(seq 15); do cat capacitor/test-fixtures/js-remux/bbb-a.ts capacitor/test-fixtures/js-remux/bbb-b.ts; done > "$selftest_ts"
+          SIMCTL_CHILD_STRAWVERSE_JS_REMUX_SELFTEST="$selftest_ts" xcrun simctl launch --terminate-running-process \
+            --stdout="$PWD/logs/app-stdout.log" --stderr="$PWD/logs/app-stderr.log" \
+            "$UDID" "$bundle_id"
+          # The backend takes ~15 s to come up in the Simulator, the UI some more after that.
+          # A boot-error reaching the page (Capacitor logs it as TO JS) also ends the wait.
+          listening=no
+          for _ in $(seq 120); do
+            grep -q 'Express listening' logs/app-stdout.log 2>/dev/null && { listening=yes; break; }
+            grep -qE 'TO JS \{"args":\[\{"message"' logs/app-stdout.log 2>/dev/null && break
+            sleep 1
+          done
+          # The self-test starts 5 s after Express listens; /health must keep answering while it runs.
+          selftest=
+          health_ok=0
+          health_slowest=0
+          if [ "$listening" = yes ]; then
+            for _ in $(seq 240); do
+              selftest=$(grep -m1 'js-remux self-test' logs/app-stdout.log 2>/dev/null) && break
+              read -r code secs < <(curl -s -o /dev/null -w '%{http_code} %{time_total}\n' --max-time 5 http://127.0.0.1:9545/health || true) || true
+              if [ "$code" = 200 ]; then health_ok=$((health_ok + 1)); fi
+              health_slowest=$(python3 -c 'import sys; print(max(float(sys.argv[1]), float(sys.argv[2] or 0)))' "$health_slowest" "${secs:-0}")
+              sleep 0.5
+            done
+          fi
+          { grep -E 'js-remux (worker ready|runs inline)' logs/app-stdout.log || true
+            echo "${selftest:-no self-test line}"
+            echo "/health while it ran: $health_ok answers with 200, slowest ${health_slowest} s"
+          } > logs/js-remux-selftest.txt
+          sleep 30
+          xcrun simctl io "$UDID" screenshot screenshots/home.png
+          echo "--- app stdout/stderr"
+          cat logs/app-stdout.log logs/app-stderr.log
+          echo "--- app process"
+          xcrun simctl spawn "$UDID" launchctl list \
+            | awk -v id="$bundle_id" 'index($3, id) && $1 ~ /^[0-9]+$/ { print; found = 1 } END { exit !found }' \
+            || { echo "::error::The app is no longer running"; exit 1; }
+          [ "$listening" = yes ] || { echo "::error::The backend never logged Express listening"; exit 1; }
+          echo "--- listening sockets (all must be 127.0.0.1, Express on :9545 too)"
+          lsof -nP -a -c '/^App$/' -iTCP -sTCP:LISTEN | tee "$RUNNER_TEMP/listen.txt" || true
+          # NAME is the 9th column, e.g. 127.0.0.1:50956
+          awk 'NR > 1 && $9 ~ /^127\.0\.0\.1:/ && $9 !~ /:9545$/ { n++ } END { exit !n }' "$RUNNER_TEMP/listen.txt" \
+            || { echo "::error::The bridge is not listening on 127.0.0.1"; exit 1; }
+          grep -q 'Express listening on port 9545 (127.0.0.1)' logs/app-stdout.log \
+            && awk 'NR > 1 && $9 == "127.0.0.1:9545" { n++ } END { exit !n }' "$RUNNER_TEMP/listen.txt" \
+            || { echo "::error::Express is not listening on 127.0.0.1:9545"; exit 1; }
+          open=$(awk 'NR > 1 && $9 !~ /^127\.0\.0\.1:/ { print $9 }' "$RUNNER_TEMP/listen.txt")
+          [ -z "$open" ] || { echo "::error::Listening beyond loopback: $open"; exit 1; }
+
+      # Its own step, so a remux failure doesn't skip the API and UI checks after it.
+      - name: JS remux self-test
+        if: always() && steps.run.outcome == 'success'
+        run: |
+          cat logs/js-remux-selftest.txt
+          grep -q 'self-test ok' logs/js-remux-selftest.txt || { echo "::error::The JS remux self-test did not pass"; exit 1; }
+
+      # Talks to the app's backend from the runner: the Simulator shares the Mac's loopback.
+      # Logs HTTP status codes and counts only, never response bodies.
+      - name: Search, background and relaunch through the backend API
+        id: api
+        if: always() && steps.run.outcome == 'success'
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+          SIMCTL_CHILD_NSUnbufferedIO: "YES"
+        run: |
+          base=http://127.0.0.1:9545
+          bundle_id=app.strawverse.ios
+          body="$RUNNER_TEMP/api-body.json"
+          fail() { echo "::error::$1"; exit 1; }
+          # Prints the HTTP status (000 when there is no answer); the body goes to $body
+          api() { : > "$body"; curl -s -o "$body" -w '%{http_code}' --max-time 90 -H 'Content-Type: application/json' "$@" || true; }
+          # Evaluates a Python expression over the parsed body as d; ? when the body is not JSON
+          field() { python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$body" "$1" 2> /dev/null || echo "?"; }
+          app_pid() {
+            xcrun simctl spawn "$UDID" launchctl list | awk -v id="$bundle_id" 'index($3, id) && $1 ~ /^[0-9]+$/ { print $1 }'
+          }
+          wait_health() {
+            local end=$((SECONDS + 120))
+            until [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$base/health")" = 200 ]; do
+              [ $SECONDS -lt $end ] || fail "/health did not answer within 120 s ($1)"
+              sleep 2
+            done
+            echo "health ($1): 200"
+          }
+          # The extension is found on disk, the tag is read back from the database.
+          check_state() {
+            local status count tag
+            status=$(api "$base/api/search-all/Anime?listOnly=1")
+            count=$(field 'sum(p.split("/")[-1].lower() == "anikoto" for p in d.get("providers", []))')
+            echo "installed extension listed ($1): HTTP $status, $count"
+            [ "$status" = 200 ] && [ "$count" -ge 1 ] || fail "The installed extension is not listed ($1)"
+            status=$(api "$base/api/local/tags/view/Anime")
+            tag=$(field '"CI check" in d')
+            echo "saved tag read from the database ($1): HTTP $status, $tag"
+            [ "$status" = 200 ] && [ "$tag" = True ] || fail "The saved tag did not come back from the database ($1)"
+          }
+
+          wait_health "first launch"
+
+          # The Marketplace gates extensions on this version: it must be the app's own (capacitor/www/nodejs/package.json)
+          expected=$(python3 -c 'import json; print(json.load(open("'"$GITHUB_WORKSPACE"'/capacitor/www/nodejs/package.json"))["version"])')
+          status=$(api "$base/api/version")
+          version=$(field 'd.get("version")')
+          echo "app version: HTTP $status, $version (package $expected)"
+          [ "$status" = 200 ] && [ "$version" = "$expected" ] || fail "/api/version answers $version, not the app's $expected"
+
+          # anikoto: its search page answers without a Cloudflare check (pahe gets a Cloudflare challenge)
+          status=$(api -X POST -d '{"args":["add","Anime","anikoto","TheYogMehta"]}' "$base/api/extensions")
+          result=$(field 'd.get("result", {}).get("type")')
+          echo "install anikoto: HTTP $status, $result"
+          [ "$status" = 200 ] && [ "$result" = success ] \
+            || fail "Installing the extension failed: $(field 'd.get("result", {}).get("title")')"
+
+          status=$(api -X POST -d '{"type":"Anime","tag":"CI check"}' "$base/api/local/tags/create")
+          echo "save a tag: HTTP $status"
+          [ "$status" = 200 ] || fail "Saving a tag failed"
+
+          # The same request the Discover page sends; the keyword goes in the body, not the URL
+          status=$(api -X POST -d '{"keyword":"Cowboy Bebop"}' "$base/api/list/Anime/provider")
+          count=$(field 'len(d.get("results") or [])')
+          echo "search: HTTP $status, $count results"
+          [ "$status" = 200 ] && [ "$count" -ge 1 ] || fail "The search returned no results"
+          check_state "after install"
+
+          echo "--- background/foreground"
+          pid=$(app_pid)
+          xcrun simctl launch "$UDID" com.apple.Preferences > /dev/null
+          sleep 30
+          xcrun simctl launch "$UDID" "$bundle_id" > /dev/null
+          sleep 5
+          [ -n "$pid" ] && [ "$(app_pid)" = "$pid" ] || fail "The app was restarted instead of resumed"
+          echo "same process after the cycle"
+          wait_health "after background/foreground"
+          check_state "after background/foreground"
+
+          # What iOS may do to a suspended app (Apple TN2277): XNU's pid_shutdown_sockets, level
+          # DISCONNECT_ALL (2), defuncts every socket of the process. Bridge and Express must come back.
+          echo "--- socket reclaim"
+          # Bridge and Express sockets of the app: kernel address, fd, name, state
+          sockets() { lsof -nP -a -p "$pid" -iTCP | awk '$9 ~ /127\.0\.0\.1|:9545/ { print $6, $4, $9, $10 }' || true; }
+          xcrun simctl launch "$UDID" com.apple.Preferences > /dev/null
+          sleep 10
+          # Stopped from just before the reclaim until its result is read, as iOS suspends an app,
+          # so the app can't replace a socket in between and make a no-op reclaim look like one.
+          # A failure while it is stopped ends the step; the trap still lets the app run again.
+          trap 'sudo kill -CONT "$pid" 2> /dev/null || true' EXIT
+          sudo kill -STOP "$pid"
+          before=$(sockets)
+          echo "$before"
+          echo "$before" | awk '$3 ~ /^127\.0\.0\.1:[0-9]+$/ && $4 == "(LISTEN)" { b = 1 } $3 ~ /:9545$/ && $4 == "(LISTEN)" { e = 1 } END { exit !(b && e) }' \
+            || fail "Before the reclaim: no bridge and Express listener to reclaim"
+          sudo python3 -c '
+          import ctypes, os, sys
+          libc = ctypes.CDLL(None, use_errno=True)
+          shutdown = getattr(libc, "pid_shutdown_sockets", None)
+          rc = shutdown(int(sys.argv[1]), 2) if shutdown else libc.syscall(436, int(sys.argv[1]), 2)
+          if rc != 0:
+              sys.exit("pid_shutdown_sockets failed: " + os.strerror(ctypes.get_errno()))
+          ' "$pid" || fail "Could not reclaim the app's sockets"
+          echo "sockets after the reclaim:"
+          after=$(sockets)
+          sudo kill -CONT "$pid"
+          trap - EXIT
+          echo "$after"
+          # A listener or link that is still the same socket in the same state was not reclaimed,
+          # and the recovery below would prove nothing.
+          kept=$(awk 'NR == FNR { if ($4 == "(LISTEN)" || $4 == "(ESTABLISHED)") was[$0] = 1; next } $0 in was' \
+            <(echo "$before") <(echo "$after"))
+          [ -z "$kept" ] || fail "The reclaim left these sockets as they were: $kept"
+          xcrun simctl launch "$UDID" "$bundle_id" > /dev/null
+          sleep 5
+          [ "$(app_pid)" = "$pid" ] || fail "The app was restarted instead of resumed (reclaim)"
+          wait_health "after a socket reclaim"
+          check_state "after a socket reclaim"
+          grep -E '\[bridge\]|\[ios\] Express' logs/app-stdout.log logs/app-stderr.log | tail -n 30 || true
+
+          echo "--- relaunch"
+          xcrun simctl terminate "$UDID" "$bundle_id"
+          xcrun simctl launch --stdout="$PWD/logs/app-stdout-relaunch.log" --stderr="$PWD/logs/app-stderr-relaunch.log" \
+            "$UDID" "$bundle_id" > /dev/null
+          [ "$(app_pid)" != "$pid" ] || fail "The app did not restart"
+          wait_health "relaunch"
+          check_state "relaunch"
+
+      # The app is installed with the extension in place; the test launches it again.
+      - name: UI test (AppUITests)
+        if: always() && steps.api.outcome == 'success'
+        timeout-minutes: 30
+        working-directory: capacitor/ios/App
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          select=(-only-testing:AppUITests -skip-testing:AppUITests/PlayerUITests -skip-testing:AppUITests/VerificationUITests)
+          case "$ONLY_TESTING" in
+            "") ;;
+            AppUITests/PlayerUITests*|AppUITests/VerificationUITests*|AppTests*) select=() ;;
+            AppUITests*) select=("-only-testing:$ONLY_TESTING") ;;
+          esac
+          # Built first, so the walkthrough video below shows the test and not the build.
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug \
+            -destination "id=$UDID,arch=$(uname -m)" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO -only-testing:AppUITests build-for-testing > "$GITHUB_WORKSPACE/logs/xcodebuild-uitest-build.log" 2>&1 \
+            || { tail -n 200 "$GITHUB_WORKSPACE/logs/xcodebuild-uitest-build.log"; exit 1; }
+          # The player step below runs from this build, so only the test run is skipped
+          [ ${#select[@]} -gt 0 ] || { echo "skipped: only_testing is $ONLY_TESTING"; exit 0; }
+          # Walkthrough video of the test, at most 300 s: the runner needs ~50 s to start, the test ~130-170 s.
+          # A recording problem never fails the step.
+          mkdir -p "$GITHUB_WORKSPACE/walkthrough"
+          xcrun simctl io "$UDID" recordVideo --codec=h264 --force "$GITHUB_WORKSPACE/walkthrough/walkthrough.mp4" \
+            > "$GITHUB_WORKSPACE/logs/recordvideo.log" 2>&1 &
+          rec=$!
+          # The timer's sleep is killed with it, so no sleep outlives the step
+          ( sleep 300 & timer=$!; trap 'kill "$timer" 2> /dev/null; exit 0' TERM; wait "$timer"; kill -INT "$rec" 2> /dev/null ) &
+          rec_cap=$!
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug \
+            -destination "id=$UDID,arch=$(uname -m)" -derivedDataPath build \
+            -resultBundlePath "$RUNNER_TEMP/AppUITests.xcresult" \
+            CODE_SIGNING_ALLOWED=NO "${select[@]}" -retry-tests-on-failure -test-iterations 3 \
+            test-without-building > "$GITHUB_WORKSPACE/logs/xcodebuild-uitest.log" 2>&1 \
+            && status=0 || status=$?
+          # SIGINT makes simctl finish the file; give it 10 s, then stop it hard
+          kill -INT "$rec" 2> /dev/null || true
+          for _ in $(seq 20); do kill -0 "$rec" 2> /dev/null || break; sleep 0.5; done
+          kill -9 "$rec" 2> /dev/null || true
+          wait "$rec" 2> /dev/null || true
+          kill "$rec_cap" 2> /dev/null || true
+          wait "$rec_cap" 2> /dev/null || true
+          ls -l "$GITHUB_WORKSPACE/walkthrough" || true
+          grep -E "Test Case|Executed|error:|\*\* TEST" "$GITHUB_WORKSPACE/logs/xcodebuild-uitest.log" || tail -n 200 "$GITHUB_WORKSPACE/logs/xcodebuild-uitest.log"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/AppUITests.xcresult" --output-path "$RUNNER_TEMP/attachments" \
+            && python3 -c '
+          import json, re, shutil, sys
+          src, dst = sys.argv[1], sys.argv[2]
+          for test in json.load(open(src + "/manifest.json")):
+              for a in test["attachments"]:
+                  shutil.copy(src + "/" + a["exportedFileName"], dst + "/xcuitest-" + re.sub(r"[\":<>|*?\r\n]", "_", a["suggestedHumanReadableName"]))
+          ' "$RUNNER_TEMP/attachments" "$GITHUB_WORKSPACE/screenshots" || true
+          ls "$GITHUB_WORKSPACE/screenshots"
+          exit $status
+
+      # The in-app download path end to end: download, remuxMedia, the JS remux worker, Documents.
+      # The runner serves the fixtures (Big Buck Bunny, CC BY 3.0) as a local HLS stream, six 10 s
+      # segments with a splice between each, and a CI-only extension (copied into the app's data here,
+      # never shipped) hands that stream to the download API the GUI uses. Logs counts and codes only.
+      - name: Download through the backend into Documents
+        id: download
+        if: always() && steps.api.outcome == 'success'
+        timeout-minutes: 15
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+          SIMCTL_CHILD_NSUnbufferedIO: "YES"
+        run: |
+          base=http://127.0.0.1:9545
+          bundle_id=app.strawverse.ios
+          body="$RUNNER_TEMP/download-body.json"
+          fail() { echo "::error::$1"; exit 1; }
+          api() { : > "$body"; curl -s -o "$body" -w '%{http_code}' --max-time 30 -H 'Content-Type: application/json' "$@" || true; }
+          field() { python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$body" "$1" 2> /dev/null || echo "?"; }
+          mkdir -p logs screenshots
+
+          hls="$RUNNER_TEMP/hls"
+          mkdir -p "$hls"
+          # 60 s, so the player test's resume point and its close stay well inside the episode
+          { printf '%s\n' '#EXTM3U' '#EXT-X-VERSION:3' '#EXT-X-TARGETDURATION:10' '#EXT-X-MEDIA-SEQUENCE:0'
+            for i in 0 1 2 3 4 5; do
+              cp "capacitor/test-fixtures/js-remux/bbb-$([ $((i % 2)) = 0 ] && echo a || echo b).ts" "$hls/seg$i.ts"
+              [ "$i" = 0 ] || echo '#EXT-X-DISCONTINUITY'
+              printf '%s\n' '#EXTINF:10.0,' "seg$i.ts"
+            done
+            echo '#EXT-X-ENDLIST'; } > "$hls/ci.m3u8"
+          # The streamed episode's side-loaded subtitle (PlayerUITests)
+          cp capacitor/test-fixtures/js-remux/sample.srt "$hls/ci.srt"
+          # The downloaded episode's subtitles, saved next to it as sidecar files: one cue over most of the episode
+          printf '%s\n' 1 '00:00:00,500 --> 00:00:59,000' 'CI <i>sidecar</i> subtitle' > "$hls/ci-sidecar.srt"
+          printf '%s\n' WEBVTT '' '00:00.500 --> 00:59.000' 'CI <i>sidecar</i> subtitle' > "$hls/ci-sidecar.vtt"
+          python3 -m http.server 18546 --bind 127.0.0.1 --directory "$hls" > /dev/null 2>&1 &
+          http_pid=$!
+          trap 'kill "$http_pid" 2> /dev/null || true' EXIT
+
+          data=$(xcrun simctl get_app_container "$UDID" "$bundle_id" data)
+          docs="$data/Documents"
+          anime_ext=$(find "$data/Library" -type d -path '*/scrapers/Anime' | head -n 1)
+          [ -n "$anime_ext" ] || fail "The app has no Anime extension folder"
+          mkdir -p "$anime_ext/CITest"
+          cp capacitor/ios/scripts/ci-test-extension.js "$anime_ext/CITest/citest.js"
+          # What an app kill in the middle of a download leaves (empty scratch files), next to files the start-up
+          # sweep must keep: a finished episode, its segments, a subtitle and a file of the user's
+          sweep="$docs/Anime/CI Sweep"
+          mkdir -p "$sweep/.temp_1Ep.ts" "$sweep/subs"
+          for f in .temp_1Ep.ts/0.ts 1Ep.mp4.downloading 1Ep.mp4.remux.mp4 1Ep.mp4.remux.mp4.part 2Ep.mp4.part \
+            3Ep.mp4 3Ep.ts subs/3Ep.en.srt notes.txt; do : > "$sweep/$f"; done
+          # Extensions load at start
+          xcrun simctl terminate "$UDID" "$bundle_id" 2> /dev/null || true
+          xcrun simctl launch --stdout="$PWD/logs/app-stdout-download.log" --stderr="$PWD/logs/app-stderr-download.log" \
+            "$UDID" "$bundle_id" > /dev/null
+          end=$((SECONDS + 120))
+          until [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$base/health")" = 200 ]; do
+            [ $SECONDS -lt $end ] || fail "/health did not answer within 120 s"
+            sleep 2
+          done
+          echo "health: 200"
+
+          end=$((SECONDS + 60))
+          until swept=$(grep -m1 -o '\[ios\] stale sweep: .*' logs/app-stdout-download.log 2> /dev/null); do
+            [ $SECONDS -lt $end ] || fail "The start-up sweep did not run within 60 s"
+            sleep 2
+          done
+          kept=$(cd "$sweep" && find . -mindepth 1 \! -type d | sed 's#^\./##' | LC_ALL=C sort | tr '\n' ' ')
+          echo "$swept; kept: $kept"
+          [ "$kept" = "3Ep.mp4 3Ep.ts notes.txt subs/3Ep.en.srt " ] || fail "The sweep did not remove just the staging files"
+          rm -rf "$sweep"
+
+          backup=no
+          xattr -p com.apple.metadata:com_apple_backup_excludeItem "$docs" > /dev/null 2>&1 && backup=excluded
+          echo "Documents in backup: $backup"
+
+          status=$(api -X POST -d '{"id":"ci-local","ep":"ci-local-1","number":1,"Title":"CI Test","provider":"@CITest/citest","subdub":"sub"}' \
+            "$base/api/download/Anime/Single")
+          queued=$(field 'd.get("error") is False')
+          echo "start the download: HTTP $status, queued $queued"
+          [ "$status" = 200 ] && [ "$queued" = True ] || fail "The download API did not queue the download"
+          # The app leaves the screen while the download runs: its background task must begin, then end (the download
+          # stops, the time runs out or the app comes back). The app logs "bg-task begin" / "bg-task end" and nothing else.
+          since=$(date '+%Y-%m-%d %H:%M:%S')
+          end=$((SECONDS + 60))
+          until [ "$(curl -s --max-time 5 "$base/api/internal/download-progress" | python3 -c '
+          import json, sys; d = json.load(sys.stdin); print(d.get("epid") is not None and not d.get("isPaused"))' 2> /dev/null)" = True ]; do
+            [ $SECONDS -lt $end ] || fail "The download did not start within 60 s"
+            sleep 1
+          done
+          bg_events() {
+            xcrun simctl spawn "$UDID" log show --start "$since" --style compact \
+              --predicate 'process == "App" AND eventMessage CONTAINS "bg-task"' 2> /dev/null | grep -o 'bg-task [a-z]*' || true
+          }
+          xcrun simctl launch "$UDID" com.apple.Preferences > /dev/null
+          end=$((SECONDS + 90))
+          until bg_events | grep -q 'bg-task end'; do [ $SECONDS -lt $end ] || break; sleep 5; done
+          xcrun simctl launch "$UDID" "$bundle_id" > /dev/null
+          sleep 3
+          events=$(bg_events)
+          begins=$(echo "$events" | grep -c 'bg-task begin' || true)
+          ends=$(echo "$events" | grep -c 'bg-task end' || true)
+          echo "background task: $begins begin, $ends end"
+          [ "$begins" -ge 1 ] || fail "Leaving the screen during the download began no background task"
+          [ "$ends" = "$begins" ] || fail "A background task was not ended"
+          start=$SECONDS
+          while :; do
+            status=$(api -X POST "$base/downloads")
+            left=$(field 'len(d.get("queue") or []) + len(d.get("activeTasks") or [])')
+            [ "$status" = 200 ] && [ "$left" = 0 ] && break
+            [ $((SECONDS - start)) -lt 300 ] || fail "The download did not leave the queue within 300 s (HTTP $status, $left left)"
+            sleep 2
+          done
+          echo "download left the queue after $((SECONDS - start)) s"
+          grep -E 'js-remux (worker ready|runs inline)' logs/app-stdout-download.log || true
+
+          in_docs=$(find "$docs" -type f -name '*.mp4' | wc -l | tr -d ' ')
+          elsewhere=$(find "$data" -type f -name '*.mp4' ! -path "$docs/*" ! -name '*.selftest.mp4' | wc -l | tr -d ' ')
+          leftover=$(find "$docs" "$data/tmp" -type f \( -name '*.ts' -o -name '*.part' -o -name '*.remux.*' \) \
+            ! -name 'js-remux-selftest*' | wc -l | tr -d ' ')
+          sidecars=$(find "$docs" -type f -path '*/subs/*' | wc -l | tr -d ' ')
+          echo "mp4 in Documents: $in_docs, elsewhere: $elsewhere, .ts/.part/.remux.* left: $leftover, subtitle files: $sidecars"
+          if [ "$in_docs" = 1 ]; then
+            # Best effort: Files opened on the download's folder
+            { xcrun simctl openurl "$UDID" "shareddocuments://$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' \
+                "$(dirname "$(find "$docs" -type f -name '*.mp4')")")" \
+              && sleep 8 && xcrun simctl io "$UDID" screenshot screenshots/task-3-download.png; } > /dev/null 2>&1 \
+              || echo "Files screenshot skipped"
+          fi
+          [ "$in_docs" = 1 ] || fail "Want exactly one mp4 in Documents"
+          [ "$leftover" = 0 ] || fail "The download left .ts, .part or .remux.* files"
+          [ "$sidecars" = 2 ] || fail "Want the episode's two subtitle files in subs/"
+          [ "$backup" = excluded ] || fail "Documents is not excluded from backup"
+          [ -x "$RUNNER_TEMP/check-mp4" ] || swiftc -swift-version 5 -O capacitor/ios/scripts/check-mp4.swift -o "$RUNNER_TEMP/check-mp4"
+          "$RUNNER_TEMP/check-mp4" "$(find "$docs" -type f -name '*.mp4')" 60 video+audio
+
+          # A second library title for the card layout test (PlayerUITests), 12 of its 24 episodes on disk, so its
+          # badge reads "12/24 Eps": empty stand-in files in a folder next to CI Test's, a library row, and the
+          # episode total as a MyAnimeList list row (an id far above MyAnimeList's; the library reads it signed out)
+          xcrun simctl terminate "$UDID" "$bundle_id" 2> /dev/null || true
+          ci_folder=$(find "$docs" -type d -name 'CI Test' | head -n 1)
+          [ -n "$ci_folder" ] || fail "No CI Test folder in Documents"
+          mkdir -p "$(dirname "$ci_folder")/CI Badge"
+          for i in $(seq 1 12); do : > "$(dirname "$ci_folder")/CI Badge/${i}Ep.mp4"; done
+          db=$(find "$data" -type f -name database.db | head -n 1)
+          [ -n "$db" ] || fail "No database.db in the app's data"
+          sqlite3 "$db" "INSERT OR REPLACE INTO Anime (id, folder_name, title, provider, MalID) VALUES ('ci-badge', 'CI Badge', 'CI Badge', 'citest', '990000001');
+            INSERT OR REPLACE INTO MyAnimeList (id, title, totalEpisodes, watched) VALUES ('990000001', 'CI Badge', 24, 0);" \
+            || fail "Could not add the CI Badge title"
+          echo "CI Badge: $(ls "$(dirname "$ci_folder")/CI Badge" | wc -l | tr -d ' ') episode files"
+
+      # The native player on the episode the download step left in Documents: it appears, plays,
+      # closes, and resumes. Then a streamed episode of the same local HLS (the CI extension): Skip
+      # Intro, the side-loaded subtitle, and an episode with no working server. The runner then reads
+      # the saved position back and logs that number only.
+      - name: Play the downloaded episode (PlayerUITests)
+        if: always() && steps.download.outcome == 'success'
+        timeout-minutes: 30
+        working-directory: capacitor/ios/App
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          select=-only-testing:AppUITests/PlayerUITests
+          case "$ONLY_TESTING" in "") ;; AppUITests/PlayerUITests*) select="-only-testing:$ONLY_TESTING" ;; *) echo "skipped: only_testing is $ONLY_TESTING"; exit 0 ;; esac
+          # The download step's local HLS, again for the streamed episode
+          python3 -m http.server 18546 --bind 127.0.0.1 --directory "$RUNNER_TEMP/hls" > /dev/null 2>&1 &
+          http_pid=$!
+          trap 'kill "$http_pid" 2> /dev/null || true' EXIT
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug \
+            -destination "id=$UDID,arch=$(uname -m)" -derivedDataPath build \
+            -resultBundlePath "$RUNNER_TEMP/PlayerUITests.xcresult" \
+            CODE_SIGNING_ALLOWED=NO "$select" -retry-tests-on-failure -test-iterations 3 \
+            test-without-building > "$GITHUB_WORKSPACE/logs/xcodebuild-playertest.log" 2>&1 \
+            && status=0 || status=$?
+          grep -E "Test Case|Executed|error:|\*\* TEST|position|legible|subtitle" "$GITHUB_WORKSPACE/logs/xcodebuild-playertest.log" || tail -n 200 "$GITHUB_WORKSPACE/logs/xcodebuild-playertest.log"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/PlayerUITests.xcresult" --output-path "$RUNNER_TEMP/player-attachments" \
+            && python3 -c '
+          import json, re, shutil, sys
+          src, dst = sys.argv[1], sys.argv[2]
+          for test in json.load(open(src + "/manifest.json")):
+              for a in test["attachments"]:
+                  if a["suggestedHumanReadableName"].startswith("player-"):
+                      shutil.copy(src + "/" + a["exportedFileName"], dst + "/xcuitest-" + re.sub(r"[\":<>|*?\r\n]", "_", a["suggestedHumanReadableName"]))
+          ' "$RUNNER_TEMP/player-attachments" "$GITHUB_WORKSPACE/screenshots" || true
+          # One history save per close: AVKit pauses the player just before it closes, and that pause
+          # and the close must not both save. The Debug build logs "[player] saved: <reason>".
+          xcrun simctl spawn "$UDID" log show --last 15m --style compact \
+            --predicate 'process == "App" AND eventMessage CONTAINS "[player]"' > "$RUNNER_TEMP/player-events.log" || true
+          python3 -c '
+          import re, sys
+          counts, n = [], None
+          for line in open(sys.argv[1]):
+              if "[player] opened" in line: n = 0
+              elif n is not None and re.search(r"\[player\] saved: (pause|close)", line): n += 1
+              elif n is not None and "[player] closed" in line: counts.append(n); n = None
+          for i, c in enumerate(counts, 1): print(f"player session {i}: {c} save(s) when it closed")
+          sys.exit(0 if counts and all(c == 1 for c in counts) else 1)
+          ' "$RUNNER_TEMP/player-events.log" && saves=ok || saves=bad
+          [ "$status" = 0 ] || exit $status
+          [ "$saves" = ok ] || { echo "::error::Closing the player did not save history exactly once"; exit 1; }
+          # The test has ended and stopped the app; start it again to ask its backend
+          xcrun simctl launch "$UDID" app.strawverse.ios > /dev/null
+          end=$((SECONDS + 120))
+          until [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:9545/health)" = 200 ]; do
+            [ $SECONDS -lt $end ] || { echo "::error::/health did not answer within 120 s"; exit 1; }
+            sleep 2
+          done
+          position=$(curl -s --max-time 30 'http://127.0.0.1:9545/api/history/list?limit=20' | python3 -c '
+          import json, sys
+          print(max([float(r.get("current_time") or 0) for r in json.load(sys.stdin) if r.get("type") == "Anime"] or [0]))
+          ' 2> /dev/null || echo "?")
+          echo "saved history position: $position s"
+          python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0 else 1)' "$position" 2> /dev/null \
+            || { echo "::error::The player saved no history position"; exit 1; }
+
+      # The Cloudflare verification sheet against our own stand-in page (capacitor/ios/scripts/cf-test-page.py)
+      # on 127.0.0.1, never Cloudflare. The test passes the page's check on 127.0.0.1 and closes the sheet on
+      # localhost; the runner then asks the backend which cf_clearance cookies it kept and logs only the count.
+      - name: Cloudflare verification sheet (VerificationUITests)
+        if: always() && steps.api.outcome == 'success'
+        timeout-minutes: 30
+        working-directory: capacitor/ios/App
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          select=-only-testing:AppUITests/VerificationUITests
+          case "$ONLY_TESTING" in "") ;; AppUITests/VerificationUITests*) select="-only-testing:$ONLY_TESTING" ;; *) echo "skipped: only_testing is $ONLY_TESTING"; exit 0 ;; esac
+          python3 "$GITHUB_WORKSPACE/capacitor/ios/scripts/cf-test-page.py" 18547 &
+          page_pid=$!
+          trap 'kill "$page_pid" 2> /dev/null || true' EXIT
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Debug \
+            -destination "id=$UDID,arch=$(uname -m)" -derivedDataPath build \
+            -resultBundlePath "$RUNNER_TEMP/VerificationUITests.xcresult" \
+            CODE_SIGNING_ALLOWED=NO "$select" -retry-tests-on-failure -test-iterations 3 \
+            test-without-building > "$GITHUB_WORKSPACE/logs/xcodebuild-verificationtest.log" 2>&1 \
+            && status=0 || status=$?
+          grep -E "Test Case|Executed|error:|\*\* TEST|check passed|check after Close|after the check|always-403|requests since the reset|slow after the check|stale clearance|cross-origin referer after" "$GITHUB_WORKSPACE/logs/xcodebuild-verificationtest.log" \
+            || tail -n 200 "$GITHUB_WORKSPACE/logs/xcodebuild-verificationtest.log"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/VerificationUITests.xcresult" --output-path "$RUNNER_TEMP/verification-attachments" \
+            && python3 -c '
+          import json, re, shutil, sys
+          src, dst = sys.argv[1], sys.argv[2]
+          for test in json.load(open(src + "/manifest.json")):
+              for a in test["attachments"]:
+                  if a["suggestedHumanReadableName"].startswith("verification-"):
+                      shutil.copy(src + "/" + a["exportedFileName"], dst + "/xcuitest-" + re.sub(r"[\":<>|*?\r\n]", "_", a["suggestedHumanReadableName"]))
+          ' "$RUNNER_TEMP/verification-attachments" "$GITHUB_WORKSPACE/screenshots" || true
+          xcrun simctl spawn "$UDID" log show --last 40m --style compact \
+            --predicate 'process == "App" AND eventMessage CONTAINS "[cf]"' | grep -o '\[cf\].*' | tee "$RUNNER_TEMP/cf-app-log.txt" || true
+          # The backend's Cloudflare diagnostics in app.log (labels, routes, statuses, booleans): the requests sent with
+          # the check's cookie went through the app, which reports its protocol and that the cookie was the sheet's
+          find "$(xcrun simctl get_app_container "$UDID" app.strawverse.ios data)" -name 'app*.log' \
+            -exec grep -ho '\[ios\] cf .*' {} + > "$RUNNER_TEMP/cf-diagnostics.txt" || true
+          cat "$RUNNER_TEMP/cf-diagnostics.txt"
+          [ "$status" = 0 ] || exit $status
+          grep -q 'cf route: other site native, clearance sent: true' "$RUNNER_TEMP/cf-diagnostics.txt" \
+            || { echo "::error::app.log has no route line for the request sent with the check's cookie"; exit 1; }
+          # The hidden browser page loaded the homepage, and a Debug build's tries one navigation to another origin once
+          # loaded; it must be cancelled
+          grep -q 'hidden page: loaded' "$RUNNER_TEMP/cf-app-log.txt" \
+            || { echo "::error::the hidden browser page did not load the homepage"; exit 1; }
+          # A stale cf_clearance: the homepage's challenge was stopped before it ran; a slow request was ended in the app
+          grep -q 'hidden page: challenge stopped' "$RUNNER_TEMP/cf-app-log.txt" \
+            || { echo "::error::the hidden browser page did not stop the homepage challenge"; exit 1; }
+          grep -q 'browser request ended: cancelled' "$RUNNER_TEMP/cf-app-log.txt" \
+            || { echo "::error::the app did not end the cancelled browser request"; exit 1; }
+          # Referer rule (c): the request with another site's Referer stayed on URLSession, for that reason
+          grep -q 'browser path: cross-origin referer' "$RUNNER_TEMP/cf-app-log.txt" \
+            || { echo "::error::no request with another site's Referer was kept off the hidden page"; exit 1; }
+          grep -q 'hidden page: navigation cancelled' "$RUNNER_TEMP/cf-app-log.txt" \
+            || { echo "::error::the hidden browser page did not cancel its navigation"; exit 1; }
+          # After the check the page's own content comes from the hidden browser page (BrowserFetch)
+          grep -qE 'cf answer: other site 200, .*clearance sent: true, clearance from sheet: true, via: browser' "$RUNNER_TEMP/cf-diagnostics.txt" \
+            || { echo "::error::app.log has no 200 answer from the hidden browser page with the sheet's cookie"; exit 1; }
+          # The test has ended and stopped the app; start it again to ask its backend
+          xcrun simctl launch "$UDID" app.strawverse.ios > /dev/null
+          end=$((SECONDS + 120))
+          until [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:9545/health)" = 200 ]; do
+            [ $SECONDS -lt $end ] || { echo "::error::/health did not answer within 120 s"; exit 1; }
+            sleep 2
+          done
+          clearances() {
+            curl -s --max-time 30 "http://127.0.0.1:9545/api/proxy-headers?url=$1" | python3 -c '
+          import json, sys
+          print(sum(p.split("=", 1)[0].strip() == "cf_clearance" for p in (json.load(sys.stdin).get("Cookie") or "").split(";")))
+          ' 2> /dev/null || echo "?"
+          }
+          passed=$(clearances http://127.0.0.1:18547/)
+          closed=$(clearances http://localhost:18547/)
+          echo "cf_clearance cookies the backend kept: 127.0.0.1 (passed) $passed, localhost (closed) $closed"
+          [ "$passed" = 1 ] || { echo "::error::The backend did not keep the passed check's cookie"; exit 1; }
+          [ "$closed" = 0 ] || { echo "::error::The backend kept a cookie for the closed sheet"; exit 1; }
+
+      # Device build of the same app; CODE_SIGNING_ALLOWED=NO makes it installable only after re-signing.
+      - name: Unsigned IPA (Release, iphoneos)
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 30
+        working-directory: capacitor/ios/App
+        run: |
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build-release \
+            CODE_SIGNING_ALLOWED=NO build > "$GITHUB_WORKSPACE/logs/xcodebuild-release.log" 2>&1 \
+            || { tail -n 200 "$GITHUB_WORKSPACE/logs/xcodebuild-release.log"; exit 1; }
+          tail -n 5 "$GITHUB_WORKSPACE/logs/xcodebuild-release.log"
+          app=build-release/Build/Products/Release-iphoneos/App.app
+          lipo -info "$app/App" "$app/Frameworks/NodeMobile.framework/NodeMobile"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/StrawVerse-ios-unsigned.ipa" Payload)
+          ls -l "$GITHUB_WORKSPACE/StrawVerse-ios-unsigned.ipa"
+          failed=0
+          for key in UIFileSharingEnabled LSSupportsOpeningDocumentsInPlace; do
+            [ "$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/Info.plist" 2> /dev/null)" = true ] \
+              || { echo "::error::$key is not YES in the Release app"; failed=1; }
+          done
+          # main.js runs the JS remux self-test only with a flag that Debug builds alone set (NodeJSPlugin.swift)
+          debug_app=build/Build/Products/Debug-iphonesimulator/App.app
+          debug_hits=$(cat "$debug_app/App" "$debug_app"/*.dylib 2> /dev/null | grep -a -c STRAWVERSE_SELFTEST_ALLOWED || true)
+          release_hits=$(cat "$app/App" "$app"/*.dylib 2> /dev/null | grep -a -c STRAWVERSE_SELFTEST_ALLOWED || true)
+          echo "self-test flag in the app binary: Debug $debug_hits, Release $release_hits"
+          [ "$debug_hits" -ge 1 ] || { echo "::error::The Debug app does not set the self-test flag"; failed=1; }
+          [ "$release_hits" = 0 ] || { echo "::error::The Release app contains the self-test flag"; failed=1; }
+          # The UI tests' launch hooks (CloudflareBypassPlugin.swift) are Debug-only too
+          for hook in STRAWVERSE_UITEST_PLAY STRAWVERSE_UITEST_VIEW; do
+            debug_hook=$(cat "$debug_app/App" "$debug_app"/*.dylib 2> /dev/null | grep -a -c "$hook" || true)
+            release_hook=$(cat "$app/App" "$app"/*.dylib 2> /dev/null | grep -a -c "$hook" || true)
+            echo "$hook in the app binary: Debug $debug_hook, Release $release_hook"
+            [ "$debug_hook" -ge 1 ] || { echo "::error::The Debug app does not contain $hook"; failed=1; }
+            [ "$release_hook" = 0 ] || { echo "::error::The Release app contains $hook"; failed=1; }
+          done
+          # iOS 15 must be able to load every Swift dylib the app links (libswiftWebKit: iOS 26 and later only)
+          bash ../scripts/check-swift-dylibs.sh "$app" || failed=1
+          exit $failed
+
+      - name: Upload the IPA
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-ipa
+          path: StrawVerse-ios-unsigned.ipa
+          if-no-files-found: ignore
+
+      # Separate from the launch step so the log survives a failed launch.
+      - name: Collect the system log
+        if: always() && steps.sim.outcome == 'success'
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          mkdir -p logs
+          xcrun simctl spawn "$UDID" log show --last 40m --style compact \
+            --predicate 'process == "App"' > logs/app-oslog.log || true
+          cp ~/Library/Logs/DiagnosticReports/App-*.ips logs/ 2>/dev/null || true
+          grep -iE 'node|crash|fatal' logs/app-oslog.log | tail -n 50 || true
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-logs
+          path: logs
+          if-no-files-found: ignore
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-screenshots
+          path: screenshots
+          if-no-files-found: ignore
+
+      - name: Upload the walkthrough video
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-walkthrough
+          path: walkthrough/walkthrough.mp4
+          if-no-files-found: ignore
+
+  # The JS remux unit tests. The nodejs-ios ones run on the Node that nodejs-mobile ships (v18.20.4),
+  # also with --jitless as in the app. On Linux: no Simulator needed.
+  js-remux-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            electron/package-lock.json
+            capacitor/package-lock.json
+
+      # The backend's packages live in electron/, Mediabunny in capacitor/
+      - name: Install dependencies
+        run: |
+          (cd electron && npm ci --ignore-scripts)
+          (cd capacitor && npm ci --ignore-scripts)
+
+      # Node 24: the backend requires ESM-only packages (got), which Node 18 can only load from the app's bundle.
+      # The pass count must match the file's tests: a load error the backend's fatal handlers swallow
+      # would otherwise report ok with fewer tests.
+      - name: Backend iOS branches (remuxMedia, m3u8 proxy, HLS subtitles, stale sweep; with and without --jitless)
+        run: |
+          for file in backend/utils/ffmpeg/remux.ios.test.js backend/routes/kwikIv.ios.test.js backend/utils/ios/hlsSubtitles.test.js backend/utils/ios/staleSweep.test.js; do
+            expected=$(grep -cE '^test\(' "$file")
+            for jit in "" --jitless; do
+              node $jit --require ./backend/utils/testSetup.js --test --test-reporter=spec "$file" | tee "$RUNNER_TEMP/backend-ios.txt"
+              grep -qx "ℹ pass $expected" "$RUNNER_TEMP/backend-ios.txt" \
+                || { echo "::error::$file ${jit:-(JIT)}: expected $expected passing tests"; exit 1; }
+            done
+          done
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 18.20.4
+
+      - name: JS remux unit tests (Node 18, --jitless)
+        run: |
+          node --version
+          tests="capacitor/www/nodejs-ios/js-remux.test.js capacitor/www/nodejs-ios/js-remux-worker.test.js capacitor/www/nodejs-ios/no-icu-text-decoder.test.js backend/utils/ios/hlsSubtitles.test.js backend/utils/ios/staleSweep.test.js"
+          node --test $tests
+          node --jitless --test $tests
+
+  # Guards that the iOS work leaves the Android build unchanged.
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            electron/package-lock.json
+            gui/package-lock.json
+            capacitor/package-lock.json
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Install dependencies
+        run: |
+          (cd electron && npm ci --ignore-scripts)
+          (cd gui && npm ci)
+          (cd capacitor && npm ci)
+
+      - run: npm run sync:android --prefix capacitor
+
+      - name: Build debug APK
+        working-directory: capacitor/android
+        run: ./gradlew assembleDebug

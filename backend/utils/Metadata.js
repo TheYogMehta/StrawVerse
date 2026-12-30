@@ -20,6 +20,7 @@ const {
   isSubtitleFile,
   isMangaFile,
   hasLocalMediaFiles,
+  hasLocalMediaFilesAsync,
   getEpisodeNumberFromFilename,
   getChapterNumberFromFilename,
   parseTags,
@@ -552,7 +553,7 @@ async function getAllMetadata(
             const subDirPath = path.join(cDir, dir.name);
             if (
               knownDbFolders.has(dir.name) ||
-              hasLocalMediaFiles(subDirPath, type, true)
+              (await hasLocalMediaFilesAsync(subDirPath, type, true))
             ) {
               seenFolders.add(dir.name);
               folders.push(dir.name);
@@ -562,74 +563,70 @@ async function getAllMetadata(
       } catch (_) {}
     }
 
+    const selectCols =
+      type === "Movies"
+        ? "id, folder_name, title, type, provider, status, genres, aired, image_url, last_updated, CustomTag, episodes_json"
+        : type === "Manga"
+          ? "id, title, folder_name, provider, genres, type, status, author, released, image_url, last_updated, MalID, AnilistID, MangaBakaID, CustomTag"
+          : "id, folder_name, title, type, provider, status, genres, aired, image_url, last_updated, MalID, AnilistID, MangaBakaID, CustomTag";
+
     let storedMetadata = [];
     try {
-      if (
-        tag &&
-        tag !== "All" &&
-        tag !== "" &&
-        tag.toLowerCase() !== "downloads"
-      ) {
-        const likeTag = `%"${tag}"%`;
-        storedMetadata = await queryAll(
-          `SELECT * FROM ${type} WHERE CustomTag = ? OR CustomTag LIKE ? ORDER BY last_updated DESC`,
-          [tag, likeTag],
-        );
-      } else {
-        storedMetadata = await queryAll(
-          `SELECT * FROM ${type} ORDER BY last_updated DESC`,
-        );
-      }
+      storedMetadata = await queryAll(
+        `SELECT ${selectCols} FROM ${type} ORDER BY last_updated DESC`,
+      );
     } catch (err) {
       storedMetadata = [];
     }
 
     const folderSet = new Set(folders);
-    const missingFolders = storedMetadata
-      .filter(
-        (entry) =>
-          !folderSet.has(entry.folder_name) &&
-          (!entry.CustomTag || entry.CustomTag === "") &&
-          (!entry.MalID || entry.MalID === ""),
-      )
-      .map((entry) => entry.folder_name)
-      .filter(Boolean);
+    const missingFolderSet = new Set();
+    for (const entry of storedMetadata) {
+      if (
+        !folderSet.has(entry.folder_name) &&
+        (!entry.CustomTag || entry.CustomTag === "") &&
+        (!entry.MalID || entry.MalID === "") &&
+        entry.folder_name
+      ) {
+        missingFolderSet.add(entry.folder_name);
+      }
+    }
 
-    if (missingFolders.length > 0) {
-      const placeholders = missingFolders.map(() => "?").join(",");
-      run(
-        `DELETE FROM ${type} WHERE folder_name IN (${placeholders})`,
-        missingFolders,
-      );
+    if (missingFolderSet.size > 0) {
+      const missingFolders = Array.from(missingFolderSet);
+      const chunkSize = 500;
+      for (let i = 0; i < missingFolders.length; i += chunkSize) {
+        const chunk = missingFolders.slice(i, i + chunkSize);
+        const placeholders = chunk.map(() => "?").join(",");
+        run(
+          `DELETE FROM ${type} WHERE folder_name IN (${placeholders})`,
+          chunk,
+        );
+      }
       if (type === "Anime") {
         run(
           "DELETE FROM SkipTimes WHERE anime_id NOT IN (SELECT id FROM Anime)",
         );
       }
+      storedMetadata = storedMetadata.filter(
+        (entry) => !missingFolderSet.has(entry.folder_name),
+      );
     }
 
-    try {
-      storedMetadata = await queryAll(
-        `SELECT * FROM ${type} ORDER BY last_updated DESC`,
-      );
-
-      if (
-        tag &&
-        tag !== "All" &&
-        tag !== "" &&
-        tag.toLowerCase() !== "downloads"
-      ) {
-        const targetTag = tag.toLowerCase().trim();
-        storedMetadata = storedMetadata.filter((item) => {
-          if (!item.CustomTag) return false;
-          const tags = parseTags(item.CustomTag);
-          return tags.some(
-            (t) => t && String(t).toLowerCase().trim() === targetTag,
-          );
-        });
-      }
-    } catch (err) {
-      storedMetadata = [];
+    if (
+      tag &&
+      tag !== "All" &&
+      tag !== "" &&
+      tag.toLowerCase() !== "downloads"
+    ) {
+      const targetTag = tag.toLowerCase().trim();
+      storedMetadata = storedMetadata.filter((item) => {
+        if (!item.CustomTag) return false;
+        const tags = parseTags(item.CustomTag);
+        return tags.some(
+          (t) => t && String(t).toLowerCase().trim() === targetTag,
+        );
+      });
     }
 
     storedMetadata.forEach((entry) => {
@@ -725,7 +722,7 @@ async function getAllMetadata(
                 if (
                   seenFolders.has(dir.name) ||
                   knownDbFolders.has(dir.name) ||
-                  hasLocalMediaFiles(subDirPath, type, true)
+                  (await hasLocalMediaFilesAsync(subDirPath, type, true))
                 ) {
                   sourceFolderSet.add(dir.name);
                   const alreadyInList = storedMetadata.some(
@@ -787,19 +784,24 @@ async function getAllMetadata(
           type === "Anime"
             ? "id, title, totalEpisodes, watched, status"
             : "id, title, totalChapters as totalEpisodes, read as watched, status";
-        const placeholders = uniqueMalIds.map(() => "?").join(",");
-        const malRows = await queryAll(
-          `SELECT ${columns} FROM ${tableName} WHERE id IN (${placeholders})`,
-          uniqueMalIds.map(String),
-        );
-        malRows.forEach((r) => {
-          malMap[String(r.id)] = {
-            title: r.title || null,
-            totalEpisodes: r.totalEpisodes || 0,
-            watched: r.watched || 0,
-            status: r.status || "",
-          };
-        });
+        const chunkSize = 500;
+        const stringIds = uniqueMalIds.map(String);
+        for (let i = 0; i < stringIds.length; i += chunkSize) {
+          const chunk = stringIds.slice(i, i + chunkSize);
+          const placeholders = chunk.map(() => "?").join(",");
+          const malRows = await queryAll(
+            `SELECT ${columns} FROM ${tableName} WHERE id IN (${placeholders})`,
+            chunk,
+          );
+          malRows.forEach((r) => {
+            malMap[String(r.id)] = {
+              title: r.title || null,
+              totalEpisodes: r.totalEpisodes || 0,
+              watched: r.watched || 0,
+              status: r.status || "",
+            };
+          });
+        }
       } catch (e) {
         logger.error(`Error fetching malMap for unique MAL IDs: ${e.message}`);
       }
@@ -987,7 +989,10 @@ async function getAllMetadata(
     const upcomingMap = {};
     const maxAiredMap = {};
     const recentlyAiredMap = {};
-    if (type === "Anime") {
+    const livechartIds = Array.from(
+      new Set(Object.values(mappingMap).filter(Boolean)),
+    );
+    if (type === "Anime" && livechartIds.length > 0) {
       try {
         const now = Math.floor(Date.now() / 1000);
         const localToday = new Date();
@@ -1001,56 +1006,48 @@ async function getAllMetadata(
             0,
           ).getTime() / 1000;
         const localYesterdayStart = localTodayStart - 24 * 3600;
+        const chunkSize = 500;
 
-        const upcomingRows = await mappingQueryAll(
-          `
-          SELECT livechart_id, episode, date 
-          FROM next_episodes 
-          WHERE date > ?
-        `,
-          [now],
-        );
-        upcomingRows.forEach((r) => {
-          if (
-            !upcomingMap[r.livechart_id] ||
-            upcomingMap[r.livechart_id].date > r.date
-          ) {
-            upcomingMap[r.livechart_id] = { episode: r.episode, date: r.date };
+        for (let i = 0; i < livechartIds.length; i += chunkSize) {
+          const chunk = livechartIds.slice(i, i + chunkSize);
+          const placeholders = chunk.map(() => "?").join(",");
+          const rows =
+            (await mappingQueryAll(
+              `SELECT livechart_id, episode, date FROM next_episodes WHERE livechart_id IN (${placeholders})`,
+              chunk,
+            )) || [];
+          for (const r of rows) {
+            if (r.date > now) {
+              if (
+                !upcomingMap[r.livechart_id] ||
+                upcomingMap[r.livechart_id].date > r.date
+              ) {
+                upcomingMap[r.livechart_id] = {
+                  episode: r.episode,
+                  date: r.date,
+                };
+              }
+            } else {
+              if (
+                maxAiredMap[r.livechart_id] === undefined ||
+                r.episode > maxAiredMap[r.livechart_id]
+              ) {
+                maxAiredMap[r.livechart_id] = r.episode;
+              }
+              if (r.date >= localYesterdayStart) {
+                if (
+                  !recentlyAiredMap[r.livechart_id] ||
+                  recentlyAiredMap[r.livechart_id].date < r.date
+                ) {
+                  recentlyAiredMap[r.livechart_id] = {
+                    episode: r.episode,
+                    date: r.date,
+                  };
+                }
+              }
+            }
           }
-        });
-
-        const recentlyAiredRows = await mappingQueryAll(
-          `
-          SELECT livechart_id, episode, date 
-          FROM next_episodes 
-          WHERE date <= ? AND date >= ?
-        `,
-          [now, localYesterdayStart],
-        );
-        recentlyAiredRows.forEach((r) => {
-          if (
-            !recentlyAiredMap[r.livechart_id] ||
-            recentlyAiredMap[r.livechart_id].date < r.date
-          ) {
-            recentlyAiredMap[r.livechart_id] = {
-              episode: r.episode,
-              date: r.date,
-            };
-          }
-        });
-
-        const maxAiredRows = await mappingQueryAll(
-          `
-          SELECT livechart_id, MAX(episode) as max_aired 
-          FROM next_episodes 
-          WHERE date <= ? 
-          GROUP BY livechart_id
-        `,
-          [now],
-        );
-        maxAiredRows.forEach((r) => {
-          maxAiredMap[r.livechart_id] = r.max_aired;
-        });
+        }
       } catch (e) {}
     }
 
@@ -1794,12 +1791,16 @@ async function getSourceById(type, baseDir, id, number, subdub, season = null) {
     const parentDir = path.dirname(finalPath);
     const subtitlesDir = path.join(parentDir, `subs`);
     let subtitleFiles = [];
+    // iOS converts ASS/SSA to WebVTT for its player (routes/media.js subs.vtt)
+    const isSidecar = (file) =>
+      isSubtitleFile(file) ||
+      (process.platform === "ios" && /\.(ass|ssa)$/i.test(file));
 
     if (fs.existsSync(subtitlesDir)) {
       subtitleFiles = fs
         .readdirSync(subtitlesDir)
         .filter((file) => {
-          const isSub = isSubtitleFile(file);
+          const isSub = isSidecar(file);
           if (!isSub) return false;
           const match = file.match(/^(?:ep)?(\d+(?:\.\d+)?)/i);
           if (match) {
@@ -1831,7 +1832,7 @@ async function getSourceById(type, baseDir, id, number, subdub, season = null) {
         const siblingSubs = fs
           .readdirSync(parentDir)
           .filter((file) => {
-            if (!isSubtitleFile(file)) return false;
+            if (!isSidecar(file)) return false;
             return file.startsWith(videoBaseName);
           })
           .map((subtitle) => {

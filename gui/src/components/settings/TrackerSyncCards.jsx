@@ -1,21 +1,7 @@
 import { useState, useEffect } from "react";
 import { CheckCircle, Link as LinkIcon, LogOut, RefreshCw } from "lucide-react";
 import { swalSuccess, swalError, swalConfirm } from "../../utils/swal";
-
-function openOAuthUrl(url) {
-  if (!url) return;
-  if (
-    window.Capacitor &&
-    window.Capacitor.Plugins &&
-    window.Capacitor.Plugins.CloudflareBypass
-  ) {
-    window.Capacitor.Plugins.CloudflareBypass.openSystemBrowser({ url }).catch(
-      () => window.open(url, "_blank"),
-    );
-  } else {
-    window.open(url, "_blank");
-  }
-}
+import { openExternalUrl as openOAuthUrl } from "../../utils/common";
 
 export default function TrackerSyncCards({
   malLoggedIn = false,

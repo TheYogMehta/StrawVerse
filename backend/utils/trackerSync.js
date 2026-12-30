@@ -48,10 +48,10 @@ async function callWithRateLimit(tracker, fn) {
   }
 }
 
-function resolveAnilistIdFromDb(mediaType, malid) {
+async function resolveAnilistIdFromDb(mediaType, malid) {
   if (!global.mappingDb || !malid) return null;
   try {
-    const row = global.mappingDb
+    const row = await global.mappingDb
       .prepare(
         "SELECT anilist_id FROM anilist_map WHERE media_type = ? AND malid = ? LIMIT 1",
       )
@@ -62,10 +62,10 @@ function resolveAnilistIdFromDb(mediaType, malid) {
   }
 }
 
-function resolveMalIdFromAnilistDb(mediaType, anilistId) {
+async function resolveMalIdFromAnilistDb(mediaType, anilistId) {
   if (!global.mappingDb || !anilistId) return null;
   try {
-    const row = global.mappingDb
+    const row = await global.mappingDb
       .prepare(
         "SELECT malid FROM anilist_map WHERE media_type = ? AND anilist_id = ? LIMIT 1",
       )
@@ -76,11 +76,11 @@ function resolveMalIdFromAnilistDb(mediaType, anilistId) {
   }
 }
 
-function resolveMangaBakaIdFromDb(malid, anilistId = null) {
+async function resolveMangaBakaIdFromDb(malid, anilistId = null) {
   if (!global.mappingDb) return null;
   try {
     if (malid) {
-      const row = global.mappingDb
+      const row = await global.mappingDb
         .prepare(
           "SELECT mangabaka_id FROM mangabaka_map WHERE malid = ? LIMIT 1",
         )
@@ -88,7 +88,7 @@ function resolveMangaBakaIdFromDb(malid, anilistId = null) {
       if (row?.mangabaka_id) return row.mangabaka_id;
     }
     if (anilistId) {
-      const row = global.mappingDb
+      const row = await global.mappingDb
         .prepare(
           "SELECT mangabaka_id FROM mangabaka_map WHERE anilist_id = ? LIMIT 1",
         )
@@ -99,10 +99,10 @@ function resolveMangaBakaIdFromDb(malid, anilistId = null) {
   return null;
 }
 
-function resolveMalIdFromMangaBakaDb(mbId) {
+async function resolveMalIdFromMangaBakaDb(mbId) {
   if (!global.mappingDb || !mbId) return null;
   try {
-    const row = global.mappingDb
+    const row = await global.mappingDb
       .prepare("SELECT malid FROM mangabaka_map WHERE mangabaka_id = ? LIMIT 1")
       .get(Number(mbId));
     return row?.malid || null;
@@ -148,7 +148,8 @@ async function crossSyncTrackers({ refreshRemote = true } = {}) {
       }
       for (const r of alAnime) {
         const malid =
-          parseInt(r.malid, 10) || resolveMalIdFromAnilistDb("Anime", r.id);
+          parseInt(r.malid, 10) ||
+          (await resolveMalIdFromAnilistDb("Anime", r.id));
         if (!malid) continue;
         const entry = byMal.get(malid) || { mal: null, al: null };
         entry.al = r;
@@ -188,7 +189,7 @@ async function crossSyncTrackers({ refreshRemote = true } = {}) {
         ) {
           const alId =
             (al?.id ? parseInt(al.id, 10) : null) ||
-            resolveAnilistIdFromDb("Anime", malid);
+            (await resolveAnilistIdFromDb("Anime", malid));
           if (alId) {
             try {
               const nextStatus = isComp
@@ -231,7 +232,8 @@ async function crossSyncTrackers({ refreshRemote = true } = {}) {
       }
       for (const r of alManga) {
         const malid =
-          parseInt(r.malid, 10) || resolveMalIdFromAnilistDb("Manga", r.id);
+          parseInt(r.malid, 10) ||
+          (await resolveMalIdFromAnilistDb("Manga", r.id));
         if (!malid) continue;
         const entry = byMal.get(malid) || { mal: null, al: null, mb: null };
         entry.al = r;
@@ -239,7 +241,7 @@ async function crossSyncTrackers({ refreshRemote = true } = {}) {
       }
       for (const r of mbManga) {
         const malid =
-          parseInt(r.malid, 10) || resolveMalIdFromMangaBakaDb(r.id);
+          parseInt(r.malid, 10) || (await resolveMalIdFromMangaBakaDb(r.id));
         if (!malid) continue;
         const entry = byMal.get(malid) || { mal: null, al: null, mb: null };
         entry.mb = r;
@@ -279,7 +281,7 @@ async function crossSyncTrackers({ refreshRemote = true } = {}) {
         ) {
           const alId =
             (al?.id ? parseInt(al.id, 10) : null) ||
-            resolveAnilistIdFromDb("Manga", malid);
+            (await resolveAnilistIdFromDb("Manga", malid));
           if (alId) {
             try {
               const nextStatus = isComp ? "completed" : al?.status || "current";
@@ -297,7 +299,7 @@ async function crossSyncTrackers({ refreshRemote = true } = {}) {
         ) {
           const mbId =
             (mb?.id ? parseInt(mb.id, 10) : null) ||
-            resolveMangaBakaIdFromDb(malid, al?.id || null);
+            (await resolveMangaBakaIdFromDb(malid, al?.id || null));
           if (mbId) {
             try {
               const nextStatus = isComp ? "completed" : mb?.status || "reading";
@@ -327,4 +329,8 @@ async function crossSyncTrackers({ refreshRemote = true } = {}) {
 
 module.exports = {
   crossSyncTrackers,
+  resolveAnilistIdFromDb,
+  resolveMalIdFromAnilistDb,
+  resolveMangaBakaIdFromDb,
+  resolveMalIdFromMangaBakaDb,
 };

@@ -42,6 +42,7 @@ Whether you want high-speed **anime download** queues in 1080p, full Sub and Dub
 | **Windows** | [StrawVerse.Setup.exe](https://github.com/TheYogMehta/StrawVerse/releases)     | Installer (`.exe`)                        | Windows 10, 11 (64-bit)               |
 | **Linux**   | [StrawVerse.AppImage](https://github.com/TheYogMehta/StrawVerse/releases)      | Portable & Package (`.AppImage` / `.deb`) | Ubuntu, Debian, Arch, Fedora          |
 | **Android** | [StrawVerse.apk](https://github.com/TheYogMehta/StrawVerse/releases)           | Mobile APK (`.apk`)                       | Android 7.0+                          |
+| **iOS** (beta) | [StrawVerse.ipa](https://github.com/TheYogMehta/StrawVerse/releases) | Unsigned IPA (`.ipa`), sideloaded: see [the iOS install guide](docs/ios-install.md) | iOS 15+ (iPhone, iPad) |
 
 > [!NOTE]
 > **macOS (Apple Silicon) First Launch:** Because StrawVerse is an open-source, ad-hoc signed community release, macOS Gatekeeper may ask you to confirm opening the app on first launch. Right-click `StrawVerse.app` in `/Applications` and select **Open**, or run:
@@ -145,6 +146,11 @@ Beyond standard downloading, StrawVerse includes real-time playback synchronizat
 1. Go to [StrawVerse Releases](https://github.com/TheYogMehta/StrawVerse/releases).
 2. Download the APK file `StrawVerse-<version>.apk`.
 3. Open and install the APK on your Android device!
+
+### For iOS (beta)
+
+1. Go to the [iOS releases](https://github.com/TheYogMehta/StrawVerse/releases) and download `StrawVerse-<version>.ipa`.
+2. Install it with AltStore, SideStore or Sideloadly. The steps and the free Apple ID limits (3 apps, refresh every 7 days) are in the [iOS install guide](docs/ios-install.md).
 
 ## Usage
 
