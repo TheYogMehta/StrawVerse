@@ -192,6 +192,16 @@ const PRESET_THEMES = [
 
 const DEFAULT_SUBTITLE_PROVIDERS = "SourceSubtitles";
 
+// Dub languages (ISO 639-1 codes, as extensions tag their sources); the backend defaults the fallback to Hindi, English
+const DUB_LANGUAGE_OPTIONS = [
+  { value: "", label: "None" },
+  { value: "hi", label: "Hindi" },
+  { value: "ta", label: "Tamil" },
+  { value: "te", label: "Telugu" },
+  { value: "en", label: "English" },
+];
+const DEFAULT_DUB_FALLBACK = ["hi", "en"];
+
 const joinProviders = (saved) =>
   Array.isArray(saved) ? saved.join(",") : DEFAULT_SUBTITLE_PROVIDERS;
 
@@ -233,6 +243,8 @@ export default function SettingsView({
   const [preferredSubtitleLanguages, setPreferredSubtitleLanguages] = useState([
     "English",
   ]);
+  const [dubLanguage, setDubLanguage] = useState("");
+  const [dubFallback, setDubFallback] = useState(DEFAULT_DUB_FALLBACK);
   const [imageCacheSizeLimit, setImageCacheSizeLimit] = useState(5);
   const [developerMode, setDeveloperMode] = useState(false);
   const [enableSubGenerator, setEnableSubGenerator] = useState(false);
@@ -1442,6 +1454,8 @@ export default function SettingsView({
         setPreferredSubtitleLanguages(
           s.preferredSubtitleLanguages || ["English"],
         );
+        setDubLanguage(s.DubLanguage || "");
+        setDubFallback(s.DubFallback ?? DEFAULT_DUB_FALLBACK);
         setSubFontSize(
           s.subFontSize !== undefined ? parseInt(s.subFontSize, 10) : 46,
         );
@@ -1717,6 +1731,13 @@ export default function SettingsView({
       JSON.stringify(settings.preferredSubtitleLanguages || ["English"])
     )
       dirty.preferredSubtitleLanguages = preferredSubtitleLanguages;
+    if (dubLanguage !== (settings.DubLanguage || ""))
+      dirty.DubLanguage = dubLanguage;
+    if (
+      JSON.stringify(dubFallback) !==
+      JSON.stringify(settings.DubFallback ?? DEFAULT_DUB_FALLBACK)
+    )
+      dirty.DubFallback = dubFallback;
     if (
       subFontSize !==
       (settings.subFontSize !== undefined
@@ -1960,6 +1981,9 @@ export default function SettingsView({
       mediaServerNaming !== (settings.mediaServerNaming === true) ||
       JSON.stringify(preferredSubtitleLanguages) !==
         JSON.stringify(settings.preferredSubtitleLanguages || ["English"]) ||
+      dubLanguage !== (settings.DubLanguage || "") ||
+      JSON.stringify(dubFallback) !==
+        JSON.stringify(settings.DubFallback ?? DEFAULT_DUB_FALLBACK) ||
       subFontSize !==
         (settings.subFontSize !== undefined
           ? parseInt(settings.subFontSize, 10)
@@ -2066,6 +2090,8 @@ export default function SettingsView({
     subtitleProviders,
     mediaServerNaming,
     preferredSubtitleLanguages,
+    dubLanguage,
+    dubFallback,
     subFontSize,
     subColor,
     subBorderColor,
@@ -3770,6 +3796,56 @@ export default function SettingsView({
                             </Button>
                           );
                         })}
+                      </div>
+                    </div>
+
+                    <div className="settings-row-item">
+                      <div className="settings-row-info">
+                        <div className="settings-row-label">Dub Language</div>
+                        <div className="settings-row-hint">
+                          For extensions that offer several dubs: the language
+                          to play and download. You can change it per episode on
+                          the episode page.
+                        </div>
+                      </div>
+                      <div className="settings-row-control">
+                        <Dropdown
+                          value={dubLanguage}
+                          onChange={setDubLanguage}
+                          options={DUB_LANGUAGE_OPTIONS}
+                          minWidth={160}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="settings-row-item">
+                      <div className="settings-row-info">
+                        <div className="settings-row-label">
+                          Dub Language Fallback
+                        </div>
+                        <div className="settings-row-hint">
+                          Tried in this order when an episode is not available
+                          in your dub language. With none of them, the episode
+                          does not play in another language.
+                        </div>
+                      </div>
+                      <div
+                        className="settings-row-control"
+                        style={{ display: "flex", gap: "8px" }}
+                      >
+                        {[0, 1].map((i) => (
+                          <Dropdown
+                            key={i}
+                            value={dubFallback[i] || ""}
+                            onChange={(value) => {
+                              const next = [dubFallback[0] || "", dubFallback[1] || ""];
+                              next[i] = value;
+                              setDubFallback(next.filter(Boolean));
+                            }}
+                            options={DUB_LANGUAGE_OPTIONS}
+                            minWidth={130}
+                          />
+                        ))}
                       </div>
                     </div>
 

@@ -63,6 +63,18 @@ import {
 } from "@/components/ui/select";
 import "./css/InfoView.css";
 
+// Dub language names as extensions list them, to the codes they tag their sources with
+const DUB_LANGUAGE_CODES = {
+  hindi: "hi",
+  tamil: "ta",
+  telugu: "te",
+  english: "en",
+  bengali: "bn",
+  malayalam: "ml",
+  kannada: "kn",
+  marathi: "mr",
+};
+
 const getItemLangs = (item, details, dubSelect) => {
   let langs = [];
   if (Array.isArray(item.langs) && item.langs.length > 0) {
@@ -392,6 +404,37 @@ export default function InfoView({
   const [selectedItems, setSelectedItems] = useState(new Set());
   const [isDescExpanded, setIsDescExpanded] = useState(false);
   const [dubSelect, setDubSelect] = useState("sub");
+  // The dub language picked here for this title's episodes ("" = the Settings order)
+  const [dubChoice, setDubChoice] = useState("");
+  // Offered when the extension lists the title's dub languages (hasOtherLanguages / otherLanguages)
+  const dubLanguageOptions = useMemo(() => {
+    if (!details?.hasOtherLanguages) return [];
+    const names = [
+      ...(details?.hasDub ? ["English"] : []),
+      ...(Array.isArray(details?.otherLanguages) ? details.otherLanguages : []),
+    ];
+    const options = [{ value: "", label: "Default language" }];
+    for (const name of names) {
+      const code = DUB_LANGUAGE_CODES[String(name).trim().toLowerCase()];
+      if (code && !options.some((o) => o.value === code)) {
+        options.push({ value: code, label: String(name).trim() });
+      }
+    }
+    return options.length > 1 ? options : [];
+  }, [details?.hasOtherLanguages, details?.hasDub, details?.otherLanguages]);
+  const episodeIdsKey = episodesOrChapters
+    .map((ep) => ep?.id)
+    .filter(Boolean)
+    .join("\n");
+  // Tells the backend, which every player and download asks; also clears a choice left from an earlier visit
+  useEffect(() => {
+    if (!dubLanguageOptions.length || !details?.provider || !episodeIdsKey) return;
+    apiPost("/api/dub-language/choice", {
+      provider: details.provider,
+      episodeIds: episodeIdsKey.split("\n"),
+      language: dubChoice,
+    }).catch(() => {});
+  }, [dubChoice, dubLanguageOptions.length, details?.provider, episodeIdsKey]);
   const [rangeInput, setRangeInput] = useState("");
   const [lastClickedId, setLastClickedId] = useState(null);
   const [isRangeInputInvalid, setIsRangeInputInvalid] = useState(false);
@@ -6394,6 +6437,17 @@ export default function InfoView({
                     menuClassName="u-style-45"
                   />
                 )}
+
+              {dubSelect === "dub" && dubLanguageOptions.length > 0 && (
+                <Dropdown
+                  value={dubChoice}
+                  onChange={setDubChoice}
+                  options={dubLanguageOptions}
+                  className="u-style-46"
+                  triggerClassName="u-style-44"
+                  menuClassName="u-style-45"
+                />
+              )}
             </div>
 
             {/* Action buttons if online provider is available */}
