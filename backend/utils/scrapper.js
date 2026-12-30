@@ -15,6 +15,7 @@ const isElectron = Boolean(process.versions?.electron && net && session);
 const axios = require("axios");
 const { Readable } = require("stream");
 const { getHeaders } = require("./proxyHeaders");
+const { logger } = require("./AppLogger");
 const { run, queryAll, queryOne } = require("./db");
 const {
   isBypassableUrl,

@@ -4,9 +4,13 @@ const { autoTrackMAL } = require("./mal");
 const { autoTrackAniList } = require("./anilist");
 const { autoTrackMangaBaka } = require("./mangabaka");
 
+const MAX_VIDEO_DURATION_SECONDS = 86400;
+
 function parseSeconds(val) {
   if (val === null || val === undefined) return 0;
-  if (typeof val === "number") return isNaN(val) || val > 10800 ? 0 : val;
+  if (typeof val === "number") {
+    return isNaN(val) || val > MAX_VIDEO_DURATION_SECONDS ? 0 : val;
+  }
   const str = String(val).trim();
   if (!str) return 0;
   if (
@@ -24,16 +28,128 @@ function parseSeconds(val) {
     if (parts.some(isNaN)) return 0;
     if (parts.length === 3) {
       const totalSec = parts[0] * 3600 + parts[1] * 60 + parts[2];
-      return totalSec > 10800 ? 0 : totalSec;
+      return totalSec > MAX_VIDEO_DURATION_SECONDS ? 0 : totalSec;
     } else if (parts.length === 2) {
       const totalSec = parts[0] * 60 + parts[1];
-      return totalSec > 10800 ? 0 : totalSec;
+      return totalSec > MAX_VIDEO_DURATION_SECONDS ? 0 : totalSec;
     }
     return 0;
   }
 
   const num = parseFloat(str);
-  return isNaN(num) || num > 10800 ? 0 : num;
+  return isNaN(num) || num > MAX_VIDEO_DURATION_SECONDS ? 0 : num;
+}
+
+/**
+ * Compute resume timestamp in seconds for a saved video record.
+ * Uses near-end threshold when duration is known so 75%-completed items still resume.
+ */
+function computeResumeTime({
+  currentTime,
+  duration = 0,
+  isCompleted = false,
+  rewindSeconds = 5,
+  endThresholdSeconds = 15,
+} = {}) {
+  let rawSec = parseSeconds(currentTime);
+  const recDur = parseSeconds(duration);
+
+  if (rawSec <= 0 || rawSec >= MAX_VIDEO_DURATION_SECONDS) {
+    return 0;
+  }
+
+  if (recDur > 0) {
+    if (rawSec >= recDur - endThresholdSeconds) {
+      return 0;
+    }
+    if (rawSec > recDur) {
+      rawSec = Math.max(0, recDur - rewindSeconds);
+    }
+    return Math.max(0, rawSec - rewindSeconds);
+  }
+
+  if (isCompleted) {
+    return 0;
+  }
+  return Math.max(0, rawSec - rewindSeconds);
+}
+
+/**
+ * Select the primary resume/continue record from grouped watch/read history.
+ * Compares (season, number) tuples when tracking multi-season series.
+ */
+function selectLatestProgressRecord(
+  uniqueRecords,
+  history,
+  { isVideo, isMovies, numCol, currentCol, dateCol },
+) {
+  const getSeason = (rec) =>
+    isVideo && isMovies && rec?.season !== undefined && rec?.season !== null
+      ? Number(rec.season) || 1
+      : 1;
+  const getNum = (rec) => Number(rec?.[numCol]) || 0;
+  const compareTuplesDesc = (a, b) => {
+    const sDiff = getSeason(b) - getSeason(a);
+    if (sDiff !== 0) return sDiff;
+    return getNum(b) - getNum(a);
+  };
+  const compareTuple = (a, b) => {
+    const sDiff = getSeason(a) - getSeason(b);
+    if (sDiff !== 0) return sDiff;
+    return getNum(a) - getNum(b);
+  };
+
+  const inProgressRecords = uniqueRecords.filter(
+    (h) =>
+      h.is_completed === 0 &&
+      (Number(h[currentCol]) > 0 || Number(h.time_spent) > 0),
+  );
+  const completedRecords = uniqueRecords.filter((h) => h.is_completed === 1);
+
+  let targetRecord = null;
+  let targetSuggestedNum = null;
+
+  if (inProgressRecords.length > 0) {
+    inProgressRecords.sort(compareTuplesDesc);
+    const highestInProgress = inProgressRecords[0];
+
+    let highestCompRec = null;
+    if (completedRecords.length > 0) {
+      completedRecords.sort(compareTuplesDesc);
+      highestCompRec = completedRecords[0];
+    }
+
+    if (!highestCompRec || compareTuple(highestInProgress, highestCompRec) >= 0) {
+      targetRecord = highestInProgress;
+      targetSuggestedNum = getNum(highestInProgress);
+    } else {
+      const inProgTime = new Date(highestInProgress[dateCol]).getTime();
+      const compTime = new Date(highestCompRec[dateCol]).getTime();
+      if (inProgTime > compTime + 120000) {
+        targetRecord = highestInProgress;
+        targetSuggestedNum = getNum(highestInProgress);
+      } else {
+        targetRecord = highestCompRec;
+        targetSuggestedNum = getNum(highestCompRec) + 1;
+      }
+    }
+  } else if (completedRecords.length > 0) {
+    completedRecords.sort(compareTuplesDesc);
+    targetRecord = completedRecords[0];
+    targetSuggestedNum = getNum(targetRecord) + 1;
+  } else {
+    const sortedHistory = [...history].sort(
+      (a, b) => new Date(b[dateCol]).getTime() - new Date(a[dateCol]).getTime(),
+    );
+    targetRecord = sortedHistory[0] || null;
+    targetSuggestedNum = targetRecord
+      ? targetRecord.is_completed === 1
+        ? getNum(targetRecord) + 1
+        : getNum(targetRecord)
+      : null;
+  }
+
+  return { targetRecord, targetSuggestedNum };
 }
 
 async function updateHistory({
@@ -456,6 +572,9 @@ async function updateHistory({
 }
 
 module.exports = {
+  MAX_VIDEO_DURATION_SECONDS,
   updateHistory,
   parseSeconds,
+  computeResumeTime,
+  selectLatestProgressRecord,
 };
