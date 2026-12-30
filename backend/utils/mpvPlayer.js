@@ -2016,6 +2016,9 @@ async function playInMpv(window, options) {
       }
 
       client.write(
+        JSON.stringify({ command: ["set_property", "start", "none"] }) + "\n",
+      );
+      client.write(
         JSON.stringify({ command: ["set_property", "sub-files", []] }) + "\n",
       );
       client.write(
@@ -2979,6 +2982,11 @@ async function playInMpv(window, options) {
                         if (global.activeMpvSession?.pendingSubtitles) {
                           global.activeMpvSession.pendingSubtitles.applyOnLoad = true;
                         }
+                        client.write(
+                          JSON.stringify({
+                            command: ["set_property", "start", "none"],
+                          }) + "\n",
+                        );
                         client.write(
                           JSON.stringify({
                             command: ["set_property", "sub-files", []],
