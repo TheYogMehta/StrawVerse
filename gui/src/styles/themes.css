@@ -1,0 +1,375 @@
+/*
+ * StrawVerse Full Visual Skin Themes
+ * ---------------------------------------------------------------------------
+ * Scoped exclusively to `:root[data-theme-preset="<id>"]` so the default
+ * Liquid Glass UI and all existing presets remain untouched.
+ *
+ * Presets defined here:
+ *   - legacy           (Pre-Liquid Glass v13 matte #0e0f12 UI)
+ *   - obsidian-studio  (Neutral charcoal + emerald studio aesthetic)
+ *   - paper-print      (Warm archival paper manga light mode)
+ *   - amoled-pure      (Deep OLED near-black minimal aesthetic)
+ */
+
+/* Shared non-glass surface reset for matte, paper, and OLED skins */
+:root:is(
+    [data-theme-preset="legacy"],
+    [data-theme-preset="obsidian-studio"],
+    [data-theme-preset="paper-print"],
+    [data-theme-preset="amoled-pure"]
+  )
+  .app-layout {
+  background: var(--bg-primary);
+}
+
+:root:is(
+    [data-theme-preset="legacy"],
+    [data-theme-preset="obsidian-studio"],
+    [data-theme-preset="paper-print"],
+    [data-theme-preset="amoled-pure"]
+  )
+  :is(
+    .liqui-glass__specular,
+    .liqui-glass__shine,
+    .liqui-glass__refract,
+    .liqui-glass__backdrop,
+    .liqui-glass__copy
+  ) {
+  display: none !important;
+}
+
+:root:is(
+    [data-theme-preset="legacy"],
+    [data-theme-preset="obsidian-studio"],
+    [data-theme-preset="paper-print"],
+    [data-theme-preset="amoled-pure"]
+  )
+  :is(
+    .liqui-glass,
+    .glass-panel,
+    .settings-section,
+    .settings-card,
+    .tracker-card,
+    .mobile-tabbar-shell [role="tablist"] *
+  ) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+:root:is(
+    [data-theme-preset="legacy"],
+    [data-theme-preset="obsidian-studio"],
+    [data-theme-preset="paper-print"],
+    [data-theme-preset="amoled-pure"]
+  )
+  .liqui-glass__tint {
+  background: var(--bg-secondary) !important;
+  opacity: 1 !important;
+}
+
+:root:is(
+    [data-theme-preset="legacy"],
+    [data-theme-preset="obsidian-studio"],
+    [data-theme-preset="paper-print"],
+    [data-theme-preset="amoled-pure"]
+  )
+  :is(.glass-panel, .settings-section, .settings-card, .tracker-card) {
+  background: var(--bg-secondary) !important;
+  border: 1px solid var(--border) !important;
+  box-shadow: var(--lq-shadow, none) !important;
+}
+
+:root:is(
+    [data-theme-preset="legacy"],
+    [data-theme-preset="obsidian-studio"],
+    [data-theme-preset="paper-print"],
+    [data-theme-preset="amoled-pure"]
+  )
+  :is(.sidebar .liqui-glass, .mobile-tabbar-shell .liqui-glass) {
+  background: var(--bg-secondary) !important;
+  border-color: var(--border) !important;
+}
+
+:root:is(
+    [data-theme-preset="legacy"],
+    [data-theme-preset="obsidian-studio"],
+    [data-theme-preset="paper-print"],
+    [data-theme-preset="amoled-pure"]
+  )
+  :is(.sidebar .liqui-glass__tint, .mobile-tabbar-shell .liqui-glass__tint) {
+  background: var(--bg-secondary) !important;
+  opacity: 1 !important;
+}
+
+:root:is(
+    [data-theme-preset="legacy"],
+    [data-theme-preset="obsidian-studio"],
+    [data-theme-preset="paper-print"],
+    [data-theme-preset="amoled-pure"]
+  )
+  .liqui-glass__content {
+  box-shadow: none !important;
+  border-color: transparent !important;
+}
+
+/* Visible accessible focus ring across all custom skins */
+:root:is(
+    [data-theme-preset="legacy"],
+    [data-theme-preset="obsidian-studio"],
+    [data-theme-preset="paper-print"],
+    [data-theme-preset="amoled-pure"]
+  )
+  :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Tactile press feedback (honors prefers-reduced-motion) */
+@media (prefers-reduced-motion: no-preference) {
+  :root:is(
+      [data-theme-preset="obsidian-studio"],
+      [data-theme-preset="paper-print"],
+      [data-theme-preset="amoled-pure"]
+    )
+    :is(.button-accent, .glow-button, .theme-preset-card):active {
+    transform: scale(0.98);
+  }
+}
+
+/* =========================================================================
+   1. LEGACY CLASSIC (Pre-Liquid Glass StrawVerse v13.x)
+   Restores commit 9c1d799 matte #0e0f12 canvas, #16181f/#1f222d surfaces,
+   #262936 borders, and classic #7c3aed accent.
+   ========================================================================= */
+:root[data-theme-preset="legacy"] {
+  --skin-radius-card: 8px;
+  --skin-radius-control: 6px;
+}
+
+:root[data-theme-preset="legacy"] .sidebar {
+  background-color: #16181f;
+  border-right: 1px solid #262936;
+}
+
+:root[data-theme-preset="legacy"] .sidebar button[aria-current="page"],
+:root[data-theme-preset="legacy"] .sidebar-item.active {
+  background: rgba(124, 58, 237, 0.2);
+  color: #a78bfa;
+  border-radius: 8px;
+  box-shadow: 0 0 12px rgba(124, 58, 237, 0.25);
+}
+
+:root[data-theme-preset="legacy"] :is(.glass-panel, .settings-section, .settings-card, .tracker-card) {
+  border-radius: var(--skin-radius-card);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35) !important;
+}
+
+:root[data-theme-preset="legacy"] :is(.button-accent, .glow-button) {
+  background: #7c3aed;
+  background-image: none;
+  color: #ffffff;
+  border-radius: var(--skin-radius-control);
+  box-shadow: 0 4px 12px rgba(124, 58, 237, 0.22);
+}
+
+:root[data-theme-preset="legacy"] :is(.button-accent, .glow-button):hover {
+  background: #9061f9;
+}
+
+:root[data-theme-preset="legacy"] ::-webkit-scrollbar-track {
+  background: #0e0f12;
+}
+
+:root[data-theme-preset="legacy"] ::-webkit-scrollbar-thumb {
+  background: #1f222d;
+  border-radius: 4px;
+}
+
+:root[data-theme-preset="legacy"] ::-webkit-scrollbar-thumb:hover {
+  background: #7c3aed;
+}
+
+/* =========================================================================
+   2. OBSIDIAN STUDIO (Neutral Charcoal + Emerald Accent)
+   Sharp editorial cinema tooling aesthetic with hairline borders.
+   ========================================================================= */
+:root[data-theme-preset="obsidian-studio"] {
+  --skin-radius-card: 10px;
+  --skin-radius-control: 8px;
+}
+
+:root[data-theme-preset="obsidian-studio"] .sidebar {
+  background-color: #121418;
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme-preset="obsidian-studio"] .sidebar button[aria-current="page"],
+:root[data-theme-preset="obsidian-studio"] .sidebar-item.active {
+  background: rgba(16, 185, 129, 0.14);
+  color: #34d399;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.28);
+}
+
+:root[data-theme-preset="obsidian-studio"] :is(.glass-panel, .settings-section, .settings-card, .tracker-card) {
+  border-radius: var(--skin-radius-card);
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 8px 24px rgba(0, 0, 0, 0.36) !important;
+}
+
+:root[data-theme-preset="obsidian-studio"] :is(.catalog-title, .settings-section-title, .market-title, .logs-title) {
+  font-family: "Outfit", "Plus Jakarta Sans", sans-serif;
+  letter-spacing: -0.025em;
+}
+
+:root[data-theme-preset="obsidian-studio"] :is(.button-accent, .glow-button) {
+  background: #10b981;
+  background-image: none;
+  color: #04150e;
+  font-weight: 700;
+  border-radius: var(--skin-radius-control);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+:root[data-theme-preset="obsidian-studio"] :is(.button-accent, .glow-button):hover {
+  background: #34d399;
+}
+
+:root[data-theme-preset="obsidian-studio"] ::-webkit-scrollbar-track {
+  background: #0b0c0e;
+}
+
+:root[data-theme-preset="obsidian-studio"] ::-webkit-scrollbar-thumb {
+  background: #27272a;
+  border-radius: 4px;
+}
+
+:root[data-theme-preset="obsidian-studio"] ::-webkit-scrollbar-thumb:hover {
+  background: #10b981;
+}
+
+/* =========================================================================
+   3. PAPER PRINT (Warm Archival Manga Light Mode)
+   High-contrast ink on warm paper with crisp editorial borders.
+   ========================================================================= */
+:root[data-theme-preset="paper-print"] {
+  --skin-radius-card: 10px;
+  --skin-radius-control: 8px;
+}
+
+:root[data-theme-preset="paper-print"] .sidebar {
+  background-color: #ffffff;
+  border-right: 1px solid #ddd8ce;
+}
+
+:root[data-theme-preset="paper-print"] .sidebar button[aria-current="page"],
+:root[data-theme-preset="paper-print"] .sidebar-item.active {
+  background: rgba(194, 65, 12, 0.11);
+  color: #9a3412;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgba(194, 65, 12, 0.28);
+}
+
+:root[data-theme-preset="paper-print"] :is(.glass-panel, .settings-section, .settings-card, .tracker-card) {
+  background: #ffffff !important;
+  border: 1px solid #ddd8ce !important;
+  border-radius: var(--skin-radius-card);
+  box-shadow: 0 2px 8px rgba(24, 23, 21, 0.05) !important;
+}
+
+:root[data-theme-preset="paper-print"] :is(.catalog-title, .settings-section-title, .market-title, .logs-title) {
+  font-family: "Outfit", "Plus Jakarta Sans", sans-serif;
+  letter-spacing: -0.02em;
+  color: #181715;
+}
+
+:root[data-theme-preset="paper-print"] :is(.button-accent, .glow-button) {
+  background: #c2410c;
+  background-image: none;
+  color: #ffffff;
+  border-radius: var(--skin-radius-control);
+  box-shadow: 0 2px 6px rgba(194, 65, 12, 0.22);
+}
+
+:root[data-theme-preset="paper-print"] :is(.button-accent, .glow-button):hover {
+  background: #9a3412;
+}
+
+:root[data-theme-preset="paper-print"] .catalog-wrapper,
+:root[data-theme-preset="paper-print"] .catalog-sticky-top,
+:root[data-theme-preset="paper-print"] .catalog-header {
+  background-color: #f7f5f0;
+}
+
+:root[data-theme-preset="paper-print"] ::-webkit-scrollbar-track {
+  background: #efece4;
+}
+
+:root[data-theme-preset="paper-print"] ::-webkit-scrollbar-thumb {
+  background: #c8c1b4;
+  border-radius: 4px;
+}
+
+:root[data-theme-preset="paper-print"] ::-webkit-scrollbar-thumb:hover {
+  background: #c2410c;
+}
+
+/* =========================================================================
+   4. AMOLED PURE (Deep OLED Near-Black Minimal)
+   Zero ambient glow, crisp hairline dividers, tabular numeric alignment.
+   ========================================================================= */
+:root[data-theme-preset="amoled-pure"] {
+  --skin-radius-card: 10px;
+  --skin-radius-control: 8px;
+}
+
+:root[data-theme-preset="amoled-pure"] .sidebar {
+  background-color: #0b0b0f;
+  border-right: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+:root[data-theme-preset="amoled-pure"] .sidebar button[aria-current="page"],
+:root[data-theme-preset="amoled-pure"] .sidebar-item.active {
+  background: rgba(225, 29, 72, 0.16);
+  color: #fb7185;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px rgba(225, 29, 72, 0.34);
+}
+
+:root[data-theme-preset="amoled-pure"] :is(.glass-panel, .settings-section, .settings-card, .tracker-card) {
+  background: #0b0b0f !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  border-radius: var(--skin-radius-card);
+  box-shadow: none !important;
+}
+
+:root[data-theme-preset="amoled-pure"] :is(.progress-text, .download-speed, .tracker-progress, .color-code) {
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme-preset="amoled-pure"] :is(.button-accent, .glow-button) {
+  background: #e11d48;
+  background-image: none;
+  color: #ffffff;
+  border-radius: var(--skin-radius-control);
+  box-shadow: none;
+}
+
+:root[data-theme-preset="amoled-pure"] :is(.button-accent, .glow-button):hover {
+  background: #f43f5e;
+}
+
+:root[data-theme-preset="amoled-pure"] ::-webkit-scrollbar-track {
+  background: #050507;
+}
+
+:root[data-theme-preset="amoled-pure"] ::-webkit-scrollbar-thumb {
+  background: #1f1f29;
+  border-radius: 4px;
+}
+
+:root[data-theme-preset="amoled-pure"] ::-webkit-scrollbar-thumb:hover {
+  background: #e11d48;
+}

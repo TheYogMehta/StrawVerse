@@ -1,3 +1,5 @@
+import { getPresetById, isValidPresetId } from "../design-system/themes/presets.js";
+
 export async function apiPost(url, body = {}, options = {}) {
   try {
     const response = await fetch(url, {
@@ -145,8 +147,15 @@ export function applyThemeVars(s = {}) {
   );
 
   const bg = cleanColor(s.themeBgColor);
+  const activePreset =
+    s.themePreset !== undefined ? getPresetById(s.themePreset) : null;
+  const presetSurface = activePreset?.surfaceTokens || null;
   const translucencyRaw =
-    s.glassTranslucency !== undefined ? Number(s.glassTranslucency) : 100;
+    s.glassTranslucency !== undefined
+      ? Number(s.glassTranslucency)
+      : activePreset?.defaultTranslucency !== undefined
+        ? activePreset.defaultTranslucency
+        : 100;
   const translucency = Number.isFinite(translucencyRaw)
     ? Math.max(0, Math.min(100, translucencyRaw))
     : 100;
@@ -156,13 +165,13 @@ export function applyThemeVars(s = {}) {
   const satVal = (1 + 0.65 * t).toFixed(2);
   root.style.setProperty("--lq-blur", `${blurPx}px`);
   root.style.setProperty("--lq-saturate", satVal);
-  if (translucency === 0) {
+  if (translucency === 0 && !presetSurface) {
     root.setAttribute("data-glass-solid", "true");
   } else {
     root.removeAttribute("data-glass-solid");
   }
 
-  let detectedMode = s.themeMode;
+  let detectedMode = s.themeMode || activePreset?.mode;
   if (bg) {
     const bgLuminance = getContrastColor(bg) === "#0a0a0f";
     detectedMode = bgLuminance ? "light" : "dark";
@@ -172,74 +181,95 @@ export function applyThemeVars(s = {}) {
     const tertAlpha = bgLuminance ? 1 - 0.4 * t : 1 - 0.58 * t;
     root.style.setProperty("--bg-primary", bg);
     root.style.setProperty("--md-sys-color-background", bg);
-    root.style.setProperty(
-      "--bg-secondary",
-      hexToRgba(bg, secAlpha, bgLuminance ? "#ffffff" : "#16181f"),
-    );
-    root.style.setProperty(
-      "--bg-tertiary",
-      hexToRgba(bg, tertAlpha, bgLuminance ? "#f3f4f6" : "#1f222d"),
-    );
-    root.style.setProperty(
-      "--glass",
-      bgLuminance
-        ? `rgba(255, 255, 255, ${tintAlpha.toFixed(2)})`
-        : hexToRgba(bg, tintAlpha, "rgba(22, 24, 31, 0.38)"),
-    );
-    root.style.setProperty(
-      "--lq-tint",
-      bgLuminance
-        ? `rgba(255, 255, 255, ${tintAlpha.toFixed(2)})`
-        : hexToRgba(bg, tintAlpha, "rgba(26, 28, 42, 0.38)"),
-    );
-    root.style.setProperty(
-      "--lq-tint-deep",
-      bgLuminance
-        ? `rgba(255, 255, 255, ${deepAlpha.toFixed(2)})`
-        : hexToRgba(bg, deepAlpha, "rgba(14, 16, 26, 0.24)"),
-    );
 
     // Automatically ensure high-contrast text when background is light/white-ish
     const autoText = bgLuminance
       ? "#111827"
       : cleanColor(s.themeTextColor) || "#f3f4f6";
-    if (translucency === 0) {
-      // Solid mode: uniform border matching text color (white in dark mode, black in light mode)
-      root.setAttribute("data-glass-solid", "true");
-      root.style.setProperty("--lq-rim-hi", autoText);
-      root.style.setProperty("--lq-rim-lo", autoText);
-      root.style.setProperty("--border", autoText);
-      root.style.setProperty("--glass-border", autoText);
-    } else if (bgLuminance) {
-      // Light/white mode: invert glass borders to subtle dark rims
-      root.removeAttribute("data-glass-solid");
-      root.style.setProperty("--lq-rim-hi", "rgba(28, 27, 31, 0.24)");
-      root.style.setProperty("--lq-rim-lo", "rgba(28, 27, 31, 0.14)");
-      root.style.setProperty("--border", "rgba(28, 27, 31, 0.16)");
-      root.style.setProperty("--glass-border", "rgba(28, 27, 31, 0.12)");
+
+    if (presetSurface) {
+      root.style.setProperty("--bg-secondary", presetSurface.bgSecondary);
+      root.style.setProperty("--bg-tertiary", presetSurface.bgTertiary);
+      root.style.setProperty("--glass", presetSurface.lqTint);
+      root.style.setProperty("--lq-tint", presetSurface.lqTint);
+      root.style.setProperty("--lq-tint-deep", presetSurface.lqTintDeep);
+      root.style.setProperty("--lq-rim-hi", presetSurface.lqRimHi);
+      root.style.setProperty("--lq-rim-lo", presetSurface.lqRimLo);
+      root.style.setProperty("--border", presetSurface.border);
+      root.style.setProperty("--glass-border", presetSurface.glassBorder);
+      root.style.setProperty("--lq-shadow", presetSurface.shadow);
+      root.style.setProperty("--text-main", autoText);
+      root.style.setProperty("--md-sys-color-on-surface", autoText);
+      root.style.setProperty("--lq-text", autoText);
+      root.style.setProperty("--text-muted", presetSurface.textMuted);
+      root.style.setProperty("--lq-text-dim", presetSurface.textMuted);
     } else {
-      // Dark mode: light specular glass rims
-      root.removeAttribute("data-glass-solid");
-      root.style.setProperty("--lq-rim-hi", "rgba(255, 255, 255, 0.52)");
-      root.style.setProperty("--lq-rim-lo", "rgba(255, 255, 255, 0.22)");
-      root.style.setProperty("--border", "rgba(255, 255, 255, 0.12)");
-      root.style.setProperty("--glass-border", "rgba(255, 255, 255, 0.1)");
+      root.style.removeProperty("--lq-shadow");
+      root.style.setProperty(
+        "--bg-secondary",
+        hexToRgba(bg, secAlpha, bgLuminance ? "#ffffff" : "#16181f"),
+      );
+      root.style.setProperty(
+        "--bg-tertiary",
+        hexToRgba(bg, tertAlpha, bgLuminance ? "#f3f4f6" : "#1f222d"),
+      );
+      root.style.setProperty(
+        "--glass",
+        bgLuminance
+          ? `rgba(255, 255, 255, ${tintAlpha.toFixed(2)})`
+          : hexToRgba(bg, tintAlpha, "rgba(22, 24, 31, 0.38)"),
+      );
+      root.style.setProperty(
+        "--lq-tint",
+        bgLuminance
+          ? `rgba(255, 255, 255, ${tintAlpha.toFixed(2)})`
+          : hexToRgba(bg, tintAlpha, "rgba(26, 28, 42, 0.38)"),
+      );
+      root.style.setProperty(
+        "--lq-tint-deep",
+        bgLuminance
+          ? `rgba(255, 255, 255, ${deepAlpha.toFixed(2)})`
+          : hexToRgba(bg, deepAlpha, "rgba(14, 16, 26, 0.24)"),
+      );
+
+      if (translucency === 0) {
+        // Solid mode: uniform border matching text color (white in dark mode, black in light mode)
+        root.setAttribute("data-glass-solid", "true");
+        root.style.setProperty("--lq-rim-hi", autoText);
+        root.style.setProperty("--lq-rim-lo", autoText);
+        root.style.setProperty("--border", autoText);
+        root.style.setProperty("--glass-border", autoText);
+      } else if (bgLuminance) {
+        // Light/white mode: invert glass borders to subtle dark rims
+        root.removeAttribute("data-glass-solid");
+        root.style.setProperty("--lq-rim-hi", "rgba(28, 27, 31, 0.24)");
+        root.style.setProperty("--lq-rim-lo", "rgba(28, 27, 31, 0.14)");
+        root.style.setProperty("--border", "rgba(28, 27, 31, 0.16)");
+        root.style.setProperty("--glass-border", "rgba(28, 27, 31, 0.12)");
+      } else {
+        // Dark mode: light specular glass rims
+        root.removeAttribute("data-glass-solid");
+        root.style.setProperty("--lq-rim-hi", "rgba(255, 255, 255, 0.52)");
+        root.style.setProperty("--lq-rim-lo", "rgba(255, 255, 255, 0.22)");
+        root.style.setProperty("--border", "rgba(255, 255, 255, 0.12)");
+        root.style.setProperty("--glass-border", "rgba(255, 255, 255, 0.1)");
+      }
+      root.style.setProperty("--text-main", autoText);
+      root.style.setProperty("--md-sys-color-on-surface", autoText);
+      root.style.setProperty("--lq-text", autoText);
+      root.style.setProperty(
+        "--text-muted",
+        hexToRgba(autoText, 0.68, bgLuminance ? "#4b5563" : "#9ca3af"),
+      );
+      root.style.setProperty(
+        "--lq-text-dim",
+        hexToRgba(
+          autoText,
+          0.65,
+          bgLuminance ? "#4b5563" : "rgba(243, 244, 246, 0.62)",
+        ),
+      );
     }
-    root.style.setProperty("--text-main", autoText);
-    root.style.setProperty("--md-sys-color-on-surface", autoText);
-    root.style.setProperty("--lq-text", autoText);
-    root.style.setProperty(
-      "--text-muted",
-      hexToRgba(autoText, 0.68, bgLuminance ? "#4b5563" : "#9ca3af"),
-    );
-    root.style.setProperty(
-      "--lq-text-dim",
-      hexToRgba(
-        autoText,
-        0.65,
-        bgLuminance ? "#4b5563" : "rgba(243, 244, 246, 0.62)",
-      ),
-    );
   } else {
     const text = cleanColor(s.themeTextColor);
     if (text) {
@@ -251,6 +281,20 @@ export function applyThemeVars(s = {}) {
         "--lq-text-dim",
         hexToRgba(text, 0.65, "rgba(243, 244, 246, 0.62)"),
       );
+    }
+    if (presetSurface) {
+      root.style.setProperty("--bg-secondary", presetSurface.bgSecondary);
+      root.style.setProperty("--bg-tertiary", presetSurface.bgTertiary);
+      root.style.setProperty("--border", presetSurface.border);
+      root.style.setProperty("--glass-border", presetSurface.glassBorder);
+      root.style.setProperty("--text-muted", presetSurface.textMuted);
+      root.style.setProperty("--lq-tint", presetSurface.lqTint);
+      root.style.setProperty("--lq-tint-deep", presetSurface.lqTintDeep);
+      root.style.setProperty("--lq-rim-hi", presetSurface.lqRimHi);
+      root.style.setProperty("--lq-rim-lo", presetSurface.lqRimLo);
+      root.style.setProperty("--lq-shadow", presetSurface.shadow);
+    } else if (s.themePreset !== undefined) {
+      root.style.removeProperty("--lq-shadow");
     }
   }
   if (detectedMode || s.glassMaterial) {
@@ -292,8 +336,8 @@ export function applyThemeVars(s = {}) {
     );
   }
   if (s.themePreset !== undefined) {
-    // Lets a preset carry its own touches in CSS (see the Cosmic block in index.css).
-    if (s.themePreset && s.themePreset !== "custom") {
+    // Allowlist-checked preset marker so CSS skins in styles/themes.css apply safely.
+    if (isValidPresetId(s.themePreset)) {
       root.setAttribute("data-theme-preset", s.themePreset);
     } else {
       root.removeAttribute("data-theme-preset");
