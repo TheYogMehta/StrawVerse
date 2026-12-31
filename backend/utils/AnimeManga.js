@@ -6,7 +6,8 @@ const fs = require("fs");
 
 const HLSLogger = require("./logger");
 const { logger } = require("./AppLogger");
-const { providerFetch } = require("./settings");
+const { providerFetch, settingfetch } = require("./settings");
+const { languageOrder, getEpisodeChoice, applyDubLanguage } = require("./dubLanguage");
 const { getHeaders } = require("./proxyHeaders");
 const { queryAll, queryOne, run } = require("./db");
 const { sanitizeFolderName, getDownloadsFolder } = require("./DirectoryMaker");
@@ -289,8 +290,24 @@ async function fetchEpisodeSources(provider, episodeId, category = null) {
     cleanEpisodeId = cleanEpisodeId.slice(0, -suffixMatch[0].length);
   }
 
+  // Dub: the user's languages in order (this episode's choice, the default, the fallbacks)
+  const isDub = String(category || "").toLowerCase() === "dub";
+  let dubOrder = [];
+  if (isDub) {
+    try {
+      const config = await settingfetch();
+      dubOrder = languageOrder({
+        choice: getEpisodeChoice(provider.provider_name, cleanEpisodeId),
+        preferred: config?.DubLanguage,
+        fallback: config?.DubFallback ?? ["hi", "en"],
+      });
+    } catch (_) {
+      dubOrder = ["hi", "en"];
+    }
+  }
+
   const cacheKey = CreateHashKey(
-    `animeepisodesources_${provider.provider_name}_${cleanEpisodeId}_${category ? String(category).toLowerCase() : "all"}`,
+    `animeepisodesources_${provider.provider_name}_${cleanEpisodeId}_${category ? String(category).toLowerCase() : "all"}_${dubOrder.join(",")}`,
   );
 
   let sources = cache.get(cacheKey);
@@ -307,6 +324,7 @@ async function fetchEpisodeSources(provider, episodeId, category = null) {
     sources = await provider.provider.fetchEpisodeSources(
       cleanEpisodeId,
       category,
+      ...(isDub ? [{ languages: dubOrder }] : []),
     );
     if (sources) {
       cache.set(cacheKey, sources, 60);
@@ -341,7 +359,7 @@ async function fetchEpisodeSources(provider, episodeId, category = null) {
     }
   }
 
-  return sources;
+  return isDub ? applyDubLanguage(sources, dubOrder) : sources;
 }
 
 //====================================== Manga ================================

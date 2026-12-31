@@ -1095,6 +1095,8 @@ async function downloadEpisodeByQuality(
 
     const extractSources = (srcObj, prefSubDub) => {
       if (!srcObj) return [];
+      // The episode has none of the user's dub languages: nothing, rather than another language
+      if (Array.isArray(srcObj.dubLanguages) && !srcObj.dubLanguage) return [];
       if (
         prefSubDub &&
         Array.isArray(srcObj[prefSubDub]?.sources) &&
@@ -1156,6 +1158,8 @@ async function downloadEpisodeByQuality(
     // same EP number, and retry sources once with the fresh episode id.
     if (
       (!sourcesList || sourcesList.length === 0) &&
+      // An episode without the user's dub languages is not a stale id
+      !(Array.isArray(sourcesArray?.dubLanguages) && !sourcesArray.dubLanguage) &&
       malid &&
       episodeNumber !== undefined &&
       episodeNumber !== null
@@ -1200,6 +1204,9 @@ async function downloadEpisodeByQuality(
     }
 
     if (!sourcesList || sourcesList.length === 0) {
+      if (sourcesArray?.message && Array.isArray(sourcesArray.dubLanguages)) {
+        throw new Error(`NO_SOURCES_AVAILABLE: ${sourcesArray.message}`);
+      }
       const provName =
         provider?.provider_name || config?.Animeprovider || "provider";
       throw new Error(
