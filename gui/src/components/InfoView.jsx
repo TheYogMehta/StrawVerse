@@ -447,8 +447,12 @@ export default function InfoView({
   const firstEpisodeId = episodeIdsKey.split("\n")[0];
   // The backend keeps the choice (every player and download asks it): show what it has when the page opens
   useEffect(() => {
-    if (!dubLanguageOptions.length || !details?.provider || !firstEpisodeId) return;
-    const query = new URLSearchParams({ provider: details.provider, episodeId: firstEpisodeId });
+    if (!dubLanguageOptions.length || !details?.provider || !firstEpisodeId)
+      return;
+    const query = new URLSearchParams({
+      provider: details.provider,
+      episodeId: firstEpisodeId,
+    });
     fetch(`/api/dub-language/choice?${query}`)
       .then((r) => r.json())
       .then((d) => setDubChoice(d?.language || ""))
@@ -2884,7 +2888,7 @@ export default function InfoView({
     chosenSubtitles = null,
     useAudioTrackPills = false,
     probedSubtitleTracks = [],
-    miruroDownloadPref = null,
+    trackDownloadPref = null,
   }) => {
     const isAnime = type === "Anime" || type === "Movies";
     const singleMulti = singleItem ? "Single" : "Multi";
@@ -2897,22 +2901,22 @@ export default function InfoView({
             ? Array.isArray(chosenLang)
               ? chosenLang
               : [chosenLang]
-            : miruroDownloadPref?.audio || ["Japanese"],
+            : trackDownloadPref?.audio || ["Japanese"],
           subtitles: Array.isArray(chosenSubtitles)
             ? chosenSubtitles
-            : miruroDownloadPref?.subtitles || ["English"],
+            : trackDownloadPref?.subtitles || ["English"],
         };
         try {
           if (window.sharedStateAPI?.updateSetting) {
             await window.sharedStateAPI.updateSetting(
-              "miruro_download_pref",
+              "track_download_pref",
               nextPref,
             );
           } else {
             await fetch("/api/settings/update", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ miruro_download_pref: nextPref }),
+              body: JSON.stringify({ track_download_pref: nextPref }),
             });
           }
         } catch (_) {}
@@ -3103,17 +3107,19 @@ export default function InfoView({
       if (availableLangs.length === 0) availableLangs.push("sub");
 
       let defaultQuality = "1080p";
-      let miruroDownloadPref = null;
+      let trackDownloadPref = null;
       try {
         if (window.sharedStateAPI?.getSettings) {
           const sRes = await window.sharedStateAPI.getSettings([
             "quality",
+            "track_download_pref",
             "miruro_download_pref",
           ]);
           if (sRes?.settings?.quality) defaultQuality = sRes.settings.quality;
-          if (sRes?.settings?.miruro_download_pref) {
-            miruroDownloadPref = sRes.settings.miruro_download_pref;
-          }
+          trackDownloadPref =
+            sRes?.settings?.track_download_pref ||
+            sRes?.settings?.miruro_download_pref ||
+            null;
         }
       } catch (_) {}
 
@@ -3224,8 +3230,8 @@ export default function InfoView({
           label: t.label,
           lang: (t.lang || "").toLowerCase(),
         }));
-        const savedAudios = Array.isArray(miruroDownloadPref?.audio)
-          ? miruroDownloadPref.audio.map((a) => String(a).trim().toLowerCase())
+        const savedAudios = Array.isArray(trackDownloadPref?.audio)
+          ? trackDownloadPref.audio.map((a) => String(a).trim().toLowerCase())
           : [];
         const matchedSaved =
           savedAudios.length > 0
@@ -3255,10 +3261,8 @@ export default function InfoView({
         selectedLangDefault = langOptions[0].value;
       }
 
-      const savedSubs = Array.isArray(miruroDownloadPref?.subtitles)
-        ? miruroDownloadPref.subtitles.map((s) =>
-            String(s).trim().toLowerCase(),
-          )
+      const savedSubs = Array.isArray(trackDownloadPref?.subtitles)
+        ? trackDownloadPref.subtitles.map((s) => String(s).trim().toLowerCase())
         : null;
       const matchedSavedSub =
         savedSubs !== null
@@ -3300,7 +3304,7 @@ export default function InfoView({
         selectedSub: selectedSubDefault,
         selectedQuality: selectedQualityDefault,
         probedSubtitleTracks,
-        miruroDownloadPref,
+        trackDownloadPref,
       });
     } catch (err) {
       console.error(err);
@@ -8417,7 +8421,7 @@ export default function InfoView({
                         : null,
                     useAudioTrackPills: modal.useAudioTrackPills,
                     probedSubtitleTracks: modal.probedSubtitleTracks,
-                    miruroDownloadPref: modal.miruroDownloadPref,
+                    trackDownloadPref: modal.trackDownloadPref,
                   });
                 }}
               >
