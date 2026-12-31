@@ -24,7 +24,7 @@
     "mediabunny": "1.66.8",
     "node-cache": "^5.1.2",
     "winston": "^3.19.0",
-    "ws": "^8.23.3"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.0.0",
