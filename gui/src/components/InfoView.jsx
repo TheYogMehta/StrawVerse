@@ -146,8 +146,22 @@ export default function InfoView({
     useState(propLocalMalProvider);
   const [details, setDetails] = useState(null);
 
+  const isOpaqueId = (val) => {
+    const s = String(val || "").trim();
+    if (!s) return true;
+    if (!isNaN(Number(s))) return true;
+    if (
+      /^(?:[a-z]{1,6}-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        s,
+      )
+    )
+      return true;
+    if (/^[0-9a-f]{16,}$/i.test(s)) return true;
+    return false;
+  };
+
   const [mappingSearchQuery, setMappingSearchQuery] = useState(
-    propTitle || propId || "",
+    propTitle || (!isOpaqueId(propId) ? propId : "") || "",
   );
   const [mappingResults, setMappingResults] = useState([]);
   const [isSearchingMapping, setIsSearchingMapping] = useState(false);
@@ -263,9 +277,12 @@ export default function InfoView({
     if (type === "Movies") return;
     if (details && details.error) {
       const initialQ =
-        propTitle || (id && isNaN(Number(id)) ? String(id) : "") || "";
+        details?.title ||
+        propTitle ||
+        (!isOpaqueId(id) ? String(id) : "") ||
+        "";
+      setMappingSearchQuery(initialQ);
       if (initialQ) {
-        setMappingSearchQuery(initialQ);
         if (notFoundMode === "providers") {
           handleProviderSearch(initialQ);
         } else {

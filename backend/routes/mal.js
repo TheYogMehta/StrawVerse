@@ -279,11 +279,13 @@ router.post("/api/mal/link", async (req, res) => {
         status: metadata.status || null,
       };
 
+      const { isTrustedProvider } = require("../utils/mappingUpdater");
       if (
         targetMalID &&
         cleanProv &&
         cleanProv !== "local" &&
-        cleanProv !== "local source"
+        cleanProv !== "local source" &&
+        (await isTrustedProvider(cleanProv))
       ) {
         const { sendWsRpc } = require("../utils/wsClient");
         if (MalID) {
