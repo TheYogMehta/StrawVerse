@@ -3801,10 +3801,32 @@ router.post(
                   ? AnimeInfo.newUuid
                   : null;
               if (!newId || newId === lookupId) {
+                let healTitle = data.title || req.body?.title || req.query?.title || null;
+                let healMalId = data.malid || null;
+                if ((!healTitle || !healMalId) && global.mappingDb) {
+                  try {
+                    if (healMalId) {
+                      const mRow = await global.mappingDb
+                        .prepare("SELECT title FROM anime WHERE malid = ? LIMIT 1")
+                        .get(healMalId);
+                      if (mRow?.title) healTitle = healTitle || mRow.title;
+                    } else {
+                      const pRow = await global.mappingDb
+                        .prepare(
+                          "SELECT a.title, a.malid FROM pahe p JOIN anime a ON a.malid = p.malid WHERE p.id = ? OR p.uuid = ? LIMIT 1",
+                        )
+                        .get(lookupId, lookupId);
+                      if (pRow) {
+                        healTitle = healTitle || pRow.title;
+                        healMalId = healMalId || pRow.malid;
+                      }
+                    }
+                  } catch (_) {}
+                }
                 newId = await healProviderId(Animeprovider, {
                   oldId: lookupId,
-                  title: data.title,
-                  malid: data.malid,
+                  title: healTitle,
+                  malid: healMalId,
                 });
               }
               if (newId && newId !== lookupId) {

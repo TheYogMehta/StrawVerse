@@ -105,6 +105,8 @@ async function ensureMappingTablesExist() {
         uid TEXT PRIMARY KEY,
         malid INTEGER UNIQUE,
         anilist_id INTEGER,
+        mal_ids TEXT,
+        anilist_ids TEXT,
         title TEXT,
         type TEXT,
         episodes INTEGER,
@@ -115,6 +117,8 @@ async function ensureMappingTablesExist() {
         livechart_id TEXT UNIQUE,
         has_mapping INTEGER DEFAULT 0,
         genres TEXT,
+        studios TEXT,
+        source TEXT,
         score REAL DEFAULT 0,
         popularity INTEGER DEFAULT 0
       );
@@ -123,16 +127,35 @@ async function ensureMappingTablesExist() {
         malid INTEGER UNIQUE,
         anilist_id INTEGER,
         mangabaka_id INTEGER,
+        mal_ids TEXT,
+        anilist_ids TEXT,
+        mangabaka_ids TEXT,
         title TEXT,
         type TEXT,
         chapters INTEGER,
         volumes INTEGER,
         status TEXT,
+        season TEXT,
+        year INTEGER,
         image_url TEXT,
         has_mapping INTEGER DEFAULT 0,
         genres TEXT,
+        authors TEXT,
+        artists TEXT,
+        demographic TEXT,
         score REAL DEFAULT 0,
         popularity INTEGER DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS manga_relations (
+        malid INTEGER,
+        anilist_id INTEGER,
+        mangabaka_id INTEGER,
+        related_malid INTEGER,
+        related_anilist_id INTEGER,
+        related_mangabaka_id INTEGER,
+        relation_type TEXT,
+        sort_key INTEGER NOT NULL DEFAULT 99999,
+        edited_at INTEGER DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS titles (
         malid INTEGER,
@@ -186,6 +209,30 @@ async function ensureMappingTablesExist() {
         );
       }
       mappingSchemaEnsured = true;
+    } catch (_) {}
+
+    try {
+      for (const tbl of ["anime", "manga"]) {
+        const cols = new Set(
+          ((await mappingQueryAll(`PRAGMA table_info("${tbl}")`)) || []).map((c) => c.name),
+        );
+        if (cols.size > 0) {
+          if (!cols.has("mal_ids")) await mappingExec(`ALTER TABLE "${tbl}" ADD COLUMN mal_ids TEXT;`);
+          if (!cols.has("anilist_ids")) await mappingExec(`ALTER TABLE "${tbl}" ADD COLUMN anilist_ids TEXT;`);
+          if (tbl === "anime") {
+            if (!cols.has("studios")) await mappingExec(`ALTER TABLE anime ADD COLUMN studios TEXT;`);
+            if (!cols.has("source")) await mappingExec(`ALTER TABLE anime ADD COLUMN source TEXT;`);
+          }
+          if (tbl === "manga") {
+            if (!cols.has("mangabaka_ids")) await mappingExec(`ALTER TABLE manga ADD COLUMN mangabaka_ids TEXT;`);
+            if (!cols.has("season")) await mappingExec(`ALTER TABLE manga ADD COLUMN season TEXT;`);
+            if (!cols.has("year")) await mappingExec(`ALTER TABLE manga ADD COLUMN year INTEGER;`);
+            if (!cols.has("authors")) await mappingExec(`ALTER TABLE manga ADD COLUMN authors TEXT;`);
+            if (!cols.has("artists")) await mappingExec(`ALTER TABLE manga ADD COLUMN artists TEXT;`);
+            if (!cols.has("demographic")) await mappingExec(`ALTER TABLE manga ADD COLUMN demographic TEXT;`);
+          }
+        }
+      }
     } catch (_) {}
 
     // Migrate existing anime/manga tables to uid PK if needed so malid=NULL entries can sync

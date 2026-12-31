@@ -2889,6 +2889,7 @@ export default function InfoView({
     useAudioTrackPills = false,
     probedSubtitleTracks = [],
     trackDownloadPref = null,
+    dubLanguage = null,
   }) => {
     const isAnime = type === "Anime" || type === "Movies";
     const singleMulti = singleItem ? "Single" : "Multi";
@@ -2900,11 +2901,11 @@ export default function InfoView({
           audio: useAudioTrackPills
             ? Array.isArray(chosenLang)
               ? chosenLang
-              : [chosenLang]
-            : trackDownloadPref?.audio || ["Japanese"],
-          subtitles: Array.isArray(chosenSubtitles)
-            ? chosenSubtitles
-            : trackDownloadPref?.subtitles || ["English"],
+              : chosenLang
+                ? [chosenLang]
+                : []
+            : trackDownloadPref?.audio || [],
+          subtitles: Array.isArray(chosenSubtitles) ? chosenSubtitles : [],
         };
         try {
           if (window.sharedStateAPI?.updateSetting) {
@@ -2922,6 +2923,7 @@ export default function InfoView({
         } catch (_) {}
       }
 
+      const effectiveLang = dubLanguage ? "dub" : chosenLang;
       let bodyData = {};
       if (singleItem) {
         bodyData = {
@@ -2933,9 +2935,10 @@ export default function InfoView({
           malid: details?.malid || details?.MalID,
           ...(isAnime
             ? {
-                subdub: chosenLang,
+                subdub: effectiveLang,
                 quality: chosenQuality,
                 selectedSubtitles: chosenSubtitles,
+                ...(dubLanguage ? { dubLanguage } : {}),
               }
             : {}),
           season:
@@ -2994,9 +2997,10 @@ export default function InfoView({
           malid: details?.malid || details?.MalID,
           ...(isAnime
             ? {
-                SubDub: chosenLang,
+                SubDub: effectiveLang,
                 quality: chosenQuality,
                 selectedSubtitles: chosenSubtitles,
+                ...(dubLanguage ? { dubLanguage } : {}),
               }
             : {}),
         };
@@ -3229,6 +3233,7 @@ export default function InfoView({
           value: t.label,
           label: t.label,
           lang: (t.lang || "").toLowerCase(),
+          isDubSource: Boolean(t.isDubSource),
         }));
         const savedAudios = Array.isArray(trackDownloadPref?.audio)
           ? trackDownloadPref.audio.map((a) => String(a).trim().toLowerCase())
@@ -8409,6 +8414,9 @@ export default function InfoView({
                 onValueChange={() => {
                   const modal = downloadOptionsModal;
                   setDownloadOptionsModal(null);
+                  const selectedOpt = (modal.langOptions || []).find(
+                    (o) => o.value === modal.selectedLang,
+                  );
                   submitDownloadRequest({
                     singleItem: modal.singleItem,
                     chosenLang: modal.useAudioTrackPills
@@ -8422,6 +8430,9 @@ export default function InfoView({
                     useAudioTrackPills: modal.useAudioTrackPills,
                     probedSubtitleTracks: modal.probedSubtitleTracks,
                     trackDownloadPref: modal.trackDownloadPref,
+                    dubLanguage: selectedOpt?.isDubSource
+                      ? selectedOpt.lang || selectedOpt.value
+                      : null,
                   });
                 }}
               >

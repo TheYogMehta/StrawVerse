@@ -904,13 +904,22 @@ async function searchLocalMetadata({
               const uniq = [...new Set(ids)].slice(0, fetchLimit * 2);
               if (uniq.length === 0) return [];
               const placeholders = uniq.map(() => "?").join(",");
+              const jsonCol =
+                col === "malid"
+                  ? "mal_ids"
+                  : col === "anilist_id"
+                    ? "anilist_ids"
+                    : "mangabaka_ids";
               return (
                 (await mappingQueryAll(
                   `SELECT ${cols} FROM ${table}
-                   WHERE ${idCol} IS NOT NULL AND ${col} IN (${placeholders})
+                   WHERE ${idCol} IS NOT NULL AND (
+                     ${col} IN (${placeholders})
+                     OR EXISTS (SELECT 1 FROM json_each(COALESCE(${jsonCol}, '[]')) WHERE value IN (${placeholders}))
+                   )
                    ORDER BY malid IS NOT NULL DESC, popularity DESC, score DESC
                    LIMIT ?`,
-                  [...uniq, fetchLimit],
+                  [...uniq, ...uniq, fetchLimit],
                 )) || []
               );
             };
