@@ -176,7 +176,7 @@
     "jszip": "^3.10.1",
     "node-cache": "^5.1.2",
     "winston": "^3.19.0",
-    "ws": "^8.23.3"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "electron": "^42.11.16",
@@ -187,7 +187,7 @@
     "undici": "^6.27.0 || ^7.27.3",
     "form-data": "^4.0.6",
     "builder-util-runtime": "^9.7.0",
-    "js-yaml": "^4.3.2",
+    "js-yaml": "^4.3.3",
     "tar": "^8.1.4"
   },
   "allowScripts": {
