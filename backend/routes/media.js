@@ -44,6 +44,7 @@ const {
 const ImageCacheManager = require("../utils/ImageCacheManager");
 const { getHeaders } = require("../utils/proxyHeaders");
 const { tmdbList, tmdbInfo, isTmdbId } = require("../utils/tmdb");
+const { setEpisodeChoice, getEpisodeChoice } = require("../utils/dubLanguage");
 const {
   addSubtitleRenditions,
   subtitlePlaylist,
@@ -2457,9 +2458,10 @@ async function getUniqueProviderList(
     }
   }
 
-  const missingInDb = results.filter(
-    (it) => it.image === "/images/image-404.png",
-  );
+  const missingInDb =
+    provider === "pahe"
+      ? []
+      : results.filter((it) => it.image === "/images/image-404.png");
   if (missingInDb.length > 0) {
     setImmediate(async () => {
       try {
@@ -3854,10 +3856,32 @@ router.post(
                   ? AnimeInfo.newUuid
                   : null;
               if (!newId || newId === lookupId) {
+                let healTitle = data.title || req.body?.title || req.query?.title || null;
+                let healMalId = data.malid || null;
+                if ((!healTitle || !healMalId) && global.mappingDb) {
+                  try {
+                    if (healMalId) {
+                      const mRow = await global.mappingDb
+                        .prepare("SELECT title FROM anime WHERE malid = ? LIMIT 1")
+                        .get(healMalId);
+                      if (mRow?.title) healTitle = healTitle || mRow.title;
+                    } else {
+                      const pRow = await global.mappingDb
+                        .prepare(
+                          "SELECT a.title, a.malid FROM pahe p JOIN anime a ON a.malid = p.malid WHERE p.id = ? OR p.uuid = ? LIMIT 1",
+                        )
+                        .get(lookupId, lookupId);
+                      if (pRow) {
+                        healTitle = healTitle || pRow.title;
+                        healMalId = healMalId || pRow.malid;
+                      }
+                    }
+                  } catch (_) {}
+                }
                 newId = await healProviderId(Animeprovider, {
                   oldId: lookupId,
-                  title: data.title,
-                  malid: data.malid,
+                  title: healTitle,
+                  malid: healMalId,
                 });
               }
               if (newId && newId !== lookupId) {
@@ -4123,36 +4147,42 @@ router.post(
                   } catch (_) {}
 
                   try {
-                    const { sendWsRpc } = require("../utils/wsClient");
-                    sendWsRpc(
-                      "unmapped_report",
-                      {
-                        id: targetId,
-                        provider: targetProvider,
-                        media_type: "Anime",
-                        name: validAnimeTitle,
-                        image_url:
-                          unmappedData.image_url ||
-                          unmappedData.image ||
-                          data.image_url ||
-                          null,
-                        type: unmappedData.type || data.type || "TV",
-                        episodes:
-                          cleanEpCount(unmappedData.episodes) ||
-                          cleanEpCount(data.episodes) ||
-                          (data.totalEpisodes
-                            ? String(data.totalEpisodes)
-                            : null),
-                        status: unmappedData.status || data.status || "Unknown",
-                        season: unmappedData.season || data.season || null,
-                        year: unmappedData.year
-                          ? parseInt(unmappedData.year, 10)
-                          : data.year
-                            ? parseInt(data.year, 10)
-                            : null,
-                      },
-                      5000,
-                    ).catch(() => {});
+                    const {
+                      isTrustedProvider,
+                    } = require("../utils/mappingUpdater");
+                    if (await isTrustedProvider(targetProvider)) {
+                      const { sendWsRpc } = require("../utils/wsClient");
+                      sendWsRpc(
+                        "unmapped_report",
+                        {
+                          id: targetId,
+                          provider: targetProvider,
+                          media_type: "Anime",
+                          name: validAnimeTitle,
+                          image_url:
+                            unmappedData.image_url ||
+                            unmappedData.image ||
+                            data.image_url ||
+                            null,
+                          type: unmappedData.type || data.type || "TV",
+                          episodes:
+                            cleanEpCount(unmappedData.episodes) ||
+                            cleanEpCount(data.episodes) ||
+                            (data.totalEpisodes
+                              ? String(data.totalEpisodes)
+                              : null),
+                          status:
+                            unmappedData.status || data.status || "Unknown",
+                          season: unmappedData.season || data.season || null,
+                          year: unmappedData.year
+                            ? parseInt(unmappedData.year, 10)
+                            : data.year
+                              ? parseInt(data.year, 10)
+                              : null,
+                        },
+                        5000,
+                      ).catch(() => {});
+                    }
                   } catch (_) {}
                 }
               },
@@ -4175,6 +4205,10 @@ router.post(
               reportMapping: async (mappingReport) => {
                 if (!mappingReport) return;
                 try {
+                  const {
+                    isTrustedProvider,
+                  } = require("../utils/mappingUpdater");
+                  if (!(await isTrustedProvider(targetProvider))) return;
                   const { sendWsRpc } = require("../utils/wsClient");
                   await sendWsRpc("pahe_report", mappingReport, 5000);
                 } catch (_) {}
@@ -4428,38 +4462,43 @@ router.post(
                       } catch (_) {}
 
                       try {
-                        const { sendWsRpc } = require("../utils/wsClient");
-                        sendWsRpc(
-                          "unmapped_report",
-                          {
-                            id: targetId,
-                            provider: targetProvider,
-                            media_type: "Manga",
-                            name: validMangaTitle,
-                            image_url:
-                              unmappedData.image_url ||
-                              unmappedData.image ||
-                              data.image_url ||
-                              null,
-                            type: unmappedData.type || data.type || "Manga",
-                            episodes:
-                              cleanEpCount(unmappedData.episodes) ||
-                              cleanEpCount(unmappedData.chapters) ||
-                              cleanEpCount(data.chapters) ||
-                              (data.totalChapters
-                                ? String(data.totalChapters)
-                                : null),
-                            status:
-                              unmappedData.status || data.status || "Unknown",
-                            season: unmappedData.season || null,
-                            year: unmappedData.year
-                              ? parseInt(unmappedData.year, 10)
-                              : data.year
-                                ? parseInt(data.year, 10)
-                                : null,
-                          },
-                          5000,
-                        ).catch(() => {});
+                        const {
+                          isTrustedProvider,
+                        } = require("../utils/mappingUpdater");
+                        if (await isTrustedProvider(targetProvider)) {
+                          const { sendWsRpc } = require("../utils/wsClient");
+                          sendWsRpc(
+                            "unmapped_report",
+                            {
+                              id: targetId,
+                              provider: targetProvider,
+                              media_type: "Manga",
+                              name: validMangaTitle,
+                              image_url:
+                                unmappedData.image_url ||
+                                unmappedData.image ||
+                                data.image_url ||
+                                null,
+                              type: unmappedData.type || data.type || "Manga",
+                              episodes:
+                                cleanEpCount(unmappedData.episodes) ||
+                                cleanEpCount(unmappedData.chapters) ||
+                                cleanEpCount(data.chapters) ||
+                                (data.totalChapters
+                                  ? String(data.totalChapters)
+                                  : null),
+                              status:
+                                unmappedData.status || data.status || "Unknown",
+                              season: unmappedData.season || null,
+                              year: unmappedData.year
+                                ? parseInt(unmappedData.year, 10)
+                                : data.year
+                                  ? parseInt(data.year, 10)
+                                  : null,
+                            },
+                            5000,
+                          ).catch(() => {});
+                        }
                       } catch (_) {}
                     }
                   },
@@ -4903,32 +4942,38 @@ router.post(
                       data.year ? parseInt(data.year, 10) : null,
                     );
 
-                  const { sendWsRpc } = require("../utils/wsClient");
-                  sendWsRpc(
-                    "unmapped_report",
-                    {
-                      id: String(id),
-                      provider: targetProvider,
-                      media_type: AnimeManga,
-                      name: reportTitle,
-                      image_url: data.image_url || data.image || null,
-                      type:
-                        data.type || (AnimeManga === "Anime" ? "TV" : "Manga"),
-                      episodes:
-                        cleanEpCount(data.episodes) ||
-                        cleanEpCount(data.chapters) ||
-                        (data.totalEpisodes
-                          ? String(data.totalEpisodes)
-                          : null) ||
-                        (data.totalChapters
-                          ? String(data.totalChapters)
-                          : null),
-                      status: data.status || "Unknown",
-                      season: data.season || null,
-                      year: data.year ? parseInt(data.year, 10) : null,
-                    },
-                    5000,
-                  ).catch(() => {});
+                  const {
+                    isTrustedProvider,
+                  } = require("../utils/mappingUpdater");
+                  if (await isTrustedProvider(targetProvider)) {
+                    const { sendWsRpc } = require("../utils/wsClient");
+                    sendWsRpc(
+                      "unmapped_report",
+                      {
+                        id: String(id),
+                        provider: targetProvider,
+                        media_type: AnimeManga,
+                        name: reportTitle,
+                        image_url: data.image_url || data.image || null,
+                        type:
+                          data.type ||
+                          (AnimeManga === "Anime" ? "TV" : "Manga"),
+                        episodes:
+                          cleanEpCount(data.episodes) ||
+                          cleanEpCount(data.chapters) ||
+                          (data.totalEpisodes
+                            ? String(data.totalEpisodes)
+                            : null) ||
+                          (data.totalChapters
+                            ? String(data.totalChapters)
+                            : null),
+                        status: data.status || "Unknown",
+                        season: data.season || null,
+                        year: data.year ? parseInt(data.year, 10) : null,
+                      },
+                      5000,
+                    ).catch(() => {});
+                  }
                 }
               }
             } catch (_) {}
@@ -5566,6 +5611,11 @@ router.post("/api/watch", async (req, res) => {
           rawSources = [...subSrcs, ...dubSrcs, ...hsubSrcs];
         }
 
+        // The episode has none of the user's dub languages: nothing, rather than another language
+        if (Array.isArray(sourcesArray.dubLanguages) && !sourcesArray.dubLanguage) {
+          rawSources = [];
+        }
+
         const isHSub = (s) =>
           s.isHsub ||
           s.type === "hsub" ||
@@ -5660,6 +5710,35 @@ router.post("/api/watch", async (req, res) => {
     res.status(200).json({
       sources: [],
     });
+  }
+});
+
+// The dub language picked on the episode page for these episodes; an empty language goes back to the Settings order
+router.post("/api/dub-language/choice", async (req, res) => {
+  try {
+    const { provider = null, episodeIds = [], language = "" } = req.body || {};
+    const Animeprovider = await providerFetch("Anime", provider);
+    const name = Animeprovider?.provider_name;
+    if (!name) return res.status(400).json({ error: true, message: "Unknown provider" });
+    // The same id fetchEpisodeSources looks up: without a -sub/-dub suffix
+    for (const id of [].concat(episodeIds).slice(0, 5000)) {
+      setEpisodeChoice(name, String(id ?? "").replace(/-(sub|dub|hsub|both)$/, ""), language);
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: true, message: err.message });
+  }
+});
+
+// The dub language picked for an episode ("" when none), so the episode page shows the real choice
+router.get("/api/dub-language/choice", async (req, res) => {
+  try {
+    const Animeprovider = await providerFetch("Anime", req.query.provider || null);
+    const name = Animeprovider?.provider_name;
+    const id = String(req.query.episodeId || "").replace(/-(sub|dub|hsub|both)$/, "");
+    res.json({ language: name && id ? getEpisodeChoice(name, id) : "" });
+  } catch (err) {
+    res.status(500).json({ error: true, message: err.message });
   }
 });
 
@@ -6170,20 +6249,38 @@ router.get("/api/image", async (req, res) => {
           } catch (_) {}
         }
 
-        // Fire-and-forget report to server over WebSocket RPC
-        const { sendWsRpc } = require("../utils/wsClient");
-        sendWsRpc(
-          "mal_broken_image",
-          {
-            malid,
-            url: decodedUrl,
-            title,
-            type: mediaType,
-          },
-          5000,
-        ).catch((rErr) => {
+        // Ask server for updated image URL (returns immediately if DB already has a newer URL, or auto-heals)
+        try {
+          const { sendWsRpc } = require("../utils/wsClient");
+          const rpcRes = await sendWsRpc(
+            "mal_broken_image",
+            {
+              malid,
+              url: decodedUrl,
+              title,
+              type: mediaType,
+            },
+            5000,
+          );
+          const healedUrl = rpcRes?.data?.image_url;
+          if (
+            healedUrl &&
+            typeof healedUrl === "string" &&
+            healedUrl !== decodedUrl
+          ) {
+            if (global.mappingDb && malid) {
+              try {
+                const tbl = mediaType === "manga" ? "manga" : "anime";
+                await global.mappingDb
+                  .prepare(`UPDATE ${tbl} SET image_url = ? WHERE malid = ?`)
+                  .run(healedUrl, malid);
+              } catch (_) {}
+            }
+            return res.redirect(302, healedUrl);
+          }
+        } catch (rErr) {
           logger.debug(`Failed to report broken MAL image: ${rErr.message}`);
-        });
+        }
       }
 
       const p404 = get404PlaceholderPath();
@@ -7162,7 +7259,7 @@ router.get("/api/mapping/search/:type", async (req, res) => {
         (await mappingQueryAll(
           `SELECT DISTINCT a.malid, a.image_url, COALESCE(a.title, t.title) AS title
            FROM anime a
-           LEFT JOIN anime_titles t ON a.malid = t.malid
+           LEFT JOIN titles t ON a.malid = t.malid
            WHERE a.title LIKE ? OR t.title LIKE ?
            ORDER BY (CASE WHEN LOWER(a.title) = LOWER(?) THEN 0 WHEN LOWER(a.title) LIKE ? THEN 1 ELSE 2 END), a.malid DESC
            LIMIT ?`,

@@ -284,21 +284,6 @@ export function applyThemeVars(s = {}) {
         ),
       );
     }
-    root.style.setProperty("--text-main", autoText);
-    root.style.setProperty("--md-sys-color-on-surface", autoText);
-    root.style.setProperty("--lq-text", autoText);
-    root.style.setProperty(
-      "--text-muted",
-      hexToRgba(autoText, 0.68, bgLuminance ? "#4b5563" : "#9ca3af"),
-    );
-    root.style.setProperty(
-      "--lq-text-dim",
-      hexToRgba(
-        autoText,
-        0.65,
-        bgLuminance ? "#4b5563" : "rgba(243, 244, 246, 0.62)",
-      ),
-    );
   } else {
     const text = cleanColor(s.themeTextColor);
     if (text) {

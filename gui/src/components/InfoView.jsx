@@ -71,6 +71,18 @@ import {
 import "./css/InfoView.css";
 import "./css/InfoEnrichment.css";
 
+// Dub language names as extensions list them, to the codes they tag their sources with
+const DUB_LANGUAGE_CODES = {
+  hindi: "hi",
+  tamil: "ta",
+  telugu: "te",
+  english: "en",
+  bengali: "bn",
+  malayalam: "ml",
+  kannada: "kn",
+  marathi: "mr",
+};
+
 const getItemLangs = (item, details, dubSelect) => {
   let langs = [];
   if (Array.isArray(item.langs) && item.langs.length > 0) {
@@ -214,8 +226,22 @@ export default function InfoView({
       ? enrichmentState.data
       : null;
 
+  const isOpaqueId = (val) => {
+    const s = String(val || "").trim();
+    if (!s) return true;
+    if (!isNaN(Number(s))) return true;
+    if (
+      /^(?:[a-z]{1,6}-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        s,
+      )
+    )
+      return true;
+    if (/^[0-9a-f]{16,}$/i.test(s)) return true;
+    return false;
+  };
+
   const [mappingSearchQuery, setMappingSearchQuery] = useState(
-    propTitle || propId || "",
+    propTitle || (!isOpaqueId(propId) ? propId : "") || "",
   );
   const [mappingResults, setMappingResults] = useState([]);
   const [isSearchingMapping, setIsSearchingMapping] = useState(false);
@@ -331,9 +357,12 @@ export default function InfoView({
     if (type === "Movies") return;
     if (details && details.error) {
       const initialQ =
-        propTitle || (id && isNaN(Number(id)) ? String(id) : "") || "";
+        details?.title ||
+        propTitle ||
+        (!isOpaqueId(id) ? String(id) : "") ||
+        "";
+      setMappingSearchQuery(initialQ);
       if (initialQ) {
-        setMappingSearchQuery(initialQ);
         if (notFoundMode === "providers") {
           handleProviderSearch(initialQ);
         } else {
@@ -487,6 +516,53 @@ export default function InfoView({
     },
     [type, id, setInfoViewState],
   );
+  // The dub language picked here for this title's episodes ("" = the Settings order)
+  const [dubChoice, setDubChoice] = useState("");
+  // Offered when the extension lists the title's dub languages (hasOtherLanguages / otherLanguages)
+  const dubLanguageOptions = useMemo(() => {
+    if (!details?.hasOtherLanguages) return [];
+    const names = [
+      ...(details?.hasDub ? ["English"] : []),
+      ...(Array.isArray(details?.otherLanguages) ? details.otherLanguages : []),
+    ];
+    const options = [{ value: "", label: "Default language" }];
+    for (const name of names) {
+      const code = DUB_LANGUAGE_CODES[String(name).trim().toLowerCase()];
+      if (code && !options.some((o) => o.value === code)) {
+        options.push({ value: code, label: String(name).trim() });
+      }
+    }
+    return options.length > 1 ? options : [];
+  }, [details?.hasOtherLanguages, details?.hasDub, details?.otherLanguages]);
+  const episodeIdsKey = episodesOrChapters
+    .map((ep) => ep?.id)
+    .filter(Boolean)
+    .join("\n");
+  const firstEpisodeId = episodeIdsKey.split("\n")[0];
+  // The backend keeps the choice (every player and download asks it): show what it has when the page opens
+  useEffect(() => {
+    if (!dubLanguageOptions.length || !details?.provider || !firstEpisodeId)
+      return;
+    const query = new URLSearchParams({
+      provider: details.provider,
+      episodeId: firstEpisodeId,
+    });
+    fetch(`/api/dub-language/choice?${query}`)
+      .then((r) => r.json())
+      .then((d) => setDubChoice(d?.language || ""))
+      .catch(() => {});
+  }, [dubLanguageOptions.length, details?.provider, firstEpisodeId]);
+  const postDubChoice = (language) =>
+    apiPost("/api/dub-language/choice", {
+      provider: details?.provider,
+      episodeIds: episodeIdsKey.split("\n"),
+      language,
+    }).catch(() => {});
+  // A picked language also covers episodes loaded later (next page, another season)
+  useEffect(() => {
+    if (!dubChoice || !details?.provider || !episodeIdsKey) return;
+    postDubChoice(dubChoice);
+  }, [dubChoice, details?.provider, episodeIdsKey]);
   const [rangeInput, setRangeInput] = useState("");
   const [lastClickedId, setLastClickedId] = useState(null);
   const [isRangeInputInvalid, setIsRangeInputInvalid] = useState(false);
@@ -2958,7 +3034,8 @@ export default function InfoView({
     chosenSubtitles = null,
     useAudioTrackPills = false,
     probedSubtitleTracks = [],
-    miruroDownloadPref = null,
+    trackDownloadPref = null,
+    dubLanguage = null,
   }) => {
     const isAnime = type === "Anime" || type === "Movies";
     const singleMulti = singleItem ? "Single" : "Multi";
@@ -2970,28 +3047,29 @@ export default function InfoView({
           audio: useAudioTrackPills
             ? Array.isArray(chosenLang)
               ? chosenLang
-              : [chosenLang]
-            : miruroDownloadPref?.audio || ["Japanese"],
-          subtitles: Array.isArray(chosenSubtitles)
-            ? chosenSubtitles
-            : miruroDownloadPref?.subtitles || ["English"],
+              : chosenLang
+                ? [chosenLang]
+                : []
+            : trackDownloadPref?.audio || [],
+          subtitles: Array.isArray(chosenSubtitles) ? chosenSubtitles : [],
         };
         try {
           if (window.sharedStateAPI?.updateSetting) {
             await window.sharedStateAPI.updateSetting(
-              "miruro_download_pref",
+              "track_download_pref",
               nextPref,
             );
           } else {
             await fetch("/api/settings/update", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ miruro_download_pref: nextPref }),
+              body: JSON.stringify({ track_download_pref: nextPref }),
             });
           }
         } catch (_) {}
       }
 
+      const effectiveLang = dubLanguage ? "dub" : chosenLang;
       let bodyData = {};
       if (singleItem) {
         bodyData = {
@@ -3003,9 +3081,10 @@ export default function InfoView({
           malid: details?.malid || details?.MalID,
           ...(isAnime
             ? {
-                subdub: chosenLang,
+                subdub: effectiveLang,
                 quality: chosenQuality,
                 selectedSubtitles: chosenSubtitles,
+                ...(dubLanguage ? { dubLanguage } : {}),
               }
             : {}),
           season:
@@ -3064,9 +3143,10 @@ export default function InfoView({
           malid: details?.malid || details?.MalID,
           ...(isAnime
             ? {
-                SubDub: chosenLang,
+                SubDub: effectiveLang,
                 quality: chosenQuality,
                 selectedSubtitles: chosenSubtitles,
+                ...(dubLanguage ? { dubLanguage } : {}),
               }
             : {}),
         };
@@ -3177,17 +3257,19 @@ export default function InfoView({
       if (availableLangs.length === 0) availableLangs.push("sub");
 
       let defaultQuality = "1080p";
-      let miruroDownloadPref = null;
+      let trackDownloadPref = null;
       try {
         if (window.sharedStateAPI?.getSettings) {
           const sRes = await window.sharedStateAPI.getSettings([
             "quality",
+            "track_download_pref",
             "miruro_download_pref",
           ]);
           if (sRes?.settings?.quality) defaultQuality = sRes.settings.quality;
-          if (sRes?.settings?.miruro_download_pref) {
-            miruroDownloadPref = sRes.settings.miruro_download_pref;
-          }
+          trackDownloadPref =
+            sRes?.settings?.track_download_pref ||
+            sRes?.settings?.miruro_download_pref ||
+            null;
         }
       } catch (_) {}
 
@@ -3297,9 +3379,10 @@ export default function InfoView({
           value: t.label,
           label: t.label,
           lang: (t.lang || "").toLowerCase(),
+          isDubSource: Boolean(t.isDubSource),
         }));
-        const savedAudios = Array.isArray(miruroDownloadPref?.audio)
-          ? miruroDownloadPref.audio.map((a) => String(a).trim().toLowerCase())
+        const savedAudios = Array.isArray(trackDownloadPref?.audio)
+          ? trackDownloadPref.audio.map((a) => String(a).trim().toLowerCase())
           : [];
         const matchedSaved =
           savedAudios.length > 0
@@ -3329,10 +3412,8 @@ export default function InfoView({
         selectedLangDefault = langOptions[0].value;
       }
 
-      const savedSubs = Array.isArray(miruroDownloadPref?.subtitles)
-        ? miruroDownloadPref.subtitles.map((s) =>
-            String(s).trim().toLowerCase(),
-          )
+      const savedSubs = Array.isArray(trackDownloadPref?.subtitles)
+        ? trackDownloadPref.subtitles.map((s) => String(s).trim().toLowerCase())
         : null;
       const matchedSavedSub =
         savedSubs !== null
@@ -3374,7 +3455,7 @@ export default function InfoView({
         selectedSub: selectedSubDefault,
         selectedQuality: selectedQualityDefault,
         probedSubtitleTracks,
-        miruroDownloadPref,
+        trackDownloadPref,
       });
     } catch (err) {
       console.error(err);
@@ -6434,6 +6515,21 @@ export default function InfoView({
                     menuClassName="u-style-45"
                   />
                 )}
+
+              {dubSelect === "dub" && dubLanguageOptions.length > 0 && (
+                <Dropdown
+                  value={dubChoice}
+                  onChange={(language) => {
+                    setDubChoice(language);
+                    // Back to Default: clear it (the effect above only sends a picked language)
+                    if (!language) postDubChoice("");
+                  }}
+                  options={dubLanguageOptions}
+                  className="u-style-46"
+                  triggerClassName="u-style-44"
+                  menuClassName="u-style-45"
+                />
+              )}
             </div>
 
             {/* Action buttons if online provider is available */}
@@ -8368,6 +8464,9 @@ export default function InfoView({
                 onValueChange={() => {
                   const modal = downloadOptionsModal;
                   setDownloadOptionsModal(null);
+                  const selectedOpt = (modal.langOptions || []).find(
+                    (o) => o.value === modal.selectedLang,
+                  );
                   submitDownloadRequest({
                     singleItem: modal.singleItem,
                     chosenLang: modal.useAudioTrackPills
@@ -8380,7 +8479,10 @@ export default function InfoView({
                         : null,
                     useAudioTrackPills: modal.useAudioTrackPills,
                     probedSubtitleTracks: modal.probedSubtitleTracks,
-                    miruroDownloadPref: modal.miruroDownloadPref,
+                    trackDownloadPref: modal.trackDownloadPref,
+                    dubLanguage: selectedOpt?.isDubSource
+                      ? selectedOpt.lang || selectedOpt.value
+                      : null,
                   });
                 }}
               >

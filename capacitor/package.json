@@ -14,7 +14,7 @@
     "@capacitor/browser": "^6.0.4",
     "@capacitor/core": "^6.2.0",
     "@capacitor/ios": "^6.2.4",
-    "axios": "^1.22.0",
+    "axios": "^1.23.0",
     "capacitor-nodejs": "https://github.com/hampoelz/capacitor-nodejs/releases/download/v1.0.0-beta.8/capacitor-nodejs.tgz",
     "cheerio": "^1.2.0",
     "express": "^5.2.1",

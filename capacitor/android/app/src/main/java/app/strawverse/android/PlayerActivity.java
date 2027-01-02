@@ -1544,7 +1544,9 @@ public class PlayerActivity extends Activity {
             applyPreferredSubtitleLanguage();
 
             if (sourcesArray.length() == 0) {
-                showErrorAndFinish("No video sources found for this episode.");
+                // The backend says why, e.g. none of the user's dub languages is available
+                String reason = data.optString("message", "");
+                showErrorAndFinish(reason.isEmpty() ? "No video sources found for this episode." : reason);
                 return;
             }
 

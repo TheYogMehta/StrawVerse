@@ -373,6 +373,16 @@ async function settingfetch() {
       changes = true;
     }
 
+    if (!config?.hasOwnProperty("DubLanguage")) {
+      config.DubLanguage = "";
+      changes = true;
+    }
+
+    if (!config?.hasOwnProperty("DubFallback")) {
+      config.DubFallback = ["hi", "en"];
+      changes = true;
+    }
+
     if (!config?.hasOwnProperty("subFontSize")) {
       config.subFontSize = 46;
       changes = true;
@@ -514,6 +524,8 @@ async function SettingsLoad() {
             upscalePreset: "off",
             forceHighPerformanceGpu: false,
             preferredSubtitleLanguages: ["English"],
+            DubLanguage: "",
+            DubFallback: ["hi", "en"],
             jellyfinCompatibility: false,
             animeNamingScheme: "default",
             mangaNamingScheme: "default",
@@ -590,6 +602,14 @@ async function SettingsLoad() {
 
     if (config && !config.hasOwnProperty("preferredSubtitleLanguages")) {
       config.preferredSubtitleLanguages = ["English"];
+    }
+
+    if (config && !config.hasOwnProperty("DubLanguage")) {
+      config.DubLanguage = "";
+    }
+
+    if (config && !config.hasOwnProperty("DubFallback")) {
+      config.DubFallback = ["hi", "en"];
     }
 
     if (config && !config.hasOwnProperty("mediaServerNaming")) {

@@ -626,12 +626,14 @@ router.post("/api/tracker/link", async (req, res) => {
       }
 
       // Report provider mapping to server when we have both provider + MAL ID
+      const { isTrustedProvider } = require("../utils/mappingUpdater");
       const { sendWsRpc } = require("../utils/wsClient");
       if (
         resolvedMal &&
         cleanProv &&
         cleanProv !== "local" &&
-        cleanProv !== "local source"
+        cleanProv !== "local source" &&
+        (await isTrustedProvider(cleanProv))
       ) {
         sendWsRpc("create_mapping", {
           malid: resolvedMal,

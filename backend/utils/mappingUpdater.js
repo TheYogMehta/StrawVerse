@@ -1,5 +1,7 @@
 const fs = require("fs");
 const path = require("path");
+const zlib = require("zlib");
+const crypto = require("crypto");
 const axios = require("axios");
 const http = require("http");
 const https = require("https");
@@ -17,12 +19,15 @@ const {
   mappingRun,
   mappingExec,
   batchRun,
+  closeDb,
+  openDb,
   queryAll,
   queryOne,
   run,
 } = require("./db");
 const {
   getOSName,
+  getUserDataPath,
   sanitizeFolderName,
   hasLocalMediaFiles,
 } = require("./constants");
@@ -53,7 +58,10 @@ async function dropAllTriggers() {
   }
 }
 
+let mappingSchemaEnsured = false;
+
 async function ensureMappingTablesExist() {
+  if (mappingSchemaEnsured) return;
   try {
     await mappingExec(`
       DROP TABLE IF EXISTS mapping_changelog;
@@ -97,6 +105,8 @@ async function ensureMappingTablesExist() {
         uid TEXT PRIMARY KEY,
         malid INTEGER UNIQUE,
         anilist_id INTEGER,
+        mal_ids TEXT,
+        anilist_ids TEXT,
         title TEXT,
         type TEXT,
         episodes INTEGER,
@@ -107,6 +117,8 @@ async function ensureMappingTablesExist() {
         livechart_id TEXT UNIQUE,
         has_mapping INTEGER DEFAULT 0,
         genres TEXT,
+        studios TEXT,
+        source TEXT,
         score REAL DEFAULT 0,
         popularity INTEGER DEFAULT 0
       );
@@ -115,18 +127,37 @@ async function ensureMappingTablesExist() {
         malid INTEGER UNIQUE,
         anilist_id INTEGER,
         mangabaka_id INTEGER,
+        mal_ids TEXT,
+        anilist_ids TEXT,
+        mangabaka_ids TEXT,
         title TEXT,
         type TEXT,
         chapters INTEGER,
         volumes INTEGER,
         status TEXT,
+        season TEXT,
+        year INTEGER,
         image_url TEXT,
         has_mapping INTEGER DEFAULT 0,
         genres TEXT,
+        authors TEXT,
+        artists TEXT,
+        demographic TEXT,
         score REAL DEFAULT 0,
         popularity INTEGER DEFAULT 0
       );
-      CREATE TABLE IF NOT EXISTS anime_titles (
+      CREATE TABLE IF NOT EXISTS manga_relations (
+        malid INTEGER,
+        anilist_id INTEGER,
+        mangabaka_id INTEGER,
+        related_malid INTEGER,
+        related_anilist_id INTEGER,
+        related_mangabaka_id INTEGER,
+        relation_type TEXT,
+        sort_key INTEGER NOT NULL DEFAULT 99999,
+        edited_at INTEGER DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS titles (
         malid INTEGER,
         anilist_id INTEGER,
         mangabaka_id INTEGER,
@@ -135,23 +166,72 @@ async function ensureMappingTablesExist() {
         title TEXT NOT NULL,
         normalized_title TEXT NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS idx_anime_titles_norm ON anime_titles(normalized_title);
-      CREATE INDEX IF NOT EXISTS idx_anime_titles_mal ON anime_titles(malid);
+      CREATE INDEX IF NOT EXISTS idx_titles_norm ON titles(normalized_title);
+      CREATE INDEX IF NOT EXISTS idx_titles_mal ON titles(malid);
     `);
+
+    try {
+      const legacyAT = await mappingQueryOne(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='anime_titles'",
+      );
+      if (legacyAT) {
+        const curCnt =
+          (await mappingQueryOne("SELECT COUNT(*) AS c FROM titles"))?.c || 0;
+        if (curCnt === 0) {
+          await mappingExec("DROP TABLE IF EXISTS titles;");
+          await mappingExec("ALTER TABLE anime_titles RENAME TO titles;");
+          await mappingExec(
+            "CREATE INDEX IF NOT EXISTS idx_titles_norm ON titles(normalized_title); CREATE INDEX IF NOT EXISTS idx_titles_mal ON titles(malid);",
+          );
+        } else {
+          await mappingExec("DROP TABLE IF EXISTS anime_titles;");
+        }
+        await mappingRun(
+          "UPDATE OR IGNORE sync_versions SET table_name = 'titles' WHERE table_name = 'anime_titles'",
+        );
+        await mappingRun(
+          "DELETE FROM sync_versions WHERE table_name = 'anime_titles'",
+        );
+      }
+    } catch (_) {}
 
     try {
       const idxRows =
         (await mappingQueryAll(
-          "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='anime_titles' AND name IN ('idx_anime_titles_uniq', 'idx_anime_titles_malid', 'idx_anime_titles_normalized', 'idx_anime_titles_anilist', 'idx_anime_titles_mangabaka')",
+          "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='titles' AND name IN ('idx_titles_uniq', 'idx_titles_malid', 'idx_titles_normalized', 'idx_titles_anilist', 'idx_titles_mangabaka')",
         )) || [];
       if (idxRows.length > 0) {
         for (const r of idxRows) {
           await mappingExec(`DROP INDEX IF EXISTS "${r.name}";`);
         }
-        await mappingExec("VACUUM;");
         logger.info(
-          `[mappingUpdater] Dropped ${idxRows.length} redundant anime_titles index(es) and vacuumed mapping.db.`,
+          `[mappingUpdater] Dropped ${idxRows.length} redundant titles index(es).`,
         );
+      }
+      mappingSchemaEnsured = true;
+    } catch (_) {}
+
+    try {
+      for (const tbl of ["anime", "manga"]) {
+        const cols = new Set(
+          ((await mappingQueryAll(`PRAGMA table_info("${tbl}")`)) || []).map((c) => c.name),
+        );
+        if (cols.size > 0) {
+          if (!cols.has("mal_ids")) await mappingExec(`ALTER TABLE "${tbl}" ADD COLUMN mal_ids TEXT;`);
+          if (!cols.has("anilist_ids")) await mappingExec(`ALTER TABLE "${tbl}" ADD COLUMN anilist_ids TEXT;`);
+          if (tbl === "anime") {
+            if (!cols.has("studios")) await mappingExec(`ALTER TABLE anime ADD COLUMN studios TEXT;`);
+            if (!cols.has("source")) await mappingExec(`ALTER TABLE anime ADD COLUMN source TEXT;`);
+          }
+          if (tbl === "manga") {
+            if (!cols.has("mangabaka_ids")) await mappingExec(`ALTER TABLE manga ADD COLUMN mangabaka_ids TEXT;`);
+            if (!cols.has("season")) await mappingExec(`ALTER TABLE manga ADD COLUMN season TEXT;`);
+            if (!cols.has("year")) await mappingExec(`ALTER TABLE manga ADD COLUMN year INTEGER;`);
+            if (!cols.has("authors")) await mappingExec(`ALTER TABLE manga ADD COLUMN authors TEXT;`);
+            if (!cols.has("artists")) await mappingExec(`ALTER TABLE manga ADD COLUMN artists TEXT;`);
+            if (!cols.has("demographic")) await mappingExec(`ALTER TABLE manga ADD COLUMN demographic TEXT;`);
+          }
+        }
       }
     } catch (_) {}
 
@@ -649,7 +729,7 @@ async function applySyncResponseInternal(data) {
           }
         }
 
-        // Handle explicit deletions in delta responses
+        // Handle explicit deletions in delta responses (server-driven only)
         const deletedIds = Array.isArray(tableData.deleted)
           ? tableData.deleted
           : Array.isArray(tableData.deletedIds)
@@ -658,17 +738,41 @@ async function applySyncResponseInternal(data) {
         if (deletedIds.length > 0 && type !== "snapshot") {
           hasChanges = true;
           const idCol =
-            tbl === "anime" || tbl === "manga" || tbl === "next_episodes"
-              ? "malid"
-              : "id";
+            tbl === "anime" || tbl === "manga"
+              ? "uid"
+              : tbl === "next_episodes"
+                ? "livechart_id"
+                : "id";
           const CHUNK = 200;
           for (let i = 0; i < deletedIds.length; i += CHUNK) {
-            const ops = deletedIds.slice(i, i + CHUNK).map((delId) => ({
-              sql: `DELETE FROM "${tbl}" WHERE "${idCol}" = ?`,
-              params: [delId],
-            }));
+            const ops = deletedIds.slice(i, i + CHUNK).map((delId) => {
+              if (tbl === "next_episodes" && String(delId).includes(":")) {
+                const idx = String(delId).lastIndexOf(":");
+                const lcId = String(delId).slice(0, idx);
+                const ep = Number(String(delId).slice(idx + 1));
+                return {
+                  sql: 'DELETE FROM "next_episodes" WHERE "livechart_id" = ? AND "episode" = ?',
+                  params: [lcId, ep],
+                };
+              }
+              return {
+                sql: `DELETE FROM "${tbl}" WHERE "${idCol}" = ?`,
+                params: [delId],
+              };
+            });
             await batchRun("mapping", ops);
           }
+        }
+
+        // Prune expired next_episodes locally (36h UTC epoch cutoff matching LiveChart.js)
+        if (tbl === "next_episodes") {
+          try {
+            const cutoffSec = Math.floor(Date.now() / 1000) - 36 * 3600;
+            await mappingRun(
+              "DELETE FROM next_episodes WHERE CAST(date AS INTEGER) > 0 AND CAST(date AS INTEGER) < ?",
+              [cutoffSec],
+            );
+          } catch (_) {}
         }
 
         // Update sync_versions for this table only once all paginated chunks are applied
@@ -944,9 +1048,206 @@ async function checkForMappingUpdates(force = false) {
   return syncInFlightPromise;
 }
 
-async function runCheckForMappingUpdates(force = false) {
+async function bootstrapMappingSnapshotIfFresh(forceReplace = false) {
+  if (process.env.NODEJS_MOBILE_DATA_DIR && !process.versions?.electron) {
+    return false;
+  }
+  try {
+    if (!forceReplace) {
+      const aCount = (
+        await mappingQueryOne("SELECT COUNT(*) as c FROM anime").catch(
+          () => null,
+        )
+      )?.c;
+      const mCount = (
+        await mappingQueryOne("SELECT COUNT(*) as c FROM manga").catch(
+          () => null,
+        )
+      )?.c;
+      if ((Number(aCount) || 0) > 0 || (Number(mCount) || 0) > 0) {
+        return false;
+      }
+    }
+
+    const manifestRes = await mappingClient.get(
+      `${MAPPING_API_BASE}/api/mapping/manifest`,
+      { timeout: 10000 },
+    );
+    const manifest = manifestRes?.data;
+    if (!manifest?.url || !manifest?.sha256) return false;
+
+    const downloadUrl = String(manifest.url).startsWith("http")
+      ? manifest.url
+      : `${MAPPING_API_BASE}${manifest.url.startsWith("/") ? "" : "/"}${manifest.url}`;
+
+    const userDataPath = getUserDataPath();
+    const mappingPath = path.join(userDataPath, "mapping.db");
+    const tmpDbPath = path.join(
+      userDataPath,
+      `mapping.snapshot.${Date.now()}.tmp`,
+    );
+
+    logger.info(
+      `[mappingUpdater] Bootstrapping fresh mapping.db from CDN snapshot v${manifest.version}...`,
+    );
+
+    const gzRes = await mappingClient.get(downloadUrl, {
+      responseType: "stream",
+      timeout: 120000,
+    });
+
+    const isZstd =
+      manifest.compression === "zstd" ||
+      String(downloadUrl).toLowerCase().endsWith(".zst");
+    if (isZstd && typeof zlib.createZstdDecompress !== "function") {
+      logger.warn(
+        "[mappingUpdater] Snapshot is zstd-compressed but runtime lacks zlib.createZstdDecompress; skipping snapshot.",
+      );
+      return false;
+    }
+
+    const hash = crypto.createHash("sha256");
+    await new Promise((resolve, reject) => {
+      const decompressor = isZstd
+        ? zlib.createZstdDecompress()
+        : zlib.createGunzip();
+      const out = fs.createWriteStream(tmpDbPath);
+
+      gzRes.data.on("data", (chunk) => hash.update(chunk));
+      gzRes.data.on("error", reject);
+      decompressor.on("error", reject);
+      out.on("error", reject);
+      out.on("finish", resolve);
+
+      gzRes.data.pipe(decompressor).pipe(out);
+    });
+
+    const actualSha = hash.digest("hex");
+    if (actualSha !== String(manifest.sha256).toLowerCase()) {
+      try {
+        fs.unlinkSync(tmpDbPath);
+      } catch (_) {}
+      throw new Error("Snapshot SHA-256 verification failed");
+    }
+
+    if (forceReplace) {
+      // Preserve small local tables (provider tables, unmapped_items, mapping_meta) into the pre-built
+      // snapshot DB before swapping files, avoiding a 2M+ row synchronous copy on the main thread.
+      const CORE_SNAPSHOT_TABLES = new Set([
+        "anime",
+        "manga",
+        "titles",
+        "anime_relations",
+        "sync_versions",
+        "sqlite_sequence",
+      ]);
+      const escapedSnap = tmpDbPath.replace(/'/g, "''");
+      await mappingExec(`ATTACH DATABASE '${escapedSnap}' AS snap_db;`);
+      try {
+        const localTables =
+          (await mappingQueryAll(
+            "SELECT name, sql FROM main.sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+          )) || [];
+        const snapTableSet = new Set(
+          (
+            (await mappingQueryAll(
+              "SELECT name FROM snap_db.sqlite_master WHERE type='table'",
+            )) || []
+          ).map((r) => r.name),
+        );
+
+        await mappingExec("BEGIN IMMEDIATE;");
+        for (const tbl of localTables) {
+          if (!tbl?.name || CORE_SNAPSHOT_TABLES.has(tbl.name)) continue;
+          if (!/^[a-zA-Z0-9_@.-]+$/.test(tbl.name)) continue;
+          if (!snapTableSet.has(tbl.name) && tbl.sql) {
+            const createSql = tbl.sql.replace(
+              /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?["'`]?([^"'`\s(]+)["'`]?/i,
+              `CREATE TABLE IF NOT EXISTS snap_db."${tbl.name.replace(/"/g, '""')}"`,
+            );
+            await mappingExec(createSql);
+          }
+          const localCols = (
+            (await mappingQueryAll(`PRAGMA main.table_info("${tbl.name}")`)) ||
+            []
+          ).map((c) => c.name);
+          const snapCols = new Set(
+            (
+              (await mappingQueryAll(
+                `PRAGMA snap_db.table_info("${tbl.name}")`,
+              )) || []
+            ).map((c) => c.name),
+          );
+          const commonCols = localCols.filter((c) => snapCols.has(c));
+          if (commonCols.length > 0) {
+            const colList = commonCols.map((c) => `"${c}"`).join(", ");
+            await mappingExec(
+              `DELETE FROM snap_db."${tbl.name}"; INSERT INTO snap_db."${tbl.name}" (${colList}) SELECT ${colList} FROM main."${tbl.name}";`,
+            );
+          }
+        }
+        await mappingExec(`
+          INSERT OR REPLACE INTO snap_db.sync_versions (table_name, timestamp, row_count)
+          SELECT table_name, timestamp, row_count FROM main.sync_versions
+          WHERE table_name NOT IN ('anime', 'manga', 'titles', 'anime_relations');
+          COMMIT;
+        `);
+      } catch (mergeErr) {
+        try {
+          await mappingExec("ROLLBACK;");
+        } catch (_) {}
+        try {
+          if (fs.existsSync(tmpDbPath)) fs.unlinkSync(tmpDbPath);
+        } catch (_) {}
+        throw mergeErr;
+      } finally {
+        try {
+          await mappingExec("DETACH DATABASE snap_db;");
+        } catch (_) {}
+      }
+    }
+
+    await closeDb("mapping");
+    try {
+      for (const suffix of ["-wal", "-shm"]) {
+        const aux = `${mappingPath}${suffix}`;
+        if (fs.existsSync(aux)) fs.unlinkSync(aux);
+      }
+      fs.renameSync(tmpDbPath, mappingPath);
+      mappingSchemaEnsured = false;
+    } finally {
+      await openDb("mapping");
+    }
+
+    try {
+      const snapVer = Number(manifest.version) || Date.now();
+      await mappingRun(
+        "UPDATE sync_versions SET timestamp = MAX(COALESCE(timestamp, 0), ?) WHERE table_name IN ('anime', 'manga', 'titles', 'anime_relations')",
+        [snapVer],
+      );
+    } catch (_) {}
+
+    logger.info(
+      `[mappingUpdater] Bootstrapped mapping.db from snapshot v${manifest.version}.`,
+    );
+    return true;
+  } catch (err) {
+    logger.warn(
+      `[mappingUpdater] Snapshot bootstrap skipped (${err.message}); falling back to delta sync.`,
+    );
+    return false;
+  }
+}
+
+async function runCheckForMappingUpdates(
+  force = false,
+  allowSnapshotRetry = true,
+) {
   logger.info("[mappingUpdater] Checking for mapping database updates...");
 
+  if (allowSnapshotRetry) {
+    await bootstrapMappingSnapshotIfFresh();
+  }
   await dropAllTriggers();
   await ensureMappingTablesExist();
 
@@ -975,7 +1276,7 @@ async function runCheckForMappingUpdates(force = false) {
   const tablesToSync = [
     "anime",
     "manga",
-    "anime_titles",
+    "titles",
     "next_episodes",
     "anime_relations",
     ...Array.from(installedProviders),
@@ -1003,7 +1304,7 @@ async function runCheckForMappingUpdates(force = false) {
     const isCoreTable =
       tbl === "anime" ||
       tbl === "manga" ||
-      tbl === "anime_titles" ||
+      tbl === "titles" ||
       tbl === "next_episodes" ||
       tbl === "anime_relations";
     const effectiveTs =
@@ -1049,11 +1350,15 @@ async function runCheckForMappingUpdates(force = false) {
   };
 
   const mainTables = { ...reqTables };
-  const animeTitlesReq = mainTables.anime_titles;
-  delete mainTables.anime_titles;
+  const animeTitlesReq = mainTables.titles;
+  delete mainTables.titles;
 
   for (const tbl of Object.keys(mainTables)) {
-    mainTables[tbl] = { ...mainTables[tbl], supportsPagination: true };
+    mainTables[tbl] = {
+      ...mainTables[tbl],
+      supportsPagination: true,
+      supportsKeyset: true,
+    };
   }
 
   // Collect installed extension versions (using higher of installed or already-notified version)
@@ -1110,6 +1415,18 @@ async function runCheckForMappingUpdates(force = false) {
     );
 
     if (res.data) {
+      if (res.data.snapshotRequired && allowSnapshotRetry) {
+        logger.info(
+          "[mappingUpdater] Local DB is older than server tombstone window; downloading latest CDN snapshot...",
+        );
+        const bootstrapped = await bootstrapMappingSnapshotIfFresh(true);
+        if (bootstrapped) {
+          return await runCheckForMappingUpdates(false, false);
+        }
+      }
+      if (Array.isArray(res.data.approvedProviders)) {
+        await saveApprovedProviders(res.data.approvedProviders);
+      }
       if (
         Array.isArray(res.data.extensionUpdates) &&
         res.data.extensionUpdates.length > 0
@@ -1134,10 +1451,11 @@ async function runCheckForMappingUpdates(force = false) {
       } else {
         const changed = await applySyncResponse(res.data);
 
-        // Drain any remaining paginated snapshot/delta pages
+        // Drain any remaining paginated snapshot/delta pages (keyset preferred, offset fallback)
         if (res.data.tables) {
           for (const [tbl, tData] of Object.entries(res.data.tables)) {
             let hasMore = Boolean(tData?.hasMore);
+            let nextRowId = Number(tData?.nextRowId) || 0;
             let nextOffset = Number(tData?.nextOffset) || 0;
             while (hasMore) {
               const pageRes = await fetchSyncViaWs(
@@ -1145,7 +1463,9 @@ async function runCheckForMappingUpdates(force = false) {
                   tables: {
                     [tbl]: {
                       ...(mainTables[tbl] || { timestamp: 0, count: 0 }),
-                      offset: nextOffset,
+                      ...(tData?.nextRowId !== undefined
+                        ? { lastRowId: nextRowId, supportsKeyset: true }
+                        : { offset: nextOffset }),
                       supportsPagination: true,
                     },
                   },
@@ -1158,6 +1478,7 @@ async function runCheckForMappingUpdates(force = false) {
               await applySyncResponse(pageRes.data);
               const pageData = pageRes.data.tables[tbl];
               hasMore = Boolean(pageData.hasMore);
+              nextRowId = Number(pageData.nextRowId) || nextRowId;
               nextOffset = Number(pageData.nextOffset) || 0;
             }
           }
@@ -1188,7 +1509,7 @@ async function runCheckForMappingUpdates(force = false) {
       // fall back to per-table sync so all other supported tables still update.
       let anyChanged = false;
       for (const tbl of tablesToSync) {
-        if (tbl === "anime_titles") continue;
+        if (tbl === "titles") continue;
         try {
           const singlePayload = {
             tables: { [tbl]: reqTables[tbl] },
@@ -1229,14 +1550,18 @@ async function runCheckForMappingUpdates(force = false) {
   if (animeTitlesReq) {
     try {
       let hasMore = true;
+      let nextRowId = 0;
       let nextOffset = 0;
+      let useKeyset = true;
       while (hasMore) {
         const titlesRes = await fetchSyncViaWs(
           {
             tables: {
-              anime_titles: {
+              titles: {
                 ...animeTitlesReq,
-                offset: nextOffset,
+                ...(useKeyset
+                  ? { lastRowId: nextRowId, supportsKeyset: true }
+                  : { offset: nextOffset }),
                 supportsPagination: true,
               },
             },
@@ -1245,7 +1570,7 @@ async function runCheckForMappingUpdates(force = false) {
           osName,
           30000,
         );
-        const tData = titlesRes?.data?.tables?.anime_titles;
+        const tData = titlesRes?.data?.tables?.titles;
         if (
           titlesRes?.data &&
           !(
@@ -1257,12 +1582,18 @@ async function runCheckForMappingUpdates(force = false) {
           await applySyncResponse(titlesRes.data);
         }
         hasMore = Boolean(tData?.hasMore);
-        nextOffset = Number(tData?.nextOffset) || 0;
+        if (tData?.nextRowId !== undefined) {
+          useKeyset = true;
+          nextRowId = Number(tData.nextRowId) || nextRowId;
+        } else {
+          useKeyset = false;
+          nextOffset = Number(tData?.nextOffset) || 0;
+        }
         if (!hasMore) break;
       }
     } catch (titlesErr) {
       logger.warn(
-        `[mappingUpdater] Skipping anime_titles sync: ${titlesErr.message}`,
+        `[mappingUpdater] Skipping titles sync: ${titlesErr.message}`,
       );
     }
   }
@@ -1485,7 +1816,7 @@ async function resolveFolderTrackerIds(folderName, mediaType, hasTitlesTable) {
           // First try exact normalized_title with matching year
           const exactYearRow = await mappingQueryOne(
             `SELECT t.malid, t.anilist_id, t.mangabaka_id, COALESCE(m.title, t.title) AS title
-             FROM anime_titles t
+             FROM titles t
              JOIN ${mappingTable} m ON (t.malid IS NOT NULL AND m.malid = t.malid)
              WHERE t.normalized_title = ?
                AND m.year = ?
@@ -1508,7 +1839,7 @@ async function resolveFolderTrackerIds(folderName, mediaType, hasTitlesTable) {
             norm.length >= 3
               ? (await mappingQueryAll(
                   `SELECT t.malid, t.anilist_id, t.mangabaka_id, t.normalized_title, COALESCE(m.title, t.title) AS title
-                   FROM anime_titles t
+                   FROM titles t
                    JOIN ${mappingTable} m ON (t.malid IS NOT NULL AND m.malid = t.malid)
                    WHERE t.normalized_title GLOB ?
                      AND m.year = ?
@@ -1530,7 +1861,7 @@ async function resolveFolderTrackerIds(folderName, mediaType, hasTitlesTable) {
 
         const row = await mappingQueryOne(
           `SELECT t.malid, t.anilist_id, t.mangabaka_id, COALESCE(m.title, t.title) AS title
-           FROM anime_titles t
+           FROM titles t
            LEFT JOIN ${mappingTable} m ON (t.malid IS NOT NULL AND m.malid = t.malid)
            WHERE t.normalized_title = ?
              AND (t.media_type = ? OR t.media_type IS NULL)
@@ -1593,7 +1924,7 @@ async function syncLibraryFoldersWithMapping(options = {}) {
   try {
     const config = await settingfetch();
     const hasTitlesRow = await mappingQueryOne(
-      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='anime_titles'",
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='titles'",
     );
     const hasTitlesTable = Boolean(hasTitlesRow);
     const downloadsRoot = await getDownloadsFolder();
@@ -2307,12 +2638,108 @@ async function syncLibraryIdsWithMapping() {
   }
 }
 
+async function saveApprovedProviders(list) {
+  const normalized = new Set(
+    (Array.isArray(list) ? list : [])
+      .map((x) =>
+        String(x || "")
+          .toLowerCase()
+          .trim(),
+      )
+      .filter(Boolean),
+  );
+  global.__approvedProvidersSet = normalized;
+  try {
+    if (global.mappingDb) {
+      await global.mappingDb
+        .prepare(
+          "INSERT OR REPLACE INTO mapping_meta (key, value) VALUES (?, ?)",
+        )
+        .run("approved_providers", JSON.stringify(Array.from(normalized)));
+    }
+  } catch (_) {}
+}
+
+async function getApprovedProvidersSet() {
+  if (global.__approvedProvidersSet instanceof Set) {
+    return global.__approvedProvidersSet;
+  }
+  const set = new Set();
+  try {
+    if (global.mappingDb) {
+      const row = await global.mappingDb
+        .prepare("SELECT value FROM mapping_meta WHERE key = ?")
+        .get("approved_providers");
+      if (row?.value) {
+        const arr = JSON.parse(row.value);
+        if (Array.isArray(arr)) {
+          for (const item of arr) {
+            const s = String(item || "")
+              .toLowerCase()
+              .trim();
+            if (s) set.add(s);
+          }
+        }
+      }
+    }
+  } catch (_) {}
+  global.__approvedProvidersSet = set;
+  return set;
+}
+
+async function isTrustedProvider(providerName) {
+  const raw = String(providerName || "").trim();
+  if (!raw) return false;
+  const lower = raw.toLowerCase();
+  if (lower === "local" || lower === "local source") return false;
+
+  const scraper =
+    global.Anime_providers?.[raw] ||
+    global.Manga_providers?.[raw] ||
+    global.Movies_providers?.[raw] ||
+    null;
+
+  const hasSlash = raw.includes("/");
+  const cleanName = (hasSlash ? raw.split("/").pop() : scraper?.name || raw)
+    .toLowerCase()
+    .trim();
+  const owner = (
+    hasSlash ? raw.split("/")[0].replace(/^@/, "") : scraper?.repoOwner || ""
+  )
+    .toLowerCase()
+    .trim();
+
+  if (!cleanName) return false;
+  if (owner === "theyogmehta") return true;
+
+  const approvedSet = await getApprovedProvidersSet();
+  if (owner) {
+    return approvedSet.has(`@${owner}/${cleanName}`);
+  }
+  // Legacy bare name: only trusted if an official TheYogMehta scraper is loaded under that name
+  // or if it matches an approved provider
+  if (
+    global.Anime_providers?.[cleanName]?.repoOwner?.toLowerCase() ===
+      "theyogmehta" ||
+    global.Manga_providers?.[cleanName]?.repoOwner?.toLowerCase() ===
+      "theyogmehta"
+  ) {
+    return true;
+  }
+  for (const entry of approvedSet) {
+    if (entry.endsWith(`/${cleanName}`)) return true;
+  }
+  return false;
+}
+
 module.exports = {
   checkForMappingUpdates,
+  applySyncResponse,
   syncExtensionMapping,
   healProviderEntries,
   cleanupExtensionMapping,
   ensureMappingTablesExist,
   syncLibraryFoldersWithMapping,
   unlinkAllLocalMappings,
+  isTrustedProvider,
 };

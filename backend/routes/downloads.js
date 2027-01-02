@@ -20,8 +20,88 @@ const { setKeyValue } = require("../utils/db");
 const { fetchEpisodeSources } = require("../utils/AnimeManga");
 const { providerFetch } = require("../utils/settings");
 const { getHeaders } = require("../utils/proxyHeaders");
+const { normalizeLanguage, setEpisodeChoice } = require("../utils/dubLanguage");
 
 const router = express.Router();
+
+const SHORT_CODE_MAP = {
+  japanese: "jp",
+  ja: "jp",
+  jpn: "jp",
+  english: "en",
+  eng: "en",
+  hindi: "hi",
+  hin: "hi",
+  tamil: "ta",
+  tam: "ta",
+  telugu: "te",
+  tel: "te",
+  chinese: "zh",
+  chi: "zh",
+  zho: "zh",
+  korean: "ko",
+  kor: "ko",
+  spanish: "es",
+  spa: "es",
+  portuguese: "pt",
+  por: "pt",
+  french: "fr",
+  fre: "fr",
+  fra: "fr",
+  german: "de",
+  ger: "de",
+  deu: "de",
+  italian: "it",
+  ita: "it",
+  russian: "ru",
+  rus: "ru",
+  arabic: "ar",
+  ara: "ar",
+  bengali: "bn",
+  ben: "bn",
+  malayalam: "ml",
+  mal: "ml",
+  kannada: "kn",
+  kan: "kn",
+  marathi: "mr",
+  mar: "mr",
+};
+
+function shortLangCode(name, lang) {
+  const cleaned = cleanAudioLabel(name, lang)
+    .replace(/\s+(?:by|from)\s+.*$/i, "")
+    .trim();
+  const rawLang = String(lang || "")
+    .trim()
+    .toLowerCase()
+    .split(/[-_]/)[0];
+  if (SHORT_CODE_MAP[rawLang]) return SHORT_CODE_MAP[rawLang];
+  if (/^[a-z]{2}$/.test(rawLang)) return rawLang;
+  const norm = normalizeLanguage(cleaned);
+  if (norm) return SHORT_CODE_MAP[norm] || norm.slice(0, 2);
+  const firstWord = cleaned.toLowerCase().replace(/[^a-z]/g, "");
+  if (SHORT_CODE_MAP[firstWord]) return SHORT_CODE_MAP[firstWord];
+  return firstWord.slice(0, 2) || rawLang.slice(0, 2) || "au";
+}
+
+function groupAndNumberTracks(tracks) {
+  const groups = new Map();
+  for (const t of tracks) {
+    const code = shortLangCode(t.name || t.label, t.lang);
+    if (!groups.has(code)) groups.set(code, []);
+    groups.get(code).push({ ...t, lang: code });
+  }
+  const out = [];
+  for (const [code, list] of groups.entries()) {
+    list.forEach((t, idx) => {
+      out.push({
+        ...t,
+        label: idx === 0 ? code : `${code} ${idx + 1}`,
+      });
+    });
+  }
+  return out;
+}
 
 function cleanAudioLabel(name, lang) {
   const cleaned = String(name || "")
@@ -56,16 +136,20 @@ router.post("/api/download/probe-audio", async (req, res) => {
     }
 
     const audioTracks = [];
-    const seenLabels = new Set();
     const subtitleTracks = [];
-    const seenSubLabels = new Set();
+    const seenSubUrls = new Set();
 
     const addSubtitleTrack = (rawName, rawLang, url = "") => {
       const label = cleanAudioLabel(rawName, rawLang);
-      const key = label.toLowerCase();
-      if (label && key !== "thumbnails" && !seenSubLabels.has(key)) {
-        seenSubLabels.add(key);
+      const key = `${label.toLowerCase()}|${url || ""}`;
+      if (
+        label &&
+        label.toLowerCase() !== "thumbnails" &&
+        !seenSubUrls.has(key)
+      ) {
+        seenSubUrls.add(key);
         subtitleTracks.push({
+          name: rawName || label,
           label,
           lang: String(rawLang || label).trim(),
           url: url || "",
@@ -124,9 +208,7 @@ router.post("/api/download/probe-audio", async (req, res) => {
             const name = nameMatch ? nameMatch[1] : "";
             const lang = langMatch ? langMatch[1] : "";
             const label = cleanAudioLabel(name, lang);
-            const key = label.toLowerCase();
-            if (label && !seenLabels.has(key)) {
-              seenLabels.add(key);
+            if (label) {
               audioTracks.push({
                 name: name || label,
                 label,
@@ -157,13 +239,43 @@ router.post("/api/download/probe-audio", async (req, res) => {
       }
     }
 
+    if (audioTracks.length === 0) {
+      const seenCodes = new Set();
+      for (const s of allSources) {
+        const rawCode =
+          normalizeLanguage(s?.language || s?.lang) ||
+          String(s?.language || s?.lang || "")
+            .trim()
+            .toLowerCase();
+        if (!rawCode) continue;
+        const code = shortLangCode(rawCode, rawCode);
+        if (!seenCodes.has(code)) {
+          seenCodes.add(code);
+          audioTracks.push({
+            name: code,
+            label: code,
+            lang: code,
+            isDefault: false,
+            isDubSource: true,
+          });
+        }
+      }
+    }
+
+    const groupedAudioTracks = groupAndNumberTracks(audioTracks);
+    const groupedSubtitleTracks = groupAndNumberTracks(subtitleTracks);
+
     const standardOrder = ["1080p", "720p", "480p", "360p"];
     const qualities = standardOrder.filter((q) => qualitySet.has(q));
     for (const q of qualitySet) {
       if (!qualities.includes(q)) qualities.push(q);
     }
 
-    return res.json({ audioTracks, qualities, subtitleTracks });
+    return res.json({
+      audioTracks: groupedAudioTracks,
+      qualities,
+      subtitleTracks: groupedSubtitleTracks,
+    });
   } catch (err) {
     logger.warn(`[probe-audio] Error: ${err.message}`);
     return res.json({ audioTracks: [], qualities: [] });
@@ -200,8 +312,17 @@ router.post("/api/download/:AnimeManga/:singleMulti", async (req, res) => {
         season = null,
         quality = null,
         selectedSubtitles = null,
+        dubLanguage = null,
       } = req.body;
       const targetEpId = ep && typeof ep === "object" ? ep.id : ep;
+      if (dubLanguage && (isAnime || isMovies) && targetEpId) {
+        const providerObj = await providerFetch(AnimeManga, provider).catch(
+          () => null,
+        );
+        const provName = providerObj?.provider_name || provider;
+        const cleanEp = String(targetEpId).replace(/-(sub|dub|hsub|both)$/, "");
+        if (provName) setEpisodeChoice(provName, cleanEp, dubLanguage);
+      }
       if (isMovies) {
         MessageData = await downloadMovieSingle(
           provider,
@@ -260,7 +381,25 @@ router.post("/api/download/:AnimeManga/:singleMulti", async (req, res) => {
         malid = null,
         quality = null,
         selectedSubtitles = null,
+        dubLanguage = null,
       } = req.body;
+      if (dubLanguage && (isAnime || isMovies) && Array.isArray(Episodes)) {
+        const providerObj = await providerFetch(AnimeManga, provider).catch(
+          () => null,
+        );
+        const provName = providerObj?.provider_name || provider;
+        if (provName) {
+          for (const item of Episodes) {
+            const rawEpId = item && typeof item === "object" ? item.id : item;
+            if (!rawEpId) continue;
+            const cleanEp = String(rawEpId).replace(
+              /-(sub|dub|hsub|both)$/,
+              "",
+            );
+            setEpisodeChoice(provName, cleanEp, dubLanguage);
+          }
+        }
+      }
       if (isMovies) {
         MessageData = await downloadMovieMulti(
           provider,

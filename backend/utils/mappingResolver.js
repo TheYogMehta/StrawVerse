@@ -28,7 +28,7 @@ async function getMappingProviders(
       if (global.mappingDb) {
         try {
           const tableRows = await mappingQueryAll(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('unmapped_items', 'provider_metadata', 'anime', 'manga', 'anime_titles', 'manga_titles', 'version_history', 'next_episodes', 'mapping_changelog', 'extension_settings', 'unlinked_mal_ids', 'custom_mappings', 'sync_history')",
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('unmapped_items', 'provider_metadata', 'anime', 'manga', 'titles', 'manga_titles', 'version_history', 'next_episodes', 'mapping_changelog', 'extension_settings', 'unlinked_mal_ids', 'custom_mappings', 'sync_history')",
           );
           if (tableRows && tableRows.length > 0) {
             for (const t of tableRows) {
@@ -870,12 +870,12 @@ async function searchLocalMetadata({
         )) || [];
     }
 
-    // 2. Search anime_titles (all languages & synonyms) using indexed prefix lookup
+    // 2. Search titles (all languages & synonyms) using indexed prefix lookup
     //    without an OR-join across 1.8M+ rows (which blocks the main thread).
     if (!isNumeric && rows.length < fetchLimit) {
       try {
         const hasTitlesTable = await mappingQueryOne(
-          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='anime_titles'",
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='titles'",
         );
         if (hasTitlesTable) {
           const mediaLabel = isManga ? "Manga" : "Anime";
@@ -884,7 +884,7 @@ async function searchLocalMetadata({
             const titleMatches =
               (await mappingQueryAll(
                 `SELECT malid, anilist_id, mangabaka_id
-                 FROM anime_titles
+                 FROM titles
                  WHERE normalized_title GLOB ?
                    AND (media_type = ? OR media_type IS NULL)
                  LIMIT ?`,
@@ -904,13 +904,22 @@ async function searchLocalMetadata({
               const uniq = [...new Set(ids)].slice(0, fetchLimit * 2);
               if (uniq.length === 0) return [];
               const placeholders = uniq.map(() => "?").join(",");
+              const jsonCol =
+                col === "malid"
+                  ? "mal_ids"
+                  : col === "anilist_id"
+                    ? "anilist_ids"
+                    : "mangabaka_ids";
               return (
                 (await mappingQueryAll(
                   `SELECT ${cols} FROM ${table}
-                   WHERE ${idCol} IS NOT NULL AND ${col} IN (${placeholders})
+                   WHERE ${idCol} IS NOT NULL AND (
+                     ${col} IN (${placeholders})
+                     OR EXISTS (SELECT 1 FROM json_each(COALESCE(${jsonCol}, '[]')) WHERE value IN (${placeholders}))
+                   )
                    ORDER BY malid IS NOT NULL DESC, popularity DESC, score DESC
                    LIMIT ?`,
-                  [...uniq, fetchLimit],
+                  [...uniq, ...uniq, fetchLimit],
                 )) || []
               );
             };

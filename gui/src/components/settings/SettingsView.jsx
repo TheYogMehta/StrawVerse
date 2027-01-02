@@ -58,23 +58,6 @@ const DiscordIcon = ({ size = 16, className = "" }) => (
   </svg>
 );
 
-const ALL_SUBTITLE_LANGUAGES = [
-  "English",
-  "Japanese",
-  "Spanish",
-  "French",
-  "German",
-  "Italian",
-  "Russian",
-  "Portuguese",
-  "Indonesian",
-  "Thai",
-  "Vietnamese",
-  "Chinese",
-  "Arabic",
-  "Hindi",
-];
-
 const SETTINGS_GROUPS = [
   {
     id: "preferences",
@@ -168,9 +151,6 @@ export default function SettingsView({
     DEFAULT_SUBTITLE_PROVIDERS,
   );
   const [mediaServerNaming, setMediaServerNaming] = useState(false);
-  const [preferredSubtitleLanguages, setPreferredSubtitleLanguages] = useState([
-    "English",
-  ]);
   const [imageCacheSizeLimit, setImageCacheSizeLimit] = useState(5);
   const [developerMode, setDeveloperMode] = useState(false);
   const [enableSubGenerator, setEnableSubGenerator] = useState(false);
@@ -1394,9 +1374,6 @@ export default function SettingsView({
         setSubtitleFormat(s.subtitleFormat || "vtt");
         setSubtitleProviders(joinProviders(s.subtitleProviderPriority));
         setMediaServerNaming(s.mediaServerNaming === true);
-        setPreferredSubtitleLanguages(
-          s.preferredSubtitleLanguages || ["English"],
-        );
         setSubFontSize(
           s.subFontSize !== undefined ? parseInt(s.subFontSize, 10) : 46,
         );
@@ -1676,11 +1653,6 @@ export default function SettingsView({
     if (mediaServerNaming !== (settings.mediaServerNaming === true))
       dirty.mediaServerNaming = mediaServerNaming;
     if (
-      JSON.stringify(preferredSubtitleLanguages) !==
-      JSON.stringify(settings.preferredSubtitleLanguages || ["English"])
-    )
-      dirty.preferredSubtitleLanguages = preferredSubtitleLanguages;
-    if (
       subFontSize !==
       (settings.subFontSize !== undefined
         ? parseInt(settings.subFontSize, 10)
@@ -1921,8 +1893,6 @@ export default function SettingsView({
       subtitleFormat !== (settings.subtitleFormat || "vtt") ||
       subtitleProviders !== joinProviders(settings.subtitleProviderPriority) ||
       mediaServerNaming !== (settings.mediaServerNaming === true) ||
-      JSON.stringify(preferredSubtitleLanguages) !==
-        JSON.stringify(settings.preferredSubtitleLanguages || ["English"]) ||
       subFontSize !==
         (settings.subFontSize !== undefined
           ? parseInt(settings.subFontSize, 10)
@@ -2028,7 +1998,6 @@ export default function SettingsView({
     subtitleFormat,
     subtitleProviders,
     mediaServerNaming,
-    preferredSubtitleLanguages,
     subFontSize,
     subColor,
     subBorderColor,
@@ -3605,110 +3574,6 @@ export default function SettingsView({
                     <h2 className="settings-section-title">
                       Subtitles & Audio
                     </h2>
-
-                    <div
-                      className="settings-row-item vertical-layout"
-                      style={{
-                        flexDirection: "column",
-                        alignItems: "flex-start",
-                        padding: "16px 0",
-                        borderBottom: "1px solid rgba(255, 255, 255, 0.05)",
-                      }}
-                    >
-                      <div
-                        className="settings-row-info"
-                        style={{ marginBottom: "12px" }}
-                      >
-                        <div className="settings-row-label">
-                          Preferred Subtitle Languages
-                        </div>
-                        <div className="settings-row-hint">
-                          Select which subtitle languages to load in player and
-                          download during batch downloads. Deselect all to
-                          disable automatic subtitle downloads. (English
-                          selected by default)
-                        </div>
-                      </div>
-                      <div
-                        className="settings-lang-actions"
-                        style={{
-                          display: "flex",
-                          gap: "8px",
-                          marginBottom: "12px",
-                        }}
-                      >
-                        <Button
-                          type="button"
-                          variant="accent"
-                          size="sm"
-                          onClick={() =>
-                            setPreferredSubtitleLanguages(
-                              ALL_SUBTITLE_LANGUAGES,
-                            )
-                          }
-                        >
-                          Select All
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="danger"
-                          size="sm"
-                          onClick={() => setPreferredSubtitleLanguages([])}
-                        >
-                          Deselect All
-                        </Button>
-                      </div>
-                      <div
-                        className="settings-lang-pills"
-                        style={{
-                          display: "flex",
-                          flexWrap: "wrap",
-                          gap: "8px",
-                          width: "100%",
-                        }}
-                      >
-                        {ALL_SUBTITLE_LANGUAGES.map((lang) => {
-                          const isSelected =
-                            preferredSubtitleLanguages.includes(lang);
-                          return (
-                            <Button
-                              key={lang}
-                              type="button"
-                              variant={isSelected ? "accent" : "glass"}
-                              size="sm"
-                              onClick={() => {
-                                if (isSelected) {
-                                  setPreferredSubtitleLanguages(
-                                    preferredSubtitleLanguages.filter(
-                                      (l) => l !== lang,
-                                    ),
-                                  );
-                                } else {
-                                  setPreferredSubtitleLanguages([
-                                    ...preferredSubtitleLanguages,
-                                    lang,
-                                  ]);
-                                }
-                              }}
-                            >
-                              {isSelected ? (
-                                <Check
-                                  size={12}
-                                  style={{
-                                    display: "inline-block",
-                                    verticalAlign: "-1px",
-                                    marginRight: "3px",
-                                  }}
-                                />
-                              ) : (
-                                "+ "
-                              )}
-                              {lang}
-                            </Button>
-                          );
-                        })}
-                      </div>
-                    </div>
 
                     <div className="settings-row-item">
                       <div className="settings-row-info">
