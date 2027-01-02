@@ -20,7 +20,7 @@ export default function LocalSubWarningModal({ onOpenSubSettings }) {
       <DialogContent className="max-w-md flex flex-col gap-3">
         <DialogTitle className="m3-title-large">
           This can put a lot of stress on your{" "}
-          {status?.device === "cuda" ? "GPU" : "CPU"}
+          {status?.device && status.device !== "cpu" ? "GPU" : "CPU"}
         </DialogTitle>
         <DialogDescription className="m3-body-medium">
           LocalInference is about to generate subtitles for a finished download.

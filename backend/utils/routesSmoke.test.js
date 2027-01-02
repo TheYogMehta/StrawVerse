@@ -35,4 +35,30 @@ test("backend routes load cleanly without syntax or module errors", (t) => {
       layer.handle.stack.some((sub) => sub.route?.path === "/api/info/items"),
   );
   assert.strictEqual(hasInfoItemsRoute, true);
+
+  const hasEnrichmentRoute = router.stack.some(
+    (layer) =>
+      layer.name === "router" &&
+      Array.isArray(layer.handle?.stack) &&
+      layer.handle.stack.some(
+        (sub) => sub.route?.path === "/api/media/enrichment",
+      ),
+  );
+  assert.strictEqual(hasEnrichmentRoute, true);
+
+  let resolveProviderCount = 0;
+  for (const layer of router.stack) {
+    if (layer.name === "router" && Array.isArray(layer.handle?.stack)) {
+      for (const sub of layer.handle.stack) {
+        if (sub.route?.path === "/api/movies/resolve-provider") {
+          resolveProviderCount++;
+        }
+      }
+    }
+  }
+  assert.strictEqual(
+    resolveProviderCount,
+    1,
+    `Expected /api/movies/resolve-provider to be registered once, found ${resolveProviderCount}`,
+  );
 });

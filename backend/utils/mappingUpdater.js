@@ -314,21 +314,33 @@ async function ensureMappingTablesExist() {
         )) || [];
       for (const ct of brokenChildren) {
         if (!ct?.name || !ct?.sql) continue;
+        // Rename CREATE TABLE target BEFORE replacing *_old references so the
+        // repair table name is never overwritten by the table reference fix.
         const fixedSql = ct.sql
           .replace(
-            new RegExp(`CREATE TABLE\\s+"?${ct.name}"?`, "i"),
+            new RegExp(`CREATE\\s+TABLE\\s+"?${ct.name}"?`, "i"),
             `CREATE TABLE "${ct.name}__repair"`,
           )
-          .replace(/anime_old/g, "anime")
-          .replace(/manga_old/g, "manga");
+          .replace(/\banime_old\b/g, "anime")
+          .replace(/\bmanga_old\b/g, "manga");
         await mappingExec(`
           PRAGMA foreign_keys = OFF;
           PRAGMA legacy_alter_table = ON;
+          DROP TABLE IF EXISTS "${ct.name}__repair";
           ${fixedSql};
           INSERT INTO "${ct.name}__repair" SELECT * FROM "${ct.name}";
           DROP TABLE "${ct.name}";
           ALTER TABLE "${ct.name}__repair" RENAME TO "${ct.name}";
         `);
+      }
+
+      // Drop leftover *_old temp tables after child FKs are repaired so FK
+      // constraints referencing *_old do not block cleanup.
+      if (existingTables.has("anime_old") && existingTables.has("anime")) {
+        await mappingExec("PRAGMA foreign_keys = OFF; DROP TABLE IF EXISTS anime_old;");
+      }
+      if (existingTables.has("manga_old") && existingTables.has("manga")) {
+        await mappingExec("PRAGMA foreign_keys = OFF; DROP TABLE IF EXISTS manga_old;");
       }
       await mappingExec(
         "PRAGMA legacy_alter_table = OFF; PRAGMA foreign_keys = ON;",
@@ -2726,6 +2738,7 @@ module.exports = {
   syncExtensionMapping,
   healProviderEntries,
   cleanupExtensionMapping,
+  ensureMappingTablesExist,
   syncLibraryFoldersWithMapping,
   unlinkAllLocalMappings,
   isTrustedProvider,

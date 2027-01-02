@@ -4,10 +4,11 @@ import { Field, FieldControl } from "@/components/ui/field";
 import Dropdown from "../common/Dropdown";
 
 export default function CatalogHeader({
+  viewName,
   provider,
   type,
-  discoverTab: _discoverTab,
-  onSubTabChange: _onSubTabChange,
+  discoverTab,
+  onSubTabChange,
   searchQuery,
   onSearchQueryChange,
   onSearchSubmit,
@@ -26,18 +27,42 @@ export default function CatalogHeader({
     { value: "Movies", label: "Movies & Series" },
   ];
 
+  const headerMode =
+    viewName ||
+    (provider === "local"
+      ? "home"
+      : provider === "provider"
+        ? "discover"
+        : "filters");
+
   return (
     <header className="catalog-header">
       <div className="header-left-section">
         <div className="header-title-group">
-          {provider === "local" && (
+          {headerMode === "home" && (
             <h1 className="catalog-title m3-headline-medium">Home</h1>
           )}
-          {provider === "provider" && (
+          {headerMode === "discover" && (
             <h1 className="catalog-title m3-headline-medium">Discover</h1>
           )}
-          {provider === "mal" && (
+          {headerMode === "filters" && (
             <h1 className="catalog-title m3-headline-medium">Filters</h1>
+          )}
+          {provider === "provider" && type === "Anime" && (
+            <div className="discover-sub-tabs">
+              <button
+                onClick={() => onSubTabChange && onSubTabChange("latest")}
+                className={`discover-sub-tab ${discoverTab === "latest" ? "active" : ""}`}
+              >
+                Latest
+              </button>
+              <button
+                onClick={() => onSubTabChange && onSubTabChange("calendar")}
+                className={`discover-sub-tab ${discoverTab === "calendar" ? "active" : ""}`}
+              >
+                Airing Calendar
+              </button>
+            </div>
           )}
         </div>
 

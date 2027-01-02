@@ -1,6 +1,7 @@
 const express = require("express");
 const fs = require("fs");
 const path = require("path");
+const axios = require("axios");
 const JSZip = require("jszip");
 const { logger } = require("../utils/AppLogger");
 const {
@@ -70,10 +71,16 @@ const {
   detectIsSingleMovie,
 } = require("../utils/constants");
 const {
+  extractItemYear,
+  filterMovieResults,
+  sortMovieResults,
+} = require("../utils/movieFilter");
+const {
   getDownloadsFolder,
   getEffectiveDownloadLocation,
   getEffectiveLibraryPaths,
 } = require("../utils/DirectoryMaker");
+const { getMediaEnrichment } = require("../utils/mediaEnrichment");
 
 const router = express.Router();
 
@@ -2638,6 +2645,33 @@ router.get("/api/providers/metadata", async (_, res) => {
       }
     }
 
+    // 4. Include installed Movies extensions
+    for (const [key, p] of Object.entries(global.Movies_providers || {})) {
+      if (!p?.name) continue;
+      const cleanName = String(p.name)
+        .toLowerCase()
+        .split("/")
+        .pop()
+        .replace(/^@/, "");
+      const mapKey = `Movies:${cleanName}`;
+      const canonicalKey = p.uniqueId || p.name || key;
+      const existing = providerMap.get(mapKey);
+      if (existing && key !== canonicalKey) {
+        continue;
+      }
+      const displayName =
+        p.displayName ||
+        p.display_name ||
+        cleanName.charAt(0).toUpperCase() + cleanName.slice(1);
+      providerMap.set(mapKey, {
+        table_name: key,
+        media_type: "Movies",
+        primary_key_field: "id",
+        display_name: displayName,
+        last_fetched: null,
+      });
+    }
+
     const providers = Array.from(providerMap.values()).sort((a, b) =>
       a.display_name.localeCompare(b.display_name),
     );
@@ -2983,6 +3017,15 @@ router.post(
             }
           }
           data = { ...data, site: siteName };
+          const extFilters =
+            pObj?.provider?.availableFilters || pObj?.provider?.filters;
+          if (
+            extFilters &&
+            typeof extFilters === "object" &&
+            !Array.isArray(extFilters)
+          ) {
+            data.availableFilters = extFilters;
+          }
         }
       }
 
@@ -3005,7 +3048,16 @@ router.post(
           }
         } catch (_) {}
 
-        if (filters?.downloadStatus && Array.isArray(data.results)) {
+        if (AnimeManga === "Movies" && Array.isArray(data.results)) {
+          if (provider !== "local") {
+            data.results = filterMovieResults(data.results, filters);
+            data.results = sortMovieResults(data.results, filters?.sort);
+          } else if (filters?.downloadStatus) {
+            data.results = filterMovieResults(data.results, {
+              downloadStatus: filters.downloadStatus,
+            });
+          }
+        } else if (filters?.downloadStatus && Array.isArray(data.results)) {
           const dlStatus = String(filters.downloadStatus).toLowerCase();
           if (dlStatus === "downloaded") {
             data.results = data.results.filter(
@@ -3052,6 +3104,10 @@ router.post(
           if (item) {
             delete item.MalID;
             item.malid = null;
+            if (item.releaseYear == null) {
+              const yr = extractItemYear(item);
+              if (yr !== null) item.releaseYear = yr;
+            }
           }
         }
       }
@@ -3531,6 +3587,7 @@ router.post(
           let resolvedId = null;
           let resolvedProvider = null;
           let resolvedMalId = null;
+          let fallbackTitle = null;
 
           if (global.db && id) {
             try {
@@ -3542,7 +3599,6 @@ router.post(
               }
             } catch (_) {}
 
-            let fallbackTitle = null;
             if (!resolvedMalId) {
               try {
                 let localRow = await global.db
@@ -3688,8 +3744,7 @@ router.post(
             const activeProvName =
               setting?.Moviesprovider ||
               (await reconcileActiveProvider("Movies"));
-            resolvedId = id;
-            resolvedProvider = activeProvName || "provider";
+            const resolvedProvider = activeProvName || "provider";
             LocalMalProvider = resolvedProvider;
             provider = resolvedProvider;
             data.id = String(id);
@@ -4484,14 +4539,22 @@ router.post(
               }
               data.provider = "tmdb";
             } else {
-              const Moviesprovider = await providerFetch(
-                "Movies",
-                (LocalMalProvider !== "local" &&
+              const explicitProvider =
+                LocalMalProvider !== "local" &&
                 LocalMalProvider !== "provider" &&
                 LocalMalProvider !== "mal"
                   ? LocalMalProvider
-                  : provider) ?? null,
-              );
+                  : null;
+              const targetProviderName = explicitProvider || provider || null;
+              if (!targetProviderName && data && data.id) {
+                logger.info(
+                  `Skipping online metadata refresh for cached local movie ${id} (no provider recorded)`,
+                );
+              } else {
+                const Moviesprovider = await providerFetch(
+                  "Movies",
+                  targetProviderName,
+                );
               const MovieInfoData = await movieInfo(
                 Moviesprovider,
                 setting?.CustomDownloadLocationMovies,
@@ -4542,6 +4605,7 @@ router.post(
                 }
               }
               data.provider = Moviesprovider.provider_name;
+              }
             }
           }
         } catch (err) {
@@ -7093,10 +7157,85 @@ router.post("/api/movies/resolve-provider", async (req, res) => {
       ...ranked,
     });
   } catch (err) {
-    logger.error(`Error in /api/movies/resolve-provider: ${err.message}`);
+    const errMsg = err?.message || "";
+    if (/no (movies|series|results).*found/i.test(errMsg)) {
+      logger.info(
+        `[/api/movies/resolve-provider] No matches found: ${errMsg}`,
+      );
+      return res.json({
+        success: true,
+        targetProvider: req.body?.targetProvider || null,
+        confidence: "none",
+        match: null,
+        candidates: [],
+      });
+    }
+    logger.error(`Error in /api/movies/resolve-provider: ${errMsg}`);
     return res.status(502).json({
       success: false,
-      error: err.message || "Failed to search target extension",
+      error: errMsg || "Failed to search target extension",
+    });
+  }
+});
+
+// Asynchronous rich metadata & trailer enrichment for Anime and Movies/Series
+router.get("/api/media/enrichment", async (req, res) => {
+  try {
+    const rawType = typeof req.query.type === "string" ? req.query.type.trim() : "";
+    if (rawType !== "Anime" && rawType !== "Movies") {
+      return res.status(400).json({ error: "Invalid type; must be 'Anime' or 'Movies'" });
+    }
+
+    const rawTitle = typeof req.query.title === "string" ? req.query.title.trim() : "";
+    if (!rawTitle || rawTitle.length > 200) {
+      return res.status(400).json({ error: "Missing or invalid title (1-200 chars)" });
+    }
+
+    const rawId = typeof req.query.id === "string" ? req.query.id.trim() : "";
+    if (rawId.length > 512) {
+      return res.status(400).json({ error: "Invalid id parameter" });
+    }
+
+    const rawMalId = req.query.malId;
+    if (rawMalId !== undefined && rawMalId !== "") {
+      const parsedMal = Number(rawMalId);
+      if (!Number.isInteger(parsedMal) || parsedMal <= 0 || parsedMal > 99999999) {
+        return res.status(400).json({ error: "Invalid malId parameter" });
+      }
+    }
+
+    const rawMediaType =
+      typeof req.query.mediaType === "string" ? req.query.mediaType.trim().toLowerCase() : "";
+    if (rawMediaType && !["movie", "tv", "series", "film", "show"].includes(rawMediaType)) {
+      return res.status(400).json({ error: "Invalid mediaType parameter" });
+    }
+
+    const result = await getMediaEnrichment({
+      type: rawType,
+      title: rawTitle,
+      id: rawId,
+      malId: rawMalId,
+      year: typeof req.query.year === "string" ? req.query.year.trim() : undefined,
+      mediaType: rawMediaType || undefined,
+      forceRefresh: req.query.forceRefresh === "1" || req.query.forceRefresh === "true",
+    });
+
+    return res.json(result);
+  } catch (err) {
+    logger.warn(`[api/media/enrichment] Unexpected error: ${err.message}`);
+    return res.json({
+      found: false,
+      cached: false,
+      source: "none",
+      rating: null,
+      runtime: null,
+      status: null,
+      releaseYear: null,
+      directors: [],
+      studios: [],
+      cast: [],
+      trailers: [],
+      externalUrls: {},
     });
   }
 });

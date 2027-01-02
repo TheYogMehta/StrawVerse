@@ -4,6 +4,43 @@ import Swal from "sweetalert2";
 import { Loader2 } from "lucide-react";
 import { isSingleMovieDetails } from "../../utils/common";
 
+function isEpisodeDownloaded(
+  downloadedEpisodes,
+  itemNum,
+  subdub = null,
+  season = null,
+) {
+  const num = parseFloat(itemNum);
+  if (isNaN(num) || !downloadedEpisodes) return false;
+
+  const checkList = (list) => {
+    if (!Array.isArray(list)) return false;
+    if (season !== null && season !== undefined) {
+      const sKey = `s${season}_e${num}`;
+      if (list.includes(sKey)) return true;
+      const hasSeasonTags = list.some(
+        (x) => typeof x === "string" && /^s\d+_e/i.test(x),
+      );
+      if (hasSeasonTags) return false;
+      if (Number(season) > 1) return false;
+    }
+    return list.map(Number).includes(num);
+  };
+
+  if (Array.isArray(downloadedEpisodes)) {
+    return checkList(downloadedEpisodes);
+  }
+  if (subdub && downloadedEpisodes?.[subdub]) {
+    return checkList(downloadedEpisodes[subdub]);
+  }
+  const combined = [
+    ...(downloadedEpisodes?.sub || []),
+    ...(downloadedEpisodes?.dub || []),
+    ...(downloadedEpisodes?.hsub || []),
+  ];
+  return checkList(combined);
+}
+
 export default function VideoPlayer({
   id,
   episodeNumOrId,
@@ -11,6 +48,7 @@ export default function VideoPlayer({
   isDownloaded,
   episodes = [],
   episodesList = [],
+  downloadedEpisodes = null,
   animeTitle = "",
   image = "",
   provider = "",
@@ -112,7 +150,7 @@ export default function VideoPlayer({
       ? currentEpisodeObj.id
       : currentEpNumOrId;
     const targetEpNum = currentEpisodeObj
-      ? currentEpisodeObj.number
+      ? (currentEpisodeObj.number ?? currentEpisodeObj.episode ?? 1)
       : typeof currentEpNumOrId === "number" ||
           (!isNaN(Number(currentEpNumOrId)) &&
             !String(currentEpNumOrId).includes("|"))
@@ -155,18 +193,46 @@ export default function VideoPlayer({
     setLoading(true);
     setStatusMsg(`Opening MPV player for ${epLabel}...`);
 
+    const requestedSubDub = subdub || playerSubDub;
+    const downloadSeasonKey = effectiveSingleMovie ? null : targetSeason;
+    const isInitialTarget =
+      String(currentEpNumOrId) === String(episodeNumOrId) &&
+      Number(activeSeason) === Number(season);
+    const hasDownloadManifest =
+      downloadedEpisodes !== null && downloadedEpisodes !== undefined;
+    const resolvedSubDub = hasDownloadManifest
+      ? ["sub", "dub", "hsub"].find((langKey) =>
+          isEpisodeDownloaded(
+            downloadedEpisodes,
+            targetEpNum,
+            langKey,
+            downloadSeasonKey,
+          ),
+        ) || requestedSubDub
+      : requestedSubDub;
+    const effectiveIsDownloaded = hasDownloadManifest
+      ? isEpisodeDownloaded(
+          downloadedEpisodes,
+          targetEpNum,
+          resolvedSubDub,
+          downloadSeasonKey,
+        )
+      : isInitialTarget
+        ? !!isDownloaded
+        : false;
+
     const playOptions = {
       mediaId: id,
       episodeId: targetEpId,
       episode: targetEpNum,
       season: effectiveSingleMovie ? null : targetSeason,
-      isDownloaded: !!isDownloaded,
+      isDownloaded: effectiveIsDownloaded,
       isSingleMovie: effectiveSingleMovie,
       title: animeTitle,
       image: image,
       provider: provider,
       malid: type === "Movies" ? null : malid,
-      subdub: subdub || playerSubDub,
+      subdub: effectiveIsDownloaded ? resolvedSubDub : requestedSubDub,
       episodes: sortedEpisodes,
       hasNext: effectiveSingleMovie ? false : hasNext,
       hasPrev,

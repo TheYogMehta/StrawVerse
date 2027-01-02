@@ -7,6 +7,7 @@ const {
   tables,
   queryAll,
   queryOne,
+  getKeyValue,
   run,
   batchRun,
   mappingQueryAll,
@@ -26,7 +27,16 @@ const {
   SEASON_FOLDER_RE,
   parseSeasonFolderNumber,
   detectIsSingleMovie,
+  normalizeMediaKind,
 } = require("./constants");
+const {
+  resolveMovieKind,
+  extractItemYear,
+  matchesMovieYear,
+  matchesMovieGenre,
+  matchesMovieStatus,
+  sortMovieResults,
+} = require("./movieFilter");
 const { resolveMalIdFromMapping } = require("./mappingResolver");
 
 function formatFallbackTitle(str) {
@@ -1179,10 +1189,16 @@ async function getAllMetadata(
 
     if (filters && typeof filters === "object") {
       if (filters.genre && filters.genre !== "All" && filters.genre !== "") {
-        const targetGenre = String(filters.genre).toLowerCase();
-        storedMetadata = storedMetadata.filter((item) =>
-          (item.genres || "").toLowerCase().includes(targetGenre),
-        );
+        if (type === "Movies") {
+          storedMetadata = storedMetadata.filter((item) =>
+            matchesMovieGenre(item.genres, filters.genre),
+          );
+        } else {
+          const targetGenre = String(filters.genre).toLowerCase();
+          storedMetadata = storedMetadata.filter((item) =>
+            (item.genres || "").toLowerCase().includes(targetGenre),
+          );
+        }
       }
 
       if (
@@ -1210,28 +1226,44 @@ async function getAllMetadata(
 
       if (filters.format && filters.format !== "All" && filters.format !== "") {
         const targetFormat = String(filters.format).toLowerCase();
-        storedMetadata = storedMetadata.filter(
-          (item) => (item.type || "").toLowerCase() === targetFormat,
-        );
+        if (type === "Movies") {
+          const targetKind = normalizeMediaKind(filters.format);
+          storedMetadata = storedMetadata.filter((item) => {
+            if (targetKind) {
+              return resolveMovieKind(item) === targetKind;
+            }
+            return (item.type || "").toLowerCase() === targetFormat;
+          });
+        } else {
+          storedMetadata = storedMetadata.filter(
+            (item) => (item.type || "").toLowerCase() === targetFormat,
+          );
+        }
       }
 
       if (filters.status && filters.status !== "All" && filters.status !== "") {
-        const targetStatus = String(filters.status).toLowerCase();
-        storedMetadata = storedMetadata.filter((item) => {
-          const itemStatus = (item.status || "").toLowerCase();
-          if (targetStatus === "airing" || targetStatus === "ongoing") {
-            return (
-              itemStatus.includes("airing") || itemStatus.includes("ongoing")
-            );
-          }
-          if (targetStatus === "completed" || targetStatus === "finished") {
-            return (
-              itemStatus.includes("completed") ||
-              itemStatus.includes("finished")
-            );
-          }
-          return itemStatus.includes(targetStatus);
-        });
+        if (type === "Movies") {
+          storedMetadata = storedMetadata.filter((item) =>
+            matchesMovieStatus(item.status, filters.status),
+          );
+        } else {
+          const targetStatus = String(filters.status).toLowerCase();
+          storedMetadata = storedMetadata.filter((item) => {
+            const itemStatus = (item.status || "").toLowerCase();
+            if (targetStatus === "airing" || targetStatus === "ongoing") {
+              return (
+                itemStatus.includes("airing") || itemStatus.includes("ongoing")
+              );
+            }
+            if (targetStatus === "completed" || targetStatus === "finished") {
+              return (
+                itemStatus.includes("completed") ||
+                itemStatus.includes("finished")
+              );
+            }
+            return itemStatus.includes(targetStatus);
+          });
+        }
       }
 
       if (
@@ -1250,9 +1282,48 @@ async function getAllMetadata(
       }
 
       if (filters.season || filters.year) {
-        storedMetadata = storedMetadata.filter((item) =>
-          matchSeasonYearHelper(item.aired, filters.season, filters.year),
-        );
+        if (type === "Movies") {
+          storedMetadata = storedMetadata.filter((item) => {
+            if (
+              filters.year &&
+              filters.year !== "All" &&
+              filters.year !== ""
+            ) {
+              const itemYear = extractItemYear(item);
+              if (itemYear !== null) {
+                if (!matchesMovieYear(itemYear, filters.year)) {
+                  return false;
+                }
+                if (
+                  filters.season &&
+                  filters.season !== "All" &&
+                  filters.season !== ""
+                ) {
+                  return matchSeasonYearHelper(item.aired, filters.season, null);
+                }
+                return true;
+              }
+              return matchSeasonYearHelper(
+                item.aired,
+                filters.season,
+                filters.year,
+              );
+            }
+            return matchSeasonYearHelper(
+              item.aired,
+              filters.season,
+              filters.year,
+            );
+          });
+        } else {
+          storedMetadata = storedMetadata.filter((item) =>
+            matchSeasonYearHelper(item.aired, filters.season, filters.year),
+          );
+        }
+      }
+
+      if (type === "Movies" && filters.sort) {
+        storedMetadata = sortMovieResults(storedMetadata, filters.sort);
       }
     }
 
@@ -1438,6 +1509,7 @@ async function getAllMetadata(
           nextEpisodeIn: nextEpisodeIn,
           ...(type === "Movies"
             ? {
+                releaseYear: extractItemYear(metadata),
                 isSingleMovie: detectIsSingleMovie({
                   mediaType: "Movies",
                   type: metadata.type,
@@ -1655,18 +1727,22 @@ async function getSourceById(type, baseDir, id, number, subdub, season = null) {
       dirsToSearch.push(path.join(folderPath, String(targetSeason)));
       dirsToSearch.push(path.join(folderPath, `Season ${sPadded}`));
       dirsToSearch.push(path.join(folderPath, `Season ${targetSeason}`));
-    }
-    dirsToSearch.push(folderPath);
-    if (fs.existsSync(folderPath)) {
-      try {
-        const subs = fs.readdirSync(folderPath, { withFileTypes: true });
-        for (const ent of subs) {
-          if (ent.isDirectory() && SEASON_FOLDER_RE.test(ent.name)) {
-            const sp = path.join(folderPath, ent.name);
-            if (!dirsToSearch.includes(sp)) dirsToSearch.push(sp);
+      if (targetSeason === 1) {
+        dirsToSearch.push(folderPath);
+      }
+    } else {
+      dirsToSearch.push(folderPath);
+      if (fs.existsSync(folderPath)) {
+        try {
+          const subs = fs.readdirSync(folderPath, { withFileTypes: true });
+          for (const ent of subs) {
+            if (ent.isDirectory() && SEASON_FOLDER_RE.test(ent.name)) {
+              const sp = path.join(folderPath, ent.name);
+              if (!dirsToSearch.includes(sp)) dirsToSearch.push(sp);
+            }
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      }
     }
 
     if (malId) {
@@ -2060,9 +2136,13 @@ async function FindMapping(type, AnimeMangaid, malid, dir) {
                   !file.name.startsWith(".") &&
                   !file.name.includes(".temp")
                 ) {
-                  const sMatch = file.name.match(
-                    /\bS(\d{1,3})E(?:p)?(\d+(?:\.\d+)?)/i,
-                  );
+                  // Only multi-season Movies/Series entries use season-prefixed keys ("s1_e1").
+                  // Anime seasons are separate entries whose episodes lack a season field, so
+                  // S#EP# / S##E## filenames must resolve to plain numeric episode numbers.
+                  const sMatch =
+                    type === "Movies"
+                      ? file.name.match(/\bS(\d{1,3})E(?:p)?(\d+(?:\.\d+)?)/i)
+                      : null;
                   if (sMatch) {
                     const seasonNum = parseInt(sMatch[1], 10);
                     const epNum = parseFloat(sMatch[2]);

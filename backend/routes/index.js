@@ -16,8 +16,10 @@ const castRouter = require("./cast");
 const syncRouter = require("./sync");
 const trackersRouter = require("./trackers");
 const scheduleRouter = require("./schedule");
+const storageRouter = require("./storage");
 const { startAutoScheduleWorker } = require("../utils/autoSchedule");
 const { startWsClient } = require("../utils/wsClient");
+const { startStorageSenseScheduler } = require("../utils/storageSense");
 
 const router = express.Router();
 
@@ -31,8 +33,10 @@ router.use(castRouter);
 router.use(syncRouter);
 router.use(trackersRouter);
 router.use(scheduleRouter);
+router.use(storageRouter);
 startAutoScheduleWorker();
 startWsClient();
+startStorageSenseScheduler();
 
 // Android only APK update router
 if (isAndroid) {

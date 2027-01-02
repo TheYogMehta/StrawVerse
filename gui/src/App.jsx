@@ -47,46 +47,60 @@ const ViewLoading = () => (
   </div>
 );
 
-import { applyThemeVars, startView } from "./utils/common";
+import { applyThemeVars } from "./utils/common";
+import { useUIStore, initUIStatePersistence } from "./state/uiStore";
 
 export default function App() {
-  const [history, setHistory] = useState(() => [startView()]);
-  const [contentType, setContentType] = useState("Anime");
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const history = useUIStore((s) => s.history);
+  const contentType = useUIStore((s) => s.contentType);
+  const isSidebarCollapsed = useUIStore((s) => s.isSidebarCollapsed);
+  const activePlayerParams = useUIStore((s) => s.activePlayerParams);
+  const playerKey = useUIStore((s) => s.playerKey);
+  const reloadCounter = useUIStore((s) => s.reloadCounter);
+  const whatsNew = useUIStore((s) => s.whatsNew);
+  const toasts = useUIStore((s) => s.toasts);
+
+  const navigateToStore = useUIStore((s) => s.navigateTo);
+  const navigateBackStore = useUIStore((s) => s.navigateBack);
+  const setRootView = useUIStore((s) => s.setRootView);
+  const setHistory = useUIStore((s) => s.setHistory);
+  const updateHistoryParamsByMediaId = useUIStore(
+    (s) => s.updateHistoryParamsByMediaId,
+  );
+  const setContentType = useUIStore((s) => s.setContentType);
+  const toggleSidebar = useUIStore((s) => s.toggleSidebar);
+  const invalidateCatalogCache = useUIStore((s) => s.invalidateCatalogCache);
+  const setActivePlayerParams = useUIStore((s) => s.setActivePlayerParams);
+  const bumpPlayerKey = useUIStore((s) => s.bumpPlayerKey);
+  const bumpReloadCounter = useUIStore((s) => s.bumpReloadCounter);
+  const setWhatsNew = useUIStore((s) => s.setWhatsNew);
+  const addToast = useUIStore((s) => s.addToast);
+  const markToastFadeOut = useUIStore((s) => s.markToastFadeOut);
+  const removeToastAction = useUIStore((s) => s.removeToast);
+
   const [malLoggedIn, setMalLoggedIn] = useState(false);
   const [developerMode, setDeveloperMode] = useState(false);
-  const [whatsNewData, setWhatsNewData] = useState(null);
-  const [whatsNewVersion, setWhatsNewVersion] = useState("");
-  const [whatsNewDate, setWhatsNewDate] = useState("");
-  const [toasts, setToasts] = useState([]);
   const [infoSortOrder, setInfoSortOrder] = useState(null);
-  const [activePlayerParams, setActivePlayerParams] = useState(null);
   const [showWatchTogether, setShowWatchTogether] = useState(false);
-  const [playerKey, setPlayerKey] = useState(0);
-  const [reloadCounter, setReloadCounter] = useState(0);
+
+  const whatsNewData = whatsNew?.data || null;
+  const whatsNewVersion = whatsNew?.version || "";
+  const whatsNewDate = whatsNew?.date || "";
 
   const showToast = (title, body, icon) => {
-    const id = `${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-    setToasts((prev) => {
-      const trimmed = prev.length >= 4 ? prev.slice(prev.length - 3) : prev;
-      return [...trimmed, { id, title, body, icon, fadeOut: false }];
-    });
+    const id = addToast(title, body, icon);
     setTimeout(() => {
-      setToasts((prev) =>
-        prev.map((t) => (t.id === id ? { ...t, fadeOut: true } : t)),
-      );
+      markToastFadeOut(id);
       setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
+        removeToastAction(id);
       }, 300);
     }, 5000);
   };
 
   const removeToast = (id) => {
-    setToasts((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, fadeOut: true } : t)),
-    );
+    markToastFadeOut(id);
     setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
+      removeToastAction(id);
     }, 300);
   };
 
@@ -109,18 +123,18 @@ export default function App() {
 
   const navigateTo = (view, params = {}) => {
     cancelObsoleteNativeRequests();
-    setHistory((prev) => [...prev, { view, params }]);
+    navigateToStore(view, params);
   };
 
   const navigateBack = () => {
-    if (history.length > 1) {
+    if (useUIStore.getState().history.length > 1) {
       cancelObsoleteNativeRequests();
-      setHistory((prev) => prev.slice(0, prev.length - 1));
+      navigateBackStore();
     }
   };
 
   const handleCloseWhatsNew = () => {
-    setWhatsNewData(null);
+    setWhatsNew(null);
   };
 
   const parseInlineMarkdown = (text) => {
@@ -318,14 +332,17 @@ export default function App() {
   }, [current.view]);
 
   useEffect(() => {
+    initUIStatePersistence();
     if (window.sharedStateAPI && window.sharedStateAPI.checkWhatsNew) {
       window.sharedStateAPI
         .checkWhatsNew()
         .then((data) => {
           if (data && data.showWhatsNew) {
-            setWhatsNewVersion(data.version || "");
-            setWhatsNewDate(data.date || "");
-            setWhatsNewData(data.changelog || "");
+            setWhatsNew({
+              version: data.version || "",
+              date: data.date || "",
+              data: data.changelog || "",
+            });
           }
         })
         .catch((err) => {
@@ -362,127 +379,86 @@ export default function App() {
     // Listen to MAL connection events from main thread
     const ipcUnsubs = [];
     if (window.sharedStateAPI && window.sharedStateAPI.on) {
-      ipcUnsubs.push(
-        window.sharedStateAPI.on("extension-updates-changed", (data) => {
-          if (typeof data?.count === "number") {
-            setExtensionUpdateCount(data.count);
+      window.sharedStateAPI.on("extension-updates-changed", (data) => {
+        if (typeof data?.count === "number") {
+          setExtensionUpdateCount(data.count);
+        }
+      });
+      window.sharedStateAPI.on("cloud-sync-missing-extensions", (data) => {
+        if (Array.isArray(data?.extensions) && data.extensions.length > 0) {
+          setMissingExtensions(data.extensions);
+          setMissingBannerDismissed(false);
+        }
+      });
+      window.sharedStateAPI.on("cloud-sync-update", () => {
+        checkMissingExtensions();
+      });
+      window.sharedStateAPI.on("mal", (data) => {
+        setMalLoggedIn(data?.LoggedIn || false);
+      });
+      window.sharedStateAPI.on("mal-sync-notification", (data) => {
+        showToast(data.title, data.body, data.icon);
+      });
+      window.sharedStateAPI.on("download-error", (data) => {
+        showToast(
+          data.title || "Download Error",
+          data.message || "Download failed",
+          "error",
+        );
+      });
+      window.sharedStateAPI.on("download-logger", (data) => {
+        if (
+          window.Capacitor &&
+          window.Capacitor.Plugins &&
+          window.Capacitor.Plugins.CloudflareBypass &&
+          window.Capacitor.Plugins.CloudflareBypass.updateDownloadNotification
+        ) {
+          window.Capacitor.Plugins.CloudflareBypass.updateDownloadNotification({
+            caption: data.caption || "",
+            currentSegments: data.currentSegments || 0,
+            totalSegments: data.totalSegments || 0,
+            epid: data.epid || "",
+            isPaused: !!data.isPaused,
+          }).catch(() => {});
+        }
+      });
+      window.sharedStateAPI.on("open-settings-tab", (data) => {
+        const rawTab = data?.tab;
+        const tab =
+          rawTab === "subtitles" ||
+          rawTab === "anime_manga" ||
+          rawTab === "anime"
+            ? "anime"
+            : rawTab === "manga"
+              ? "manga"
+              : rawTab === "movies"
+                ? "movies"
+                : rawTab || "general";
+        const scrollTo =
+          data?.tab === "subtitles" || data?.scrollTo === "subtitles"
+            ? "subtitle-customization"
+            : data?.scrollTo || null;
+        navigateTo("settings", { tab, scrollTo });
+      });
+      window.sharedStateAPI.on("anime-id-updated", (data) => {
+        if (!data?.oldId || !data?.newId) return;
+        invalidateCatalogCache([
+          "Anime_local",
+          "Anime_provider",
+          "Movies_local",
+          "Movies_provider",
+        ]);
+        updateHistoryParamsByMediaId(data.oldId, data.newId);
+        setActivePlayerParams((prev) => {
+          if (prev && String(prev.id) === String(data.oldId)) {
+            return {
+              ...prev,
+              id: data.newId,
+            };
           }
-        }),
-      );
-      ipcUnsubs.push(
-        window.sharedStateAPI.on("cloud-sync-missing-extensions", (data) => {
-          if (Array.isArray(data?.extensions) && data.extensions.length > 0) {
-            setMissingExtensions(data.extensions);
-            setMissingBannerDismissed(false);
-          }
-        }),
-      );
-      ipcUnsubs.push(
-        window.sharedStateAPI.on("cloud-sync-update", () => {
-          checkMissingExtensions();
-        }),
-      );
-      ipcUnsubs.push(
-        window.sharedStateAPI.on("mal", (data) => {
-          setMalLoggedIn(data?.LoggedIn || false);
-        }),
-      );
-      ipcUnsubs.push(
-        window.sharedStateAPI.on("mal-sync-notification", (data) => {
-          showToast(data.title, data.body, data.icon);
-        }),
-      );
-      ipcUnsubs.push(
-        window.sharedStateAPI.on("download-error", (data) => {
-          showToast(
-            data.title || "Download Error",
-            data.message || "Download failed",
-            "error",
-          );
-        }),
-      );
-      ipcUnsubs.push(
-        window.sharedStateAPI.on("download-logger", (data) => {
-          if (
-            window.Capacitor &&
-            window.Capacitor.Plugins &&
-            window.Capacitor.Plugins.CloudflareBypass &&
-            window.Capacitor.Plugins.CloudflareBypass.updateDownloadNotification
-          ) {
-            window.Capacitor.Plugins.CloudflareBypass.updateDownloadNotification(
-              {
-                caption: data.caption || "",
-                currentSegments: data.currentSegments || 0,
-                totalSegments: data.totalSegments || 0,
-                epid: data.epid || "",
-                isPaused: !!data.isPaused,
-              },
-            ).catch(() => {});
-          }
-        }),
-      );
-      ipcUnsubs.push(
-        window.sharedStateAPI.on("open-settings-tab", (data) => {
-          const rawTab = data?.tab;
-          const tab =
-            rawTab === "subtitles" ||
-            rawTab === "anime_manga" ||
-            rawTab === "anime"
-              ? "anime"
-              : rawTab === "manga"
-                ? "manga"
-                : rawTab === "movies"
-                  ? "movies"
-                  : rawTab || "general";
-          const scrollTo =
-            data?.tab === "subtitles" || data?.scrollTo === "subtitles"
-              ? "subtitle-customization"
-              : data?.scrollTo || null;
-          navigateTo("settings", { tab, scrollTo });
-        }),
-      );
-      ipcUnsubs.push(
-        window.sharedStateAPI.on("anime-id-updated", (data) => {
-          if (!data?.oldId || !data?.newId) return;
-          if (window.catalogCache) {
-            delete window.catalogCache["Anime_local"];
-            delete window.catalogCache["Manga_local"];
-            delete window.catalogCache["Movies_local"];
-            delete window.catalogCache["Anime_provider"];
-            delete window.catalogCache["Manga_provider"];
-            delete window.catalogCache["Movies_provider"];
-            delete window.catalogCache["Anime_mal"];
-            delete window.catalogCache["Manga_mal"];
-            delete window.catalogCache["Movies_mal"];
-          }
-          setHistory((prev) =>
-            prev.map((item) => {
-              if (
-                item.params &&
-                String(item.params.id) === String(data.oldId)
-              ) {
-                return {
-                  ...item,
-                  params: {
-                    ...item.params,
-                    id: data.newId,
-                  },
-                };
-              }
-              return item;
-            }),
-          );
-          setActivePlayerParams((prev) => {
-            if (prev && String(prev.id) === String(data.oldId)) {
-              return {
-                ...prev,
-                id: data.newId,
-              };
-            }
-            return prev;
-          });
-        }),
-      );
+          return prev;
+        });
+      });
     }
 
     const onWatchPrompt = (ev) => {
@@ -560,17 +536,7 @@ export default function App() {
   }, [whatsNewData]);
 
   // Android hardware back button handling
-  const historyRef = useRef(history);
   const lastBackPressRef = useRef(0);
-  const activePlayerRef = useRef(activePlayerParams);
-
-  useEffect(() => {
-    historyRef.current = history;
-  }, [history]);
-
-  useEffect(() => {
-    activePlayerRef.current = activePlayerParams;
-  }, [activePlayerParams]);
 
   useEffect(() => {
     let backListener = null;
@@ -595,18 +561,20 @@ export default function App() {
         }
         appStateListener = appListener;
 
-        const bListener = await CapApp.addListener("backButton", () => {
+        backListener = await CapApp.addListener("backButton", () => {
+          const { activePlayerParams: activePlayer, history: navHistory } =
+            useUIStore.getState();
           // If video player is open, close it first
-          if (activePlayerRef.current) {
+          if (activePlayer) {
             setActivePlayerParams(null);
             window.refreshInfoViewProgress?.();
             window.refreshCatalogHistory?.();
             return;
           }
 
-          if (historyRef.current.length > 1) {
+          if (navHistory.length > 1) {
             cancelObsoleteNativeRequests();
-            setHistory((prev) => prev.slice(0, prev.length - 1));
+            navigateBackStore();
           } else {
             const now = Date.now();
             if (now - lastBackPressRef.current < 2000) {
@@ -647,6 +615,7 @@ export default function App() {
         return (
           <Catalog
             key={`home-${contentType}-${reloadCounter}`}
+            viewName="home"
             type={contentType}
             provider="local"
             onTypeChange={setContentType}
@@ -686,6 +655,7 @@ export default function App() {
         return (
           <Catalog
             key={`discover-${contentType}-${reloadCounter}`}
+            viewName="discover"
             type={contentType}
             provider="provider"
             onTypeChange={setContentType}
@@ -707,6 +677,7 @@ export default function App() {
         return (
           <Catalog
             key={`filters-${contentType}-${reloadCounter}`}
+            viewName="filters"
             type={contentType}
             provider="mal"
             onTypeChange={setContentType}
@@ -741,38 +712,13 @@ export default function App() {
             onBack={navigateBack}
             title={current.params.title}
             onSearchFallback={(title) => {
-              setHistory([
-                { view: "discover", params: { searchQuery: title } },
-              ]);
+              setRootView("discover", { searchQuery: title });
             }}
             onOpenMedia={(mediaParams) => {
               navigateTo("info", mediaParams);
             }}
             onIdChange={(oldId, newId) => {
-              if (!oldId || !newId) return;
-              setHistory((prev) =>
-                prev.map((item) => {
-                  if (item.params && String(item.params.id) === String(oldId)) {
-                    return {
-                      ...item,
-                      params: {
-                        ...item.params,
-                        id: newId,
-                      },
-                    };
-                  }
-                  return item;
-                }),
-              );
-              setActivePlayerParams((prev) => {
-                if (prev && String(prev.id) === String(oldId)) {
-                  return {
-                    ...prev,
-                    id: newId,
-                  };
-                }
-                return prev;
-              });
+              updateHistoryParamsByMediaId(oldId, newId);
             }}
             onWatch={(
               animeId,
@@ -914,7 +860,7 @@ export default function App() {
       case "settings":
         return (
           <SettingsView
-            initialTab={current.params?.tab || "general"}
+            initialTab={current.params?.tab || null}
             scrollToSection={current.params?.scrollTo || null}
             onMarketplaceOpen={(initialType) =>
               navigateTo("marketplace", { type: initialType })
@@ -938,7 +884,7 @@ export default function App() {
           />
         );
       case "marketplace":
-        return <Marketplace initialType={current.params.type || "Anime"} />;
+        return <Marketplace initialType={current.params?.type || null} />;
       case "subgenerator":
         return (
           <SubGenerator
@@ -960,92 +906,96 @@ export default function App() {
   return (
     <DesignSystemProvider>
       <div className={`app-layout ${isReading ? "is-reading" : ""}`}>
-        {!isReading && (
-          <Sidebar
-            currentView={current.view}
-            extensionUpdateCount={extensionUpdateCount}
-            setView={(view) => {
-              if (view === "watch-together") {
-                setShowWatchTogether((prev) => !prev);
-                return;
-              }
-              if (view === "marketplace") {
-                cancelObsoleteNativeRequests();
-                navigateTo("marketplace", { type: contentType || "Anime" });
-                return;
-              }
+      {!isReading && (
+        <Sidebar
+          currentView={current.view}
+          extensionUpdateCount={extensionUpdateCount}
+          setView={(view) => {
+            if (view === "watch-together") {
+              setShowWatchTogether((prev) => !prev);
+              return;
+            }
+            if (view === "marketplace") {
               cancelObsoleteNativeRequests();
-              if (window.catalogCache) {
-                if (view === "home") {
-                  delete window.catalogCache[`Anime_local`];
-                  delete window.catalogCache[`Manga_local`];
-                  delete window.catalogCache[`Movies_local`];
-                } else if (view === "discover") {
-                  delete window.catalogCache[`Anime_provider`];
-                  delete window.catalogCache[`Manga_provider`];
-                  delete window.catalogCache[`Movies_provider`];
-                } else if (view === "filters") {
-                  delete window.catalogCache[`Anime_mal`];
-                  delete window.catalogCache[`Manga_mal`];
-                  delete window.catalogCache[`Movies_mal`];
-                }
-              }
-              if (view === current.view) {
-                setReloadCounter((prev) => prev + 1);
-              }
-              setHistory([{ view, params: {} }]);
-            }}
-            isCollapsed={isSidebarCollapsed}
-            toggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-            malLoggedIn={malLoggedIn}
-            developerMode={developerMode}
-          />
-        )}
-        <main className="u-style-8">
-          <Suspense fallback={<ViewLoading />}>{renderActiveView()}</Suspense>
-        </main>
+              navigateTo("marketplace", { type: contentType || "Anime" });
+              return;
+            }
+            cancelObsoleteNativeRequests();
+            if (view === "home") {
+              invalidateCatalogCache([
+                "Anime_local",
+                "Manga_local",
+                "Movies_local",
+              ]);
+            } else if (view === "discover") {
+              invalidateCatalogCache([
+                "Anime_provider",
+                "Manga_provider",
+                "Movies_provider",
+              ]);
+            } else if (view === "filters") {
+              invalidateCatalogCache([
+                "Anime_mal",
+                "Manga_mal",
+                "Movies_mal",
+              ]);
+            }
+            if (view === current.view) {
+              bumpReloadCounter();
+            }
+            setRootView(view);
+          }}
+          isCollapsed={isSidebarCollapsed}
+          toggleCollapse={toggleSidebar}
+          malLoggedIn={malLoggedIn}
+          developerMode={developerMode}
+        />
+      )}
+      <main className="u-style-8">
+        <Suspense fallback={<ViewLoading />}>{renderActiveView()}</Suspense>
+      </main>
 
-        {activePlayerParams && (
-          <Suspense fallback={<ViewLoading />}>
-            <VideoPlayer
-              id={activePlayerParams.id}
-              type={activePlayerParams.type}
-              episodeNumOrId={activePlayerParams.ep}
-              season={activePlayerParams.season}
-              isSingleMovie={Boolean(activePlayerParams.isSingleMovie)}
-              isDownloaded={activePlayerParams.isDownloaded}
-              subdub={activePlayerParams.subdub}
-              episodesList={activePlayerParams.episodesList || []}
-              downloadedEpisodes={activePlayerParams.downloadedEpisodes}
-              animeTitle={activePlayerParams.animeTitle || ""}
-              provider={activePlayerParams.provider}
-              image={activePlayerParams.image || ""}
-              onBack={() => {
-                setHistory((prev) =>
-                  prev.map((item, idx) => {
-                    if (
-                      idx === prev.length - 1 &&
-                      item.view === "info" &&
-                      item.params
-                    ) {
-                      return {
-                        ...item,
-                        params: {
-                          ...item.params,
-                          autoPlay: false,
-                        },
-                      };
-                    }
-                    return item;
-                  }),
-                );
-                setActivePlayerParams(null);
-                setPlayerKey((prev) => prev + 1);
-              }}
-              malid={activePlayerParams.malid}
-            />
-          </Suspense>
-        )}
+      {activePlayerParams && (
+        <Suspense fallback={<ViewLoading />}>
+          <VideoPlayer
+            id={activePlayerParams.id}
+            type={activePlayerParams.type}
+            episodeNumOrId={activePlayerParams.ep}
+            season={activePlayerParams.season}
+            isSingleMovie={Boolean(activePlayerParams.isSingleMovie)}
+            isDownloaded={activePlayerParams.isDownloaded}
+            subdub={activePlayerParams.subdub}
+            episodesList={activePlayerParams.episodesList || []}
+            downloadedEpisodes={activePlayerParams.downloadedEpisodes}
+            animeTitle={activePlayerParams.animeTitle || ""}
+            provider={activePlayerParams.provider}
+            image={activePlayerParams.image || ""}
+            onBack={() => {
+              setHistory((prev) =>
+                prev.map((item, idx) => {
+                  if (
+                    idx === prev.length - 1 &&
+                    item.view === "info" &&
+                    item.params
+                  ) {
+                    return {
+                      ...item,
+                      params: {
+                        ...item.params,
+                        autoPlay: false,
+                      },
+                    };
+                  }
+                  return item;
+                }),
+              );
+              setActivePlayerParams(null);
+              setPlayerKey((prev) => prev + 1);
+            }}
+            malid={activePlayerParams.malid}
+          />
+        </Suspense>
+      )}
 
         {developerMode && window.subgenAPI && (
           <LocalSubWarningModal

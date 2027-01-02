@@ -5,14 +5,17 @@ const OS_NAMES = { win32: "Windows", linux: "Linux", darwin: "macOS" };
 export default function SetupWizard({ status, onInstall }) {
   const env = status.environment;
   const installing = status.state === "installing";
+  const isMac = env.platform === "darwin";
+  const isMlx = env.gpu?.backend === "mlx";
+  const gpuLabel = isMac ? "Apple Silicon GPU" : "NVIDIA GPU";
+  const gpuValue = env.gpu
+    ? `${env.gpu.name}${env.gpu.vramTotalMb ? `, ${(env.gpu.vramTotalMb / 1024).toFixed(1)} GB${isMac ? " unified memory" : ""}` : ""}`
+    : isMac
+      ? "MLX requires Apple Silicon on macOS 13.5 or newer. Subtitles will run on the CPU."
+      : "Not found by nvidia-smi. Subtitles will run on the CPU, which is much slower.";
   const rows = [
     ["Operating system", `${OS_NAMES[env.platform] || env.platform} (${env.platform})`],
-    [
-      "NVIDIA GPU",
-      env.gpu
-        ? `${env.gpu.name}${env.gpu.vramTotalMb ? `, ${(env.gpu.vramTotalMb / 1024).toFixed(1)} GB` : ""}`
-        : "Not found by nvidia-smi. Subtitles will run on the CPU, which is much slower.",
-    ],
+    [gpuLabel, gpuValue],
     ["Python", env.python || "Not found. Setup installs its own Python 3.12."],
     ["pip", env.pip || "Not found. Setup does not need it."],
     ["uv", env.uv || "Not found. Setup downloads it."],
@@ -32,9 +35,13 @@ export default function SetupWizard({ status, onInstall }) {
       <p className="subgen-hint">
         Setup creates an isolated Python environment in the app data folder and
         installs faster-whisper, FastAPI and Uvicorn
-        {env.gpu ? ", plus the NVIDIA cuBLAS and cuDNN libraries" : ""}. Your
-        system Python is not changed. The speech model is downloaded separately
-        the first time it is used, and takes 1.5 to 3 GB.
+        {isMlx
+          ? ", plus mlx-whisper for Apple Silicon GPU acceleration"
+          : env.gpu
+            ? ", plus the NVIDIA cuBLAS and cuDNN libraries"
+            : ""}
+        . Your system Python is not changed. The speech model is downloaded
+        separately the first time it is used, and takes 1.5 to 3 GB.
       </p>
       {env.supported ? (
         <button
@@ -52,7 +59,7 @@ export default function SetupWizard({ status, onInstall }) {
         </button>
       ) : (
         <p className="subgen-error">
-          Local subtitles need 64-bit Windows or Linux.
+          Local subtitles need 64-bit Windows, Linux, or Apple Silicon macOS.
         </p>
       )}
     </section>

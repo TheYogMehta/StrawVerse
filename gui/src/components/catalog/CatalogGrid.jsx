@@ -39,6 +39,29 @@ const getProxiedImageUrl = (url, item) => {
   return `/api/image?${query}`;
 };
 
+const getCardReleaseYear = (item) => {
+  if (!item || typeof item !== "object") return null;
+  const candidates = [
+    item.releaseYear,
+    item.year,
+    item.released,
+    item.releaseDate,
+    item.release_date,
+    item.first_air_date,
+    item.aired,
+  ];
+  for (const val of candidates) {
+    if (val === null || val === undefined) continue;
+    const match = String(val).match(/\b(19\d{2}|20\d{2})\b/);
+    if (match) return match[1];
+  }
+  if (typeof item.title === "string") {
+    const titleMatch = item.title.match(/\(\s*(19\d{2}|20\d{2})\s*\)\s*$/);
+    if (titleMatch) return titleMatch[1];
+  }
+  return null;
+};
+
 export default function CatalogGrid({
   loading,
   data,

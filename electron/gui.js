@@ -69,6 +69,7 @@ const {
   protocol,
   shell,
   session,
+  screen,
   Tray,
 } = require("electron");
 const { autoUpdater } = require("electron-updater");
@@ -264,6 +265,9 @@ const { registerSharedStateHandlers } = require("./sharedState");
 const { registerSubGenerator } = require("./whisper/ipc");
 const { checkForMappingUpdates } = require(
   path.join(backendDir, "utils", "mappingUpdater"),
+);
+const { validateWindowBounds } = require(
+  path.join(backendDir, "utils", "uiState"),
 );
 
 // Express Server
@@ -470,6 +474,61 @@ function mergeCookie(headers, dbCookieStr) {
     .join("; ");
 }
 
+let cachedWindowBounds = null;
+let windowBoundsTimer = null;
+
+async function loadSavedWindowBounds() {
+  try {
+    const raw = await getKeyValue("Settings", "windowBounds");
+    const validated = validateWindowBounds(raw, (rect) =>
+      screen.getDisplayMatching(rect),
+    );
+    if (validated) {
+      cachedWindowBounds = validated;
+    }
+  } catch (err) {
+    logger.warn(`[WindowBounds] Failed to load saved bounds: ${err.message}`);
+  }
+}
+
+function captureWindowBounds(win) {
+  if (!win || win.isDestroyed()) return null;
+  const isMaximized = win.isMaximized();
+  const rect = isMaximized ? win.getNormalBounds() : win.getBounds();
+  return validateWindowBounds(
+    {
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+      isMaximized,
+    },
+    (candidate) => screen.getDisplayMatching(candidate),
+  );
+}
+
+function scheduleSaveWindowBounds(win, immediate = false) {
+  const next = captureWindowBounds(win);
+  if (!next) return;
+  cachedWindowBounds = next;
+  if (windowBoundsTimer) {
+    clearTimeout(windowBoundsTimer);
+    windowBoundsTimer = null;
+  }
+  if (immediate) {
+    setKeyValue("Settings", "windowBounds", next).catch(() => {});
+    return;
+  }
+  windowBoundsTimer = setTimeout(() => {
+    windowBoundsTimer = null;
+    if (cachedWindowBounds) {
+      setKeyValue("Settings", "windowBounds", cachedWindowBounds).catch(
+        () => {},
+      );
+    }
+  }, 300);
+}
+
 // Background mode (Settings > General): closing and/or minimizing closes the window but keeps
 // the app running in the tray. Downloads and episode checks run in this process, and the
 // interface's memory is freed until the window is opened again.
@@ -557,7 +616,13 @@ function goToBackground(win) {
 }
 
 const createWindow = () => {
-  global.win = new BrowserWindow({
+  const savedBounds = cachedWindowBounds
+    ? validateWindowBounds(cachedWindowBounds, (rect) =>
+        screen.getDisplayMatching(rect),
+      )
+    : null;
+
+  const browserOpts = {
     resizable: true,
     webPreferences: {
       nodeIntegration: true,
@@ -569,10 +634,31 @@ const createWindow = () => {
     icon: appIcon.iconPath(),
     minWidth: 1000,
     minHeight: 750,
-  });
+  };
 
-  global.win.maximize();
+  if (savedBounds) {
+    browserOpts.width = savedBounds.width;
+    browserOpts.height = savedBounds.height;
+    if (savedBounds.x !== undefined && savedBounds.y !== undefined) {
+      browserOpts.x = savedBounds.x;
+      browserOpts.y = savedBounds.y;
+    }
+  }
+
+  global.win = new BrowserWindow(browserOpts);
+
+  if (!savedBounds || savedBounds.isMaximized) {
+    global.win.maximize();
+  }
   nativeTheme.themeSource = "dark";
+
+  global.win.on("resize", () => scheduleSaveWindowBounds(global.win, false));
+  global.win.on("move", () => scheduleSaveWindowBounds(global.win, false));
+  global.win.on("maximize", () => scheduleSaveWindowBounds(global.win, false));
+  global.win.on("unmaximize", () =>
+    scheduleSaveWindowBounds(global.win, false),
+  );
+  global.win.on("close", () => scheduleSaveWindowBounds(global.win, true));
 
   const win = global.win;
   let closeConfirmed = false;
@@ -947,6 +1033,7 @@ app.whenReady().then(async () => {
 
   await patchModulePaths();
   await SettingsLoad();
+  await loadSavedWindowBounds();
   if (pendingProtocolUrl) {
     const queuedUrl = pendingProtocolUrl;
     pendingProtocolUrl = null;

@@ -9,7 +9,11 @@ const {
   readConfig,
   readPriority,
 } = require("./manager");
-const { parseGpuQuery } = require("./environment");
+const {
+  buildServerEnv,
+  isMlxSupportedMacOs,
+  parseGpuQuery,
+} = require("./environment");
 const { formatSubtitles } = require("./subtitles");
 
 const EP = (n) => ({ epid: `ep-${n}`, Title: "Show", EpNum: n, Type: "Anime" });
@@ -274,4 +278,57 @@ test("removing a download only drops items still waiting for it", async (t) => {
   manager.mediaRemoved(null);
   assert.strictEqual(phase(1), undefined);
   assert.strictEqual(phase(2), "transcribing");
+});
+
+test("Apple Silicon macOS MLX version check and computeType selection", (t) => {
+  assert.strictEqual(isMlxSupportedMacOs("22.4.0"), false);
+  assert.strictEqual(isMlxSupportedMacOs("22.5.0"), true);
+  assert.strictEqual(isMlxSupportedMacOs("23.0.0"), true);
+  assert.strictEqual(isMlxSupportedMacOs("24.3.0"), true);
+
+  const { manager } = setup(t);
+  manager.marker = { gpu: true, backend: "mlx" };
+  manager.environment = {
+    platform: "darwin",
+    supported: true,
+    gpu: { name: "Apple M1 (Unified Memory)", vramTotalMb: 8192, backend: "mlx" },
+  };
+  assert.strictEqual(manager.device(), "mlx");
+  assert.strictEqual(manager.computeType(), "4bit");
+
+  manager.environment.gpu.vramTotalMb = 12288;
+  assert.strictEqual(manager.computeType(), "4bit");
+
+  manager.environment.gpu.vramTotalMb = 16384;
+  assert.strictEqual(manager.computeType(), "fp16");
+
+  // Backward compatibility: legacy marker with gpu:false forces cpu even on MLX hardware.
+  manager.marker = { gpu: false };
+  assert.strictEqual(manager.device(), "cpu");
+  assert.strictEqual(manager.computeType(), "int8");
+
+  // Legacy marker with gpu:true on non-MLX backend resolves to cuda.
+  manager.marker = { gpu: true };
+  manager.environment.gpu = { name: "RTX 4070", vramTotalMb: 12282, backend: "cuda" };
+  assert.strictEqual(manager.device(), "cuda");
+  assert.strictEqual(manager.computeType(), "auto");
+});
+
+test("buildServerEnv skips LD_LIBRARY_PATH injection on darwin", () => {
+  const original = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "darwin" });
+  try {
+    const env = buildServerEnv({
+      rootDir: "/tmp/root",
+      venvDir: "/tmp/root/.venv",
+      useGpu: true,
+      token: "secret-token",
+    });
+    assert.strictEqual(env.WHISPER_SIDECAR_TOKEN, "secret-token");
+    assert.strictEqual(env.LD_LIBRARY_PATH, undefined);
+    assert.strictEqual(env.PYTHONHOME, undefined);
+    assert.strictEqual(env.PYTHONPATH, undefined);
+  } finally {
+    if (original) Object.defineProperty(process, "platform", original);
+  }
 });

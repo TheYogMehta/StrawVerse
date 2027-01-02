@@ -35,13 +35,16 @@ import {
   formatProviderLabel,
 } from "../../utils/common";
 import SettingsRow from "./SettingsRow";
+import StorageSenseSection from "./StorageSenseSection";
 import CloudSyncCard from "./CloudSyncCard";
 import TrackerSyncCards from "./TrackerSyncCards";
 import Dropdown from "../common/Dropdown";
+import { useUIStore } from "../../state/uiStore";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { SnappedSlider } from "@/components/custom/SnappedSlider";
 import "../css/SettingsView.css";
+import "../css/InfoEnrichment.css";
 
 const DiscordIcon = ({ size = 16, className = "" }) => (
   <svg
@@ -182,6 +185,10 @@ export default function SettingsView({
   const [moviesNamingScheme, setMoviesNamingScheme] = useState("default");
   const [jellyfinCompatibility, setJellyfinCompatibility] = useState(false);
   const [externalLogEnabled, setExternalLogEnabled] = useState(true);
+  const [tmdbKeyConfigured, setTmdbKeyConfigured] = useState(false);
+  const [tmdbKeyMasked, setTmdbKeyMasked] = useState(null);
+  const [tmdbKeyInput, setTmdbKeyInput] = useState("");
+  const [tmdbKeyBusy, setTmdbKeyBusy] = useState(false);
   const [maxLogFiles, setMaxLogFiles] = useState(5);
   const [logDirectory, setLogDirectory] = useState("");
   const [autoSkipIntro, setAutoSkipIntro] = useState(true);
@@ -770,16 +777,27 @@ export default function SettingsView({
     return ext?.icon || null;
   };
 
+  const persistedTab = useUIStore((s) => s.settingsTab);
+  const setPersistedSettingsTab = useUIStore((s) => s.setSettingsTab);
+  const invalidateCatalogCache = useUIStore((s) => s.invalidateCatalogCache);
+
   const [hasChanges, setHasChanges] = useState(false);
-  const [activeTab, setActiveTab] = useState(() => {
+  const [activeTab, setActiveTabState] = useState(() => {
     if (initialTab === "anime_manga") return "anime";
-    return initialTab || "general";
+    return initialTab || persistedTab || "general";
   });
 
+  const setActiveTab = (tab) => {
+    const safeTab = tab === "anime_manga" ? "anime" : tab || "general";
+    setActiveTabState(safeTab);
+    setPersistedSettingsTab(safeTab);
+  };
+
   useEffect(() => {
-    setActiveTab(
-      initialTab === "anime_manga" ? "anime" : initialTab || "general",
-    );
+    if (!initialTab) return;
+    const mapped = initialTab === "anime_manga" ? "anime" : initialTab;
+    setActiveTabState(mapped);
+    setPersistedSettingsTab(mapped);
   }, [initialTab]);
 
   useEffect(() => {
@@ -811,6 +829,72 @@ export default function SettingsView({
       }
     }
   }, [activeTab]);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/settings/tmdb-key")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setTmdbKeyConfigured(Boolean(data.configured));
+        setTmdbKeyMasked(data.masked || null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSaveTmdbKey = async () => {
+    const trimmed = tmdbKeyInput.trim();
+    if (!trimmed) return;
+    setTmdbKeyBusy(true);
+    try {
+      const res = await fetch("/api/settings/tmdb-key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apiKey: trimmed }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        swalError("Invalid Key", data?.error || "Failed to save TMDB API key");
+        return;
+      }
+      setTmdbKeyConfigured(true);
+      setTmdbKeyMasked(data.masked || null);
+      setTmdbKeyInput("");
+      swalSuccess(
+        "TMDB Key Saved",
+        "Movies & TV Series will now use TMDB for actor portraits, crew, and trailers.",
+      );
+    } catch (err) {
+      swalError("Error", err.message || "Failed to save TMDB API key");
+    } finally {
+      setTmdbKeyBusy(false);
+    }
+  };
+
+  const handleClearTmdbKey = async () => {
+    setTmdbKeyBusy(true);
+    try {
+      const res = await fetch("/api/settings/tmdb-key", { method: "DELETE" });
+      if (!res.ok) {
+        swalError("Error", "Failed to clear TMDB API key");
+        return;
+      }
+      setTmdbKeyConfigured(false);
+      setTmdbKeyMasked(null);
+      setTmdbKeyInput("");
+      swalSuccess(
+        "TMDB Key Cleared",
+        "Movies & TV Series reverted to zero-setup public metadata.",
+      );
+    } catch (err) {
+      swalError("Error", err.message || "Failed to clear TMDB API key");
+    } finally {
+      setTmdbKeyBusy(false);
+    }
+  };
 
   const fetchFfmpegDiagnostics = async () => {
     setFfmpegDiagLoading(true);
@@ -1763,11 +1847,11 @@ export default function SettingsView({
           dirty.Mangaprovider ||
           dirty.Moviesprovider
         ) {
-          if (window.catalogCache) {
-            delete window.catalogCache[`Anime_provider`];
-            delete window.catalogCache[`Manga_provider`];
-            delete window.catalogCache[`Movies_provider`];
-          }
+          invalidateCatalogCache([
+            "Anime_provider",
+            "Manga_provider",
+            "Movies_provider",
+          ]);
         }
 
         if (onSettingsSaved) {
@@ -2679,65 +2763,15 @@ export default function SettingsView({
                         Storage & Cache
                       </h2>
 
-                      <div className="settings-row-item">
-                        <div className="settings-row-info">
-                          <div className="settings-row-label">
-                            Image Cache Size Limit
-                          </div>
-                          <div className="settings-row-hint">
-                            Maximum storage space allowed for external poster
-                            images. (Minimum 5 GB)
-                          </div>
-                        </div>
-                        <div className="settings-row-control u-style-72">
-                          <input
-                            type="number"
-                            min={5}
-                            value={imageCacheSizeLimit}
-                            onChange={(e) => {
-                              const val = parseInt(e.target.value, 10);
-                              setImageCacheSizeLimit(isNaN(val) ? "" : val);
-                            }}
-                            onBlur={(e) => {
-                              const val = parseInt(e.target.value, 10);
-                              if (isNaN(val) || val < 5) {
-                                setImageCacheSizeLimit(5);
-                              }
-                            }}
-                            className="settings-text-input settings-number-input u-style-73"
-                          />
-                          <span className="u-style-74">GB</span>
-                        </div>
-                      </div>
-
-                      <div className="settings-row-item">
-                        <div className="settings-row-info">
-                          <div className="settings-row-label">
-                            Current Cache Usage
-                          </div>
-                          <div className="settings-row-hint">
-                            {cacheStats
-                              ? `${((Number(cacheStats.sizeInBytes) || 0) / (1024 * 1024)).toFixed(1)} MB (${Number(cacheStats.filesCount) || 0} files)`
-                              : "Calculating..."}
-                          </div>
-                        </div>
-                        <div className="settings-row-control">
-                          <Button
-                            type="button"
-                            variant="danger"
-                            size="sm"
-                            onClick={handleClearCache}
-                            disabled={clearingCache}
-                          >
-                            {clearingCache ? (
-                              <Loader2 size={14} className="spin" />
-                            ) : (
-                              <Trash2 size={14} />
-                            )}
-                            <span>Clear Image Cache</span>
-                          </Button>
-                        </div>
-                      </div>
+                      <StorageSenseSection
+                        developerMode={Boolean(developerMode)}
+                        imageCacheSizeLimit={imageCacheSizeLimit}
+                        setImageCacheSizeLimit={setImageCacheSizeLimit}
+                        cacheStats={cacheStats}
+                        clearingCache={clearingCache}
+                        onClearCache={handleClearCache}
+                        onRefreshCacheStats={fetchCacheStats}
+                      />
                       <SettingsRow
                         label="Save Log Files"
                         desc="Keep a log file per app session in a folder outside the app, useful for troubleshooting and sharing."

@@ -203,6 +203,20 @@ export function applyThemeVars(s = {}) {
       root.style.setProperty("--lq-text", autoText);
       root.style.setProperty("--text-muted", presetSurface.textMuted);
       root.style.setProperty("--lq-text-dim", presetSurface.textMuted);
+    } else if (translucency === 0) {
+      // Solid mode: uniform border matching text color (white in dark mode, black in light mode)
+      root.setAttribute("data-glass-solid", "true");
+      root.style.setProperty("--lq-rim-hi", autoText);
+      root.style.setProperty("--lq-rim-lo", autoText);
+      root.style.setProperty("--border", autoText);
+      root.style.setProperty("--glass-border", autoText);
+    } else if (bgLuminance) {
+      // Light/white mode: invert glass borders to subtle dark rims
+      root.removeAttribute("data-glass-solid");
+      root.style.setProperty("--lq-rim-hi", "rgba(28, 27, 31, 0.24)");
+      root.style.setProperty("--lq-rim-lo", "rgba(28, 27, 31, 0.14)");
+      root.style.setProperty("--border", "rgba(28, 27, 31, 0.16)");
+      root.style.setProperty("--glass-border", "rgba(28, 27, 31, 0.12)");
     } else {
       root.style.removeProperty("--lq-shadow");
       root.style.setProperty(
