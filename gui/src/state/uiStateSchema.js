@@ -13,6 +13,7 @@ export const ALLOWED_VIEWS = new Set([
   "logs",
   "settings",
   "marketplace",
+  "subgenerator",
 ]);
 
 export const ALLOWED_MEDIA_TYPES = new Set(["Anime", "Movies", "Manga"]);

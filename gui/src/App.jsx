@@ -990,59 +990,12 @@ export default function App() {
                 }),
               );
               setActivePlayerParams(null);
-              bumpPlayerKey();
+              setPlayerKey((prev) => prev + 1);
             }}
-            isCollapsed={isSidebarCollapsed}
-            toggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)}
-            malLoggedIn={malLoggedIn}
-            developerMode={developerMode}
+            malid={activePlayerParams.malid}
           />
-        )}
-        <main className="u-style-8">
-          <Suspense fallback={<ViewLoading />}>{renderActiveView()}</Suspense>
-        </main>
-
-        {activePlayerParams && (
-          <Suspense fallback={<ViewLoading />}>
-            <VideoPlayer
-              id={activePlayerParams.id}
-              type={activePlayerParams.type}
-              episodeNumOrId={activePlayerParams.ep}
-              season={activePlayerParams.season}
-              isSingleMovie={Boolean(activePlayerParams.isSingleMovie)}
-              isDownloaded={activePlayerParams.isDownloaded}
-              subdub={activePlayerParams.subdub}
-              episodesList={activePlayerParams.episodesList || []}
-              downloadedEpisodes={activePlayerParams.downloadedEpisodes}
-              animeTitle={activePlayerParams.animeTitle || ""}
-              provider={activePlayerParams.provider}
-              image={activePlayerParams.image || ""}
-              onBack={() => {
-                setHistory((prev) =>
-                  prev.map((item, idx) => {
-                    if (
-                      idx === prev.length - 1 &&
-                      item.view === "info" &&
-                      item.params
-                    ) {
-                      return {
-                        ...item,
-                        params: {
-                          ...item.params,
-                          autoPlay: false,
-                        },
-                      };
-                    }
-                    return item;
-                  }),
-                );
-                setActivePlayerParams(null);
-                setPlayerKey((prev) => prev + 1);
-              }}
-              malid={activePlayerParams.malid}
-            />
-          </Suspense>
-        )}
+        </Suspense>
+      )}
 
         {developerMode && window.subgenAPI && (
           <LocalSubWarningModal

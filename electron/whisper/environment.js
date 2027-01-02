@@ -2,6 +2,7 @@ const { execFile } = require("child_process");
 const crypto = require("crypto");
 const fs = require("fs");
 const net = require("net");
+const os = require("os");
 const path = require("path");
 
 const UV_VERSION = "0.14.0";
@@ -9,6 +10,7 @@ const UV_TARGETS = {
   "win32-x64": "uv-x86_64-pc-windows-msvc.zip",
   "linux-x64": "uv-x86_64-unknown-linux-gnu.tar.gz",
   "linux-arm64": "uv-aarch64-unknown-linux-gnu.tar.gz",
+  "darwin-arm64": "uv-aarch64-apple-darwin.tar.gz",
 };
 
 function tryExec(command, args, timeout = 5000) {
@@ -42,13 +44,41 @@ function parseGpuQuery(output) {
   };
 }
 
+function isMlxSupportedMacOs(release = os.release()) {
+  const parts = String(release).split(".").map((part) => parseInt(part, 10));
+  const major = parts[0] || 0;
+  const minor = parts[1] || 0;
+  // Darwin 22.5 corresponds to macOS 13.5, the minimum MLX requirement.
+  return major > 22 || (major === 22 && minor >= 5);
+}
+
+async function queryAppleGpu() {
+  if (!isMlxSupportedMacOs()) return null;
+  const chip =
+    (await tryExec("sysctl", ["-n", "machdep.cpu.brand_string"])) ||
+    os.cpus()[0]?.model ||
+    "Apple Silicon";
+  const totalMb = Math.round(os.totalmem() / (1024 * 1024));
+  return {
+    name: `${chip} (Unified Memory)`,
+    vramTotalMb: Number.isFinite(totalMb) ? totalMb : null,
+    vramUsedMb: null,
+    utilizationPct: null,
+    backend: "mlx",
+  };
+}
+
 async function queryGpu() {
-  return parseGpuQuery(
+  if (process.platform === "darwin") {
+    return process.arch === "arm64" ? queryAppleGpu() : null;
+  }
+  const gpu = parseGpuQuery(
     await tryExec("nvidia-smi", [
       "--query-gpu=name,memory.total,memory.used,utilization.gpu",
       "--format=csv,noheader,nounits",
     ]),
   );
+  return gpu ? { ...gpu, backend: "cuda" } : null;
 }
 
 async function detectPython() {
@@ -91,7 +121,11 @@ async function detectEnvironment(rootDir) {
   return {
     platform: process.platform,
     supported: `${process.platform}-${process.arch}` in UV_TARGETS,
-    gpu: gpu && { name: gpu.name, vramTotalMb: gpu.vramTotalMb },
+    gpu: gpu && {
+      name: gpu.name,
+      vramTotalMb: gpu.vramTotalMb,
+      ...(gpu.backend ? { backend: gpu.backend } : {}),
+    },
     ...python,
     uv: uv?.version || null,
   };
@@ -157,7 +191,12 @@ function buildServerEnv({ rootDir, venvDir, useGpu, token }) {
   delete env.PYTHONHOME;
   delete env.PYTHONPATH;
 
-  if (useGpu) {
+  if (process.platform === "darwin") {
+    const bundledFfmpegDir = path.join(__dirname, "..", "ffmpeg", "darwin");
+    if (fs.existsSync(bundledFfmpegDir)) {
+      env.PATH = [bundledFfmpegDir, env.PATH].filter(Boolean).join(path.delimiter);
+    }
+  } else if (useGpu) {
     const isWindows = process.platform === "win32";
     const libs = ["cublas", "cudnn"].map((name) =>
       path.join(
@@ -193,7 +232,9 @@ module.exports = {
   downloadUv,
   findFreePort,
   findUv,
+  isMlxSupportedMacOs,
   parseGpuQuery,
+  queryAppleGpu,
   queryGpu,
   venvPython,
 };

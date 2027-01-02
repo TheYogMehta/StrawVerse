@@ -40,28 +40,23 @@ function Resources({ status }) {
   }
   const { cpuPct, gpu } = resources;
   const percent = (value) => (value === null ? "Unavailable" : `${value}%`);
-  const hasVram = gpu?.vramTotalMb && gpu.vramUsedMb !== null;
+  const hasVram = Boolean(gpu?.vramTotalMb && gpu.vramUsedMb !== null);
+  const showGpuUtil = Boolean(gpu && gpu.utilizationPct !== null);
   return (
     <div className="subgen-meters">
       <Meter label="CPU" pct={cpuPct} text={percent(cpuPct)} />
-      {gpu && (
+      {showGpuUtil && (
         <Meter
           label="GPU"
           pct={gpu.utilizationPct}
           text={percent(gpu.utilizationPct)}
         />
       )}
-      {gpu && (
+      {hasVram && (
         <Meter
           label="VRAM"
-          pct={
-            hasVram ? Math.round((gpu.vramUsedMb / gpu.vramTotalMb) * 100) : null
-          }
-          text={
-            hasVram
-              ? `${(gpu.vramUsedMb / 1024).toFixed(1)} of ${(gpu.vramTotalMb / 1024).toFixed(1)} GB`
-              : "Unavailable"
-          }
+          pct={Math.round((gpu.vramUsedMb / gpu.vramTotalMb) * 100)}
+          text={`${(gpu.vramUsedMb / 1024).toFixed(1)} of ${(gpu.vramTotalMb / 1024).toFixed(1)} GB`}
         />
       )}
     </div>
@@ -90,7 +85,12 @@ export default function RuntimePanel({
             <h2>Server</h2>
             <p className="subgen-state" role="status">
               <span className={`subgen-dot ${state}`} />
-              {STATE_LABELS[state]} · {status.device === "cuda" ? "GPU" : "CPU"}
+              {STATE_LABELS[state]} ·{" "}
+              {status.device === "mlx"
+                ? "GPU (MLX)"
+                : status.device === "cuda"
+                  ? "GPU"
+                  : "CPU"}
             </p>
           </div>
           <button
@@ -181,7 +181,7 @@ export default function RuntimePanel({
           <div className="subgen-server-row">
             <p className="subgen-hint">
               Waiting for you to confirm. This can put a lot of stress on your{" "}
-              {status.device === "cuda" ? "GPU" : "CPU"}.
+              {status.device !== "cpu" ? "GPU" : "CPU"}.
             </p>
             <button
               type="button"

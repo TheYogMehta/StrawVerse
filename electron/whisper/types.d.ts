@@ -38,10 +38,19 @@ export interface DownloadItem {
   subGen: SubGenProgress;
 }
 
+export type SidecarDevice = "cuda" | "mlx" | "cpu";
+export type GpuBackend = "cuda" | "mlx";
+
+export interface SidecarGpuInfo {
+  name: string;
+  vramTotalMb: number | null;
+  backend?: GpuBackend;
+}
+
 export interface SidecarEnvironment {
   platform: string;
   supported: boolean;
-  gpu: { name: string; vramTotalMb: number | null } | null;
+  gpu: SidecarGpuInfo | null;
   python: string | null;
   pip: string | null;
   uv: string | null;
@@ -51,7 +60,7 @@ export interface SidecarStatus {
   state: SidecarState;
   installed: boolean;
   error: string | null;
-  device: "cuda" | "cpu";
+  device: SidecarDevice;
   environment: SidecarEnvironment | null;
   config: { model: SubGenModel; autoTranslateToEn: boolean };
   resources: {
@@ -61,6 +70,7 @@ export interface SidecarStatus {
       vramTotalMb: number | null;
       vramUsedMb: number | null;
       utilizationPct: number | null;
+      backend?: GpuBackend;
     } | null;
   } | null;
   activeJobId: string | null;

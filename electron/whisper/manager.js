@@ -23,6 +23,8 @@ const MAX_LOG_LINES = 500;
 const MAX_FINISHED_ITEMS = 30;
 // Below this, float16 large models run out of memory.
 const FULL_PRECISION_VRAM_MB = 6000;
+// Unified memory on Apple Silicon is shared with macOS; quantize on <= 12 GB Macs.
+const MLX_FULL_PRECISION_MEM_MB = 12288;
 const FINISHED_PHASES = new Set(["done", "fallback_used", "failed"]);
 
 function readConfig(settings) {
@@ -155,13 +157,22 @@ class WhisperSidecarManager {
   }
 
   device() {
-    const hasGpu = Boolean(this.environment?.gpu);
-    return hasGpu && (!this.marker || this.marker.gpu) ? "cuda" : "cpu";
+    const gpu = this.environment?.gpu;
+    if (!gpu || (this.marker && !this.marker.gpu)) return "cpu";
+    const backend =
+      this.marker?.backend ||
+      gpu.backend ||
+      (process.platform === "darwin" ? "mlx" : "cuda");
+    return backend === "mlx" ? "mlx" : "cuda";
   }
 
   computeType() {
-    if (this.device() === "cpu") return "int8";
-    const vram = this.environment.gpu.vramTotalMb;
+    const device = this.device();
+    if (device === "cpu") return "int8";
+    const vram = this.environment?.gpu?.vramTotalMb;
+    if (device === "mlx") {
+      return vram && vram <= MLX_FULL_PRECISION_MEM_MB ? "4bit" : "fp16";
+    }
     return vram && vram < FULL_PRECISION_VRAM_MB ? "int8" : "auto";
   }
 
@@ -185,7 +196,9 @@ class WhisperSidecarManager {
       this.setState("installing");
       this.environment = await environment.detectEnvironment(this.rootDir);
       if (!this.environment.supported) {
-        throw new Error("Local subtitles need 64-bit Windows or Linux");
+        throw new Error(
+          "Local subtitles need 64-bit Windows, Linux, or Apple Silicon macOS",
+        );
       }
       await fs.promises.mkdir(this.rootDir, { recursive: true });
       await fs.promises.rm(this.markerPath, { force: true });
@@ -205,6 +218,12 @@ class WhisperSidecarManager {
 
       const python = environment.venvPython(this.venvDir);
       const useGpu = Boolean(this.environment.gpu);
+      const backend = useGpu
+        ? this.environment.gpu.backend ||
+          (process.platform === "darwin" ? "mlx" : "cuda")
+        : "cpu";
+      const useMlx = backend === "mlx";
+      const useCuda = backend === "cuda";
       this.log("setup", "Creating the Python 3.12 environment...");
       await this.runUv(uv, ["venv", "--python", "3.12", this.venvDir], signal);
       this.log("setup", "Installing packages...");
@@ -224,18 +243,28 @@ class WhisperSidecarManager {
           "uvicorn>=0.30,<1",
           // CTranslate2 imports pkg_resources, which setuptools 81 removed.
           "setuptools<81",
-          ...(useGpu ? ["nvidia-cublas-cu12", "nvidia-cudnn-cu12>=9,<10"] : []),
+          ...(useMlx ? ["mlx-whisper>=0.4.0,<1"] : []),
+          ...(useCuda ? ["nvidia-cublas-cu12", "nvidia-cudnn-cu12>=9,<10"] : []),
         ],
         signal,
       );
       this.log("setup", "Checking the installation...");
       await this.runSetupCommand(
         python,
-        ["-c", "import faster_whisper, fastapi, uvicorn"],
+        [
+          "-c",
+          useMlx
+            ? "import faster_whisper, mlx_whisper, fastapi, uvicorn"
+            : "import faster_whisper, fastapi, uvicorn",
+        ],
         signal,
       );
 
-      this.marker = { gpu: useGpu, installedAt: new Date().toISOString() };
+      this.marker = {
+        gpu: useGpu,
+        backend,
+        installedAt: new Date().toISOString(),
+      };
       await fs.promises.writeFile(this.markerPath, JSON.stringify(this.marker));
       await fs.promises
         .rm(path.join(this.rootDir, "cache"), { recursive: true, force: true })
@@ -466,7 +495,15 @@ class WhisperSidecarManager {
           ? Math.round((1 - (cpu.idle - lastCpu.idle) / elapsed) * 100)
           : null;
         lastCpu = cpu;
-        const gpu = this.environment?.gpu ? await environment.queryGpu() : null;
+        const gpu = this.environment?.gpu
+          ? process.platform === "darwin"
+            ? {
+                ...this.environment.gpu,
+                vramUsedMb: null,
+                utilizationPct: null,
+              }
+            : await environment.queryGpu()
+          : null;
         if (!this.monitor) return;
         this.resources = { cpuPct, gpu };
         await this.pushStatus();

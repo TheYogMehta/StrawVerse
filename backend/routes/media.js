@@ -4566,6 +4566,7 @@ router.post(
                 }
               }
               data.provider = Moviesprovider.provider_name;
+              }
             }
           }
         } catch (err) {
