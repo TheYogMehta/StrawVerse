@@ -21,6 +21,7 @@ const { fetchEpisodeSources } = require("../utils/AnimeManga");
 const { providerFetch } = require("../utils/settings");
 const { getHeaders } = require("../utils/proxyHeaders");
 const { normalizeLanguage, setEpisodeChoice } = require("../utils/dubLanguage");
+const { checkLowDiskSpace, invalidateScanCache } = require("../utils/storageSense");
 
 const router = express.Router();
 
@@ -299,6 +300,17 @@ router.post("/api/download/:AnimeManga/:singleMulti", async (req, res) => {
 
     const isAnime = AnimeManga === "Anime";
     const isMovies = AnimeManga === "Movies";
+
+    const diskGuard = await checkLowDiskSpace();
+    if (diskGuard.blocked) {
+      return res.status(507).json({
+        error: "Low disk space. Downloads paused by Storage Sense.",
+        code: "LOW_DISK_SPACE",
+        freeBytes: diskGuard.freeBytes,
+        thresholdBytes: diskGuard.thresholdBytes,
+      });
+    }
+    invalidateScanCache();
 
     if (singleMulti === "Single") {
       const {

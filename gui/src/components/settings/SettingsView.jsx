@@ -35,6 +35,7 @@ import {
   formatProviderLabel,
 } from "../../utils/common";
 import SettingsRow from "./SettingsRow";
+import StorageSenseSection from "./StorageSenseSection";
 import CloudSyncCard from "./CloudSyncCard";
 import TrackerSyncCards from "./TrackerSyncCards";
 import Dropdown from "../common/Dropdown";
@@ -2762,65 +2763,15 @@ export default function SettingsView({
                         Storage & Cache
                       </h2>
 
-                      <div className="settings-row-item">
-                        <div className="settings-row-info">
-                          <div className="settings-row-label">
-                            Image Cache Size Limit
-                          </div>
-                          <div className="settings-row-hint">
-                            Maximum storage space allowed for external poster
-                            images. (Minimum 5 GB)
-                          </div>
-                        </div>
-                        <div className="settings-row-control u-style-72">
-                          <input
-                            type="number"
-                            min={5}
-                            value={imageCacheSizeLimit}
-                            onChange={(e) => {
-                              const val = parseInt(e.target.value, 10);
-                              setImageCacheSizeLimit(isNaN(val) ? "" : val);
-                            }}
-                            onBlur={(e) => {
-                              const val = parseInt(e.target.value, 10);
-                              if (isNaN(val) || val < 5) {
-                                setImageCacheSizeLimit(5);
-                              }
-                            }}
-                            className="settings-text-input settings-number-input u-style-73"
-                          />
-                          <span className="u-style-74">GB</span>
-                        </div>
-                      </div>
-
-                      <div className="settings-row-item">
-                        <div className="settings-row-info">
-                          <div className="settings-row-label">
-                            Current Cache Usage
-                          </div>
-                          <div className="settings-row-hint">
-                            {cacheStats
-                              ? `${((Number(cacheStats.sizeInBytes) || 0) / (1024 * 1024)).toFixed(1)} MB (${Number(cacheStats.filesCount) || 0} files)`
-                              : "Calculating..."}
-                          </div>
-                        </div>
-                        <div className="settings-row-control">
-                          <Button
-                            type="button"
-                            variant="danger"
-                            size="sm"
-                            onClick={handleClearCache}
-                            disabled={clearingCache}
-                          >
-                            {clearingCache ? (
-                              <Loader2 size={14} className="spin" />
-                            ) : (
-                              <Trash2 size={14} />
-                            )}
-                            <span>Clear Image Cache</span>
-                          </Button>
-                        </div>
-                      </div>
+                      <StorageSenseSection
+                        developerMode={Boolean(developerMode)}
+                        imageCacheSizeLimit={imageCacheSizeLimit}
+                        setImageCacheSizeLimit={setImageCacheSizeLimit}
+                        cacheStats={cacheStats}
+                        clearingCache={clearingCache}
+                        onClearCache={handleClearCache}
+                        onRefreshCacheStats={fetchCacheStats}
+                      />
                       <SettingsRow
                         label="Save Log Files"
                         desc="Keep a log file per app session in a folder outside the app, useful for troubleshooting and sharing."

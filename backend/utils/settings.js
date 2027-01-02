@@ -29,6 +29,10 @@ function getEffectiveLogDir() {
 }
 const { setKeyValue, queryAll, unwrapJson } = require("./db");
 const { getUserDataPath, isAndroid } = require("./constants");
+const {
+  DEFAULT_STORAGE_SENSE_SETTINGS,
+  sanitizeStorageSenseSettings,
+} = require("./storageSense/config");
 
 const userDataPath = getUserDataPath();
 
@@ -119,6 +123,11 @@ async function settingupdate(newSettings = {}) {
           : Math.min(Math.max(Number.isFinite(parsed) ? parsed : 1, 1), 2);
       } else if (k === "ffmpegCustomPath") {
         config[k] = typeof v === "string" ? v.trim() : "";
+      } else if (k === "storageSense") {
+        config.storageSense = sanitizeStorageSenseSettings(
+          v,
+          config.storageSense,
+        );
       } else if (
         k === "LibraryPathsAnime" ||
         k === "LibraryPathsManga" ||
@@ -338,6 +347,19 @@ async function settingfetch() {
       changes = true;
     }
 
+    if (!config?.storageSense || typeof config.storageSense !== "object") {
+      config.storageSense = sanitizeStorageSenseSettings(
+        DEFAULT_STORAGE_SENSE_SETTINGS,
+      );
+      changes = true;
+    } else {
+      const sanitized = sanitizeStorageSenseSettings(config.storageSense);
+      if (JSON.stringify(sanitized) !== JSON.stringify(config.storageSense)) {
+        config.storageSense = sanitized;
+        changes = true;
+      }
+    }
+
     if (!config?.hasOwnProperty("developerMode")) {
       config.developerMode = false;
       changes = true;
@@ -535,6 +557,9 @@ async function SettingsLoad() {
             downloadContainer: "mp4",
             castHwEncoder: "auto",
             remuxConcurrency: 1,
+            storageSense: sanitizeStorageSenseSettings(
+              DEFAULT_STORAGE_SENSE_SETTINGS,
+            ),
           };
 
     if (config && !config.hasOwnProperty("subFontSize")) {
@@ -558,6 +583,17 @@ async function SettingsLoad() {
 
     if (config && !config.hasOwnProperty("imageCacheSizeLimit")) {
       config.imageCacheSizeLimit = 5;
+    }
+
+    if (
+      config &&
+      (!config.storageSense || typeof config.storageSense !== "object")
+    ) {
+      config.storageSense = sanitizeStorageSenseSettings(
+        DEFAULT_STORAGE_SENSE_SETTINGS,
+      );
+    } else if (config) {
+      config.storageSense = sanitizeStorageSenseSettings(config.storageSense);
     }
 
     if (config && !config.hasOwnProperty("externalLogEnabled")) {
